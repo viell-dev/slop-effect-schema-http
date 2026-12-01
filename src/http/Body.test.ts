@@ -102,6 +102,20 @@ const givenHeld = (value: unknown) => ({ held: value });
 /** The body that gives a value as the payload of a `Some` in the field `held`. */
 const givenHeldSome = (value: unknown) => ({ held: Option.some(value) });
 const sentHeld = (text: string) => `{"held":${text}}`;
+/** A hand-written Option codec over `NullOr`, which unwraps a `Some` as `OptionFromNullOr` does. */
+const nullOrOption = <S extends Schema.Top>(payload: S) =>
+  Schema.NullOr(payload).pipe(
+    Schema.decodeTo(
+      Schema.Option(Schema.toType(payload)),
+      SchemaTransformation.transform<
+        Option.Option<S["Type"]>,
+        S["Type"] | null
+      >({
+        decode: Option.fromNullOr,
+        encode: (value) => Option.getOrElse(value, () => null),
+      }),
+    ),
+  );
 
 /** The property Effect's class check also accepts as the class's own, for hot reloads. */
 const marker = (schema: { readonly identifier: string }) =>
@@ -1740,6 +1754,104 @@ describe("writers keep or refuse what they cannot write", () => {
           'SchemaError: The schema cannot keep this Date as an object\n  at ["held"]',
         );
       }),
+    );
+
+    // Comparing the payload of a Some given on the decoded side must not resolve a suspension that no
+    // value reaches. Where the member the read took states the field too, a value reaches it, and
+    // the suspended field is read as the same field stated directly is.
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/330
+    it.effect(
+      "resolves a suspension in a union member only where a value reaches it",
+      () =>
+        Effect.gen(function* () {
+          const Y = Schema.Struct({ y: Schema.optionalKey(Schema.String) });
+          type Wrap = readonly [
+            name: string,
+            wrap: (payload: Schema.Top) => Schema.Top,
+            give: (payload: object) => unknown,
+          ];
+          const wraps: ReadonlyArray<Wrap> = [
+            ["OptionFromNullOr", Schema.OptionFromNullOr, Option.some],
+            ["a hand-written codec", nullOrOption, Option.some],
+            ["no codec", (payload) => payload, (payload) => payload],
+          ];
+          /** `held` as `wrap` of `a` or `kind: "other"`, whose `x` is `Y`, suspended or not. */
+          const union = (
+            wrap: Wrap[1],
+            suspended: boolean,
+            firstStatesX: boolean,
+          ) => {
+            const count = { runs: 0 };
+            const x = Schema.suspend(() => {
+              count.runs += 1;
+              return Y;
+            });
+            const first = Schema.Struct({
+              a: Schema.String,
+              ...(firstStatesX ? { x: Y } : {}),
+            });
+            const other = Schema.Struct({
+              kind: Schema.Literal("other"),
+              x: suspended ? x : Y,
+            });
+            return {
+              count,
+              schema: Schema.Struct({
+                held: wrap(Schema.Union([first, other])),
+              }),
+            };
+          };
+          for (const [name, wrap, give] of wraps) {
+            // The member the read takes leaves `x` out, or it is absent: no value reaches it.
+            const absent = union(wrap, true, false);
+            expect(
+              yield* outcomeAt(absent.schema, givenHeld(give({ a: "1" }))),
+              name,
+            ).toBe('sent {"held":{"a":"1"}}');
+            expect(absent.count.runs, name).toBe(0);
+            // Where the member the read takes states `x` too, a value reaches it.
+            for (const [given, expected] of [
+              [
+                { a: "1", x: new Date(0) },
+                'SchemaError: The schema cannot keep this Date as an object\n  at ["held"]["x"]',
+              ],
+              [
+                { a: "1", x: { y: "1" } },
+                'sent {"held":{"a":"1","x":{"y":"1"}}}',
+              ],
+            ] as const) {
+              const direct = union(wrap, false, true);
+              expect(
+                yield* outcomeAt(direct.schema, givenHeld(give(given))),
+                name,
+              ).toBe(expected);
+              const reached = union(wrap, true, true);
+              expect(
+                yield* outcomeAt(reached.schema, givenHeld(give(given))),
+                name,
+              ).toBe(expected);
+              expect(reached.count.runs, name).toBe(1);
+            }
+          }
+          // In a Some, a stray `x` the member the read takes leaves out is not compared either.
+          // Beside the built-in codec, preparation itself reads a stray object through the members
+          // that state it, so that one is counted only beside the hand-written codec.
+          const strays = [
+            [wraps[0]!, ["s", new Date(0)]],
+            [wraps[1]!, ["s", new Date(0), { y: "1" }]],
+          ] as const;
+          for (const [[name, wrap, give], values] of strays)
+            for (const x of values) {
+              const stray = union(wrap, true, false);
+              expect(
+                yield* outcomeAt(stray.schema, givenHeld(give({ a: "1", x }))),
+                name,
+              ).toBe(
+                'SchemaError: The schema cannot keep this field with the rest of the value\n  at ["held"]["value"]["x"]',
+              );
+              expect(stray.count.runs, name).toBe(0);
+            }
+        }),
     );
 
     /**
