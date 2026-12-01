@@ -10,7 +10,6 @@ import { candidates } from "./candidates.js";
 import {
   choosesOpaqueOption,
   classFields,
-  comparedPayload,
   isOptionDeclaration,
   writtenOptionSource,
 } from "./excess.js";
@@ -320,10 +319,10 @@ const parser = (
  * drops a field the caller gave, those are tried first. None of this runs where the value may come
  * from data that is not plain, whose drops are Effect's own, nor where the write was not told what
  * the caller gave. Nor is a member tried this way where its write would take a `Some` holding an
- * object or list through a codec whose write nothing compares, such as a hand-written one or
- * `Schema.Option`: Effect's reading there can drop a field the check after the write cannot see,
- * so the value takes the route it took before. In a one-of union, where one member that holds the
- * value is such a member, none is tried this way, since each member that writes counts.
+ * object or list: Effect's reading of its payload can drop a field there that the check after the
+ * write does not see, so the value takes the route it took before. In a one-of union, where one
+ * member that holds the value is such a member, none is tried this way, since each member that
+ * writes counts.
  *
  * A failed attempt forgets what was noted inside it, so only the members of the write that succeeded
  * remain. An any-of union keeps its first success; a one-of union fails if two members write in one
@@ -466,7 +465,7 @@ const noting = (
         if (known === undefined)
           accounted.set(
             index,
-            (known = accountsFor(original.types[index]!, input)),
+            (known = takesNoObjectSome(original.types[index]!, input)),
           );
         return known;
       };
@@ -1010,21 +1009,21 @@ const statesKeys = (
 };
 
 /**
- * Whether what a loose write through a schema leaves out of a value can be accounted for afterwards:
- * every `Some` the value holds, at a place whose structure the schema shows, that holds an object or
- * list is written by a codec whose write the check after it compares.
+ * Whether a write through a schema takes no `Some` that holds an object or list, at a place of the
+ * value whose structure the schema shows.
  *
  * @remarks
- * Anywhere else, Effect reads the decoded payload as it writes it and takes its first member that
- * fits. Through a codec that unwraps the `Some` without a source, a field that member does not state
- * is sent nowhere and nothing reports it
- * ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)); inside
- * `Schema.Option`, or an `Option` written to another, the same reading is the schema's own and can
- * drop it as well. Inside a codec with a source the walk goes on through that source, as the check
- * does. Where the schema is itself a payload's decoded side, a codec nested in it has no encoding
- * and counts as one without a source.
+ * Below a `Some`, what a write keeps is accounted for only by the check after the write, never by
+ * the writer. That check compares a codec's write only where the codec has a source and no other
+ * schema at that place, in any union around it, reads the `Some` another way
+ * ([#312](https://github.com/viell-dev/slop-effect-schema-http/issues/312)), and never where the
+ * codec has no source
+ * ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)). Elsewhere, Effect
+ * reads the decoded payload as it writes it and takes its first member that fits, so a field that
+ * member does not state is sent nowhere and nothing reports it. A union cannot tell which of these
+ * holds at a place, so any such `Some` counts.
  */
-const accountsFor = (root: SchemaAST.AST, value: unknown): boolean => {
+const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
   const active = new Map<object, Set<SchemaAST.AST>>();
   const visit = (ast: SchemaAST.AST, item: unknown): boolean => {
     if (!isKeyed(item)) return true;
@@ -1060,10 +1059,9 @@ const accountsFor = (root: SchemaAST.AST, value: unknown): boolean => {
         }
         if (!Option.isOption(item) || Option.isNone(item)) return true;
         const payload = Object.getOwnPropertyDescriptor(item, "value");
-        if (payload === undefined || !("value" in payload)) return false;
-        if (!isKeyed(payload.value)) return true;
-        const source = comparedPayload(ast);
-        return source !== undefined && visit(source, payload.value);
+        return (
+          payload !== undefined && "value" in payload && !isKeyed(payload.value)
+        );
       }
       default:
         return true;
