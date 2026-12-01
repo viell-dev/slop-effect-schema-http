@@ -5493,42 +5493,41 @@ describe("an invalid Some payload keeps its decoded error", () => {
       }).pipe(Schema.encodeKeys({ held: "h" })),
     ) as unknown as typeof renamed;
 
+  /** A row at the root and below a renamed ancestor, with how to place it and the path of `h.x`. */
+  const atRootAndBelow = (form: typeof renamed) =>
+    [
+      [form, (row: object) => row, '["h"]["x"]'],
+      [
+        besideRenamed(form),
+        (row: object) => ({ row, wire_n: "x" }),
+        '["row"]["h"]["x"]',
+      ],
+    ] as const;
+
+  const AnyBig = Schema.Struct({
+    x: Schema.NullOr(Schema.Any),
+    big: Schema.BigInt,
+  });
+  /** A codec member that Schema.toCodecJson builds again, for its BigInt field. */
+  const CodecBig = Schema.Struct({
+    x: Schema.OptionFromNullOr(payload),
+    big: Schema.BigInt,
+  });
+
   // https://github.com/viell-dev/slop-effect-schema-http/issues/344
   it.effect(
-    "pairs a union's members below a rename's own suspension wherever the wire lists them",
+    "pairs a union's members below a rename's own suspension in their own places",
     () =>
       Effect.gen(function* () {
         const sentSome = { _id: "Option", _tag: "Some", value: 1 };
-        // Schema.toCodecJson moves a BigInt member first, and a hand-written wire union can list
-        // the members' own wire sides in any order. A None is kept only where the `Any` member
-        // reads it on both sides. Elsewhere the codec's wire side reads it, on the wire or in the
-        // decoded union once the rename hands the value over, and it refuses.
+        // Schema.toCodecJson moves a BigInt member first, which takes no object, so each member
+        // keeps its place among the members that take one. A None is kept where the `Any` member
+        // reads it on both sides, and refused where the codec's wire member reads it.
         for (const [form, keepsNone] of [
           [derivedUnion([AnyMember, CodecMember, Schema.BigInt]), true],
           [derivedUnion([CodecMember, AnyMember, Schema.BigInt]), false],
-          [
-            unionByHand(
-              [AnyMember, CodecMember],
-              [Schema.toEncoded(CodecMember), Schema.toEncoded(AnyMember)],
-            ),
-            false,
-          ],
-          [
-            unionByHand(
-              [CodecMember, AnyMember],
-              [Schema.toEncoded(AnyMember), Schema.toEncoded(CodecMember)],
-            ),
-            false,
-          ],
         ] as const)
-          for (const [schema, within, path] of [
-            [form, (row: object) => row, '["h"]["x"]'],
-            [
-              besideRenamed(form),
-              (row: object) => ({ row, wire_n: "x" }),
-              '["row"]["h"]["x"]',
-            ],
-          ] as const) {
+          for (const [schema, within, path] of atRootAndBelow(form)) {
             // The `Any` member reads a Some on both sides.
             expect(
               yield* json(
@@ -5546,16 +5545,31 @@ describe("an invalid Some payload keeps its decoded error", () => {
               );
             else expect((yield* Effect.flip(none)).message).toBe(notHeld(path));
           }
+        // A hand-written wire union lists the members' own wire sides in another order, so
+        // neither pairs. The wire's `Any` member passes a None on, and the decoded union reads it
+        // with the codec, whose own guard refuses it, as on main.
+        const swapped = unionByHand(
+          [CodecMember, AnyMember],
+          [Schema.toEncoded(AnyMember), Schema.toEncoded(CodecMember)],
+        );
+        for (const [schema, within] of atRootAndBelow(swapped)) {
+          expect(
+            yield* json(
+              schema,
+              within({ h: { x: Option.some(1) }, n: "s" }) as never,
+            ),
+          ).toEqual(within({ h: { x: sentSome }, n: "s" }));
+          const failure = yield* Effect.flip(
+            json(schema, within({ h: { x: Option.none() }, n: "s" }) as never),
+          );
+          // https://github.com/viell-dev/slop-effect-schema-http/issues/407
+          expect(failure.message).toBe(
+            "The schema cannot keep the content of this value",
+          );
+        }
         // Where Schema.toCodecJson builds every member again, none keeps its identity, and the
-        // kinds in place show the reorder, so nothing below is followed, as on 0.20.0.
-        const AnyBig = Schema.Struct({
-          x: Schema.NullOr(Schema.Any),
-          big: Schema.BigInt,
-        });
-        const CodecBig = Schema.Struct({
-          x: Schema.OptionFromNullOr(payload),
-          big: Schema.BigInt,
-        });
+        // changed kind of the BigInt member shows that the places cannot be trusted, so nothing
+        // below is followed. The `Any` member reads the value on both sides and keeps it.
         for (const [x, sent] of [
           [Option.some(1), sentSome],
           [Option.none(), { _id: "Option", _tag: "None" }],
@@ -5566,7 +5580,7 @@ describe("an invalid Some payload keeps its decoded error", () => {
               n: "s",
             } as never),
           ).toEqual({ h: { x: sent, big: "1" }, n: "s" });
-        // In their order they pair by place, so the codec member still refuses a None.
+        // Without the BigInt member they pair by place, so the codec member refuses a None.
         const failure = yield* Effect.flip(
           json(derivedUnion([CodecBig, AnyBig]), {
             h: { x: Option.none(), big: "1" },
@@ -5574,6 +5588,123 @@ describe("an invalid Some payload keeps its decoded error", () => {
           } as never),
         );
         expect(failure.message).toBe(notHeld('["h"]["x"]'));
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/344
+  it.effect(
+    "sends an Option a codec's wire member passes on where a hand-written wire union lists its members' own wire sides in another order",
+    () =>
+      Effect.gen(function* () {
+        // The wire union reads the value with the codec's own wire side, whose payload passes a
+        // native Option on unchanged, and the decoded union keeps it with the plain member, which
+        // it lists first. So it is sent as the payload writes it, as on main.
+        for (const [payloadSchema, some, sentSome, sentNone] of [
+          [
+            Schema.Any,
+            Option.some(1),
+            { _id: "Option", _tag: "Some", value: 1 },
+            { _id: "Option", _tag: "None" },
+          ],
+          [
+            Schema.ObjectKeyword,
+            Option.some({ k: 1 }),
+            { value: { k: 1 } },
+            {},
+          ],
+        ] as const) {
+          const Plain = Schema.Struct({ x: Schema.NullOr(payloadSchema) });
+          const Codec = Schema.Struct({
+            x: Schema.OptionFromNullOr(payloadSchema),
+          });
+          const wire = () =>
+            Schema.suspend(() =>
+              Schema.Union([Schema.toEncoded(Codec), Schema.toEncoded(Plain)]),
+            );
+          const decoded = Schema.Struct({
+            held: Schema.suspend(() => Schema.Union([Plain, Codec])),
+            n: Schema.String,
+          });
+          const byName = handWritten(
+            Schema.Struct({ h: wire(), n: Schema.String }),
+            decoded,
+            { h: "held" },
+            { held: "h" },
+          );
+          const byInteger = handWritten(
+            Schema.Struct({ "1": wire(), "0": Schema.String }),
+            decoded,
+            { "1": "held", "0": "n" },
+            { held: "1", n: "0" },
+          );
+          for (const [form, place] of [
+            [byName, (x: unknown) => ({ h: { x }, n: "s" })],
+            [byInteger, (x: unknown) => ({ "1": { x }, "0": "s" })],
+          ] as const)
+            for (const [schema, within] of atRootAndBelow(form))
+              for (const [given, sent] of [
+                [some, sentSome],
+                [Option.none(), sentNone],
+              ] as const)
+                // With a stray key, the value is read again with the relaxed read.
+                for (const extra of [{}, { stray: 1 }])
+                  expect(
+                    yield* json(schema, {
+                      ...within(place(given)),
+                      ...extra,
+                    } as never),
+                  ).toEqual(within(place(sent)));
+        }
+      }),
+  );
+
+  /** Unions that list the codec's wire member out of its place, with a None that member reads. */
+  const outOfPlace = [
+    [
+      unionByHand(
+        [AnyMember, CodecMember],
+        [Schema.toEncoded(CodecMember), Schema.toEncoded(AnyMember)],
+      ),
+      {},
+    ],
+    [derivedUnion([CodecBig, AnyBig, Schema.BigInt]), { big: "1" }],
+    [derivedUnion([Schema.Date, CodecMember, AnyMember, Schema.BigInt]), {}],
+  ] as const;
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/406
+  it.effect(
+    "currently sends as {} a None the codec's wire member reads where a union lists it out of its place",
+    () =>
+      Effect.gen(function* () {
+        // A hand-written wire union lists the codec's own wire side first. Schema.toCodecJson
+        // builds a codec member holding a BigInt field again, and writes a Date member listed
+        // before the codec as a string. None of these codec members is followed.
+        for (const [form, beside] of outOfPlace)
+          for (const [schema, within] of atRootAndBelow(form))
+            expect(
+              yield* json(
+                schema,
+                within({ h: { x: Option.none(), ...beside }, n: "s" }) as never,
+              ),
+            ).toEqual(within({ h: { x: {}, ...beside }, n: "s" }));
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/406
+  it.effect.fails(
+    "refuses a None the codec's wire member reads where a union lists it out of its place",
+    () =>
+      Effect.gen(function* () {
+        for (const [form, beside] of outOfPlace)
+          for (const [schema, within, path] of atRootAndBelow(form)) {
+            const failure = yield* Effect.flip(
+              json(
+                schema,
+                within({ h: { x: Option.none(), ...beside }, n: "s" }) as never,
+              ),
+            );
+            expect(failure.message).toBe(notHeld(path));
+          }
       }),
   );
 
