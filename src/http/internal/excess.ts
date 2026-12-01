@@ -2605,8 +2605,19 @@ interface SomePayload {
   readonly depth: number;
   /** The caller's value at each position from the payload down to the comparison's current one. */
   readonly values: unknown[];
-  /** The schemas at each of those positions found so far, as {@link sidesInSome} finds them. */
-  readonly sides: Array<ReadonlyArray<Ast>>;
+  /**
+   * The schemas {@link sidesInSome} found at positions from the payload down. They stay while the
+   * comparison is elsewhere, so that another member's check reaching the same caller's values under
+   * the same keys reuses them, and go from the first position where a value or key differs.
+   */
+  readonly levels: Array<SomeLevel>;
+}
+
+/** The schemas at one position in a `Some`'s payload, and the caller's value and key they hold for. */
+interface SomeLevel {
+  readonly value: unknown;
+  readonly key: PropertyKey;
+  readonly sides: ReadonlyArray<Ast>;
 }
 
 /** Compares what went into a schema step at a position with what came out there. */
@@ -2740,8 +2751,6 @@ const within = (
     some.values.push(supplied);
     check(supplied, result, path, found);
     some.values.pop();
-    if (some.sides.length > some.values.length)
-      some.sides.length = some.values.length;
   }
   path.pop();
 };
@@ -2751,25 +2760,36 @@ const within = (
  * at a copy ({@link Copy.sides}): from the payload's schema down the comparison's path, the members
  * of unions and suspended schemas there that a tag leaves, each followed by its encoded sides, and
  * under each key the schemas those state for it, so also another member of an enclosing union that
- * holds this place. Found only where a check asks, once per position while the comparison is below
- * it, from the caller's values it already read. A suspension is resolved only at a value the
- * caller gave, and the members' tags are read on each of those values.
+ * holds this place. Found only where a check asks, and once per caller's value and key at each
+ * position, from the values the comparison already read. Each schema is taken once at a position,
+ * as normalisation takes the schemas under a key ({@link distinct}): members of a union often state
+ * one field schema, and a recursive schema would otherwise repeat it at every level. A suspension
+ * is resolved only at a value the caller gave, and the members' tags are read on each of those
+ * values.
  */
 const sidesInSome = (
   some: SomePayload,
   path: ReadonlyArray<PropertyKey>,
 ): ReadonlyArray<Ast> => {
-  const { values, sides } = some;
-  for (let level = sides.length; level < values.length; level++) {
+  const { values, levels } = some;
+  const kept = Math.min(levels.length, values.length);
+  let same = 0;
+  while (
+    same < kept &&
+    levels[same]!.value === values[same] &&
+    levels[same]!.key === path[some.depth + same - 1]
+  )
+    same++;
+  if (same < kept) levels.length = same;
+  for (let level = levels.length; level < values.length; level++) {
+    const key = path[some.depth + level - 1]!;
     const types =
-      level === 0
-        ? [some.schema]
-        : typesAt(sides[level - 1]!, path[some.depth + level - 1]!);
+      level === 0 ? [some.schema] : typesAt(levels[level - 1]!.sides, key);
     const into = collected();
-    for (const type of types) collect(type, values[level], into);
-    sides.push(into.sides);
+    for (const type of distinct(types)) collect(type, values[level], into);
+    levels.push({ value: values[level], key, sides: distinct(into.sides) });
   }
-  return sides[values.length - 1] ?? [];
+  return levels[values.length - 1]?.sides ?? [];
 };
 
 /**
@@ -3334,7 +3354,7 @@ function rebuildCheck(
             schema,
             depth: path.length + 1,
             values: [],
-            sides: [],
+            levels: [],
           };
           within(payload, some.value, result.value, path, "value", found);
           found.some = outer;
