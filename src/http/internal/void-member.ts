@@ -354,8 +354,6 @@ const childrenOf = (ast: SchemaAST.AST): ReadonlyArray<Child> => {
           type,
         })),
       ];
-    case "Union":
-      return ast.types.map((type, index) => ({ key: index, type }));
     default:
       return [];
   }
@@ -482,16 +480,27 @@ const counterpart = (
     const type = pairing?.pairs.get(key);
     return type === undefined ? undefined : { _tag: "Field", type };
   }
-  const wire = originOf(reference);
-  const type =
-    decoded._tag !== "Union"
-      ? childrenOf(layer).find((candidate) => candidate.key === key)?.type
-      : wire._tag === "Union" && typeof key === "number"
-        ? pairMembers(decoded, wire)[key]
-        : undefined;
+  const type = layerChild(layer, originOf(reference), key);
   return type !== undefined && kindOf(type) === kindOf(originOf(child))
     ? { _tag: "Field", type }
     : undefined;
+};
+
+/**
+ * The child of `layer` under `key`, where `wire` is its projection. For a union, it is the member
+ * that `wire`'s member at index `key` stands for.
+ */
+const layerChild = (
+  layer: SchemaAST.AST,
+  wire: SchemaAST.AST,
+  key: PropertyKey,
+): SchemaAST.AST | undefined => {
+  const decoded = originOf(layer);
+  if (decoded._tag === "Union")
+    return wire._tag === "Union" && typeof key === "number"
+      ? pairMembers(decoded, wire)[key]
+      : undefined;
+  return childrenOf(layer).find((candidate) => candidate.key === key)?.type;
 };
 
 interface Interned<A> {
