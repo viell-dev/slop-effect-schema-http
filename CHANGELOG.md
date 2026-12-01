@@ -169,8 +169,8 @@
   side states is left out, as beside a field that is not suspended, where 0.20.0 refused with
   `The schema cannot keep this field with the rest of the value`. Preparing a recursive schema
   through such fields took time exponential in the value's depth on 0.20.0, about 4 s at depth 20
-  for a tree with keys `"0"` and `"1"`; with the change for
-  [#355](https://github.com/viell-dev/slop-effect-schema-http/issues/355) above, it takes tens of
+  for a tree with keys `"0"` and `"1"`; since 0.20.1's change for
+  [#355](https://github.com/viell-dev/slop-effect-schema-http/issues/355), it takes tens of
   milliseconds there, as on 0.19.0. A wrapper where the field written there holds an Option codec
   still refuses. A suspension that is no decoded field's wire side, as in a contract derived with
   `Schema.toCodecJson` or a hand-written rename spelled as `Schema.encodeKeys` spells it, is paired
