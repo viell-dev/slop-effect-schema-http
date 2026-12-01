@@ -3055,8 +3055,9 @@ const rebuildChecks = {
  * itself is judged ({@link copiedFrom}), unless another schema there may take it as its own, as
  * {@link takenAsOwn} says. A field given under a key rename's wire name is compared on the read step
  * with the field it was read into. An unwrapping Option codec's payload is compared whichever side
- * it was given on. A class's own instance is the class's to write, so in the payload of a `Some`
- * given on the decoded side, a union leaves it to a class among its members.
+ * it was given on, and a loss inside a `Some` given on the decoded side is named under the wrapper's
+ * `value`. A class's own instance is the class's to write, so in the payload of such a `Some`, a
+ * union leaves it to a class among its members.
  *
  * For JSON, the canonical codec of `Schema.ObjectKeyword` also copies only the top-level string
  * fields of an object and the positions of an array. Everywhere else a symbol field or a built-in
@@ -3249,7 +3250,8 @@ function rebuildCheck(
             if (some === undefined) return;
             const depth = found.someDepth ?? 0;
             found.someDepth = depth + 1;
-            payload(some.value, result.value, path, found);
+            // The wrapper's `value` is a step of the caller's path, as in every refusal inside it.
+            within(payload, some.value, result.value, path, "value", found);
             found.someDepth = depth;
           }
         };

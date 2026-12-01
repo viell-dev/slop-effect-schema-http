@@ -72,15 +72,16 @@
   to `OptionFromNullOr` or another unwrapping Option codec, `{ held: new Date(0) }` sent `{}` or the
   struct's defaults, as on 0.19.0. It now fails with
   `The schema cannot keep this Date as an object at ["held"]`, at the path the caller used, also for
-  a field given under its wire name. A `Map`, a `Set`, an `Option.none()` and the other values the
-  plain struct refuses are refused too, and so is a `URLSearchParams`, `Map` or `Headers` given to a
-  renamed query or header group. A struct that reads a field the value holds without listing it,
-  such as an `Error`'s `message`, now refuses beside or in a union as it already did on its own.
-  Where another schema at that place may take the value as its own, the struct's reading is sent as
-  on 0.20.1: a class whose own instance it is, in either member order, and a declaration Effect
-  tries before the struct, which writes it as it chooses, as Effect writes the first member that
-  accepts the value. That includes a declaration in a nested union, in `Schema.NullOr`, behind
-  `Schema.suspend` or in an earlier member of an enclosing union
+  a field given under its wire name, and under the wrapper's `value` inside a `Some`, as
+  `["held"]["value"]`, as every other refusal there names it. A `Map`, a `Set`, an `Option.none()`
+  and the other values the plain struct refuses are refused too, and so is a `URLSearchParams`,
+  `Map` or `Headers` given to a renamed query or header group. A struct that reads a field the value
+  holds without listing it, such as an `Error`'s `message`, now refuses beside or in a union as it
+  already did on its own. Where another schema at that place may take the value as its own, the
+  struct's reading is sent as on 0.20.1: a class whose own instance it is, in either member order,
+  and a declaration Effect tries before the struct, which writes it as it chooses, as Effect writes
+  the first member that accepts the value. That includes a declaration in a nested union, in
+  `Schema.NullOr`, behind `Schema.suspend` or in an earlier member of an enclosing union
   ([#396](https://github.com/viell-dev/slop-effect-schema-http/issues/396) records where it would
   write something else). Effect's built-in declarations, such as `Schema.Date` and `Schema.URL`, and
   Effect's classes are asked whether they take the value, so a struct after one that does not, such
