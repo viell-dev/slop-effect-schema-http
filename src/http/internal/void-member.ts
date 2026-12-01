@@ -379,6 +379,44 @@ type Counterpart =
 const kindOf = (ast: SchemaAST.AST): SchemaAST.AST["_tag"] =>
   SchemaAST.toEncoded(ast)._tag;
 
+/**
+ * Encoded kinds that take no object, and so no native Option. Any other kind is taken to take one,
+ * which only makes {@link pairMembers} pair fewer members.
+ */
+const objectless: ReadonlySet<SchemaAST.AST["_tag"]> = new Set([
+  "String",
+  "Number",
+  "Boolean",
+  "BigInt",
+  "Symbol",
+  "UniqueSymbol",
+  "Literal",
+  "TemplateLiteral",
+  "Enum",
+  "Null",
+  "Undefined",
+  "Never",
+]);
+
+/** Whether a node's encoded side can take an object, as a native Option is. */
+const takesObject = (ast: SchemaAST.AST): boolean => {
+  const encoded = SchemaAST.toEncoded(ast);
+  return encoded._tag === "Union"
+    ? encoded.types.some(takesObject)
+    : !objectless.has(encoded._tag);
+};
+
+/** Each member's index among the members of `union` that can take an object, if it can. */
+const objectPlaces = (
+  union: SchemaAST.Union,
+): ReadonlyArray<number | undefined> => {
+  const places: Array<number | undefined> = [];
+  let next = 0;
+  for (const member of union.types)
+    places.push(takesObject(member) ? next++ : undefined);
+  return places;
+};
+
 const memberPairings = new WeakMap<
   SchemaAST.AST,
   WeakMap<SchemaAST.AST, ReadonlyArray<SchemaAST.AST | undefined>>
@@ -391,16 +429,26 @@ const memberPairings = new WeakMap<
  * @remarks
  * A union reads a value with the first member that takes it, on each side in its own order, so a
  * member's index is no place in the data, as a key or a list index is. A wire member that is the
- * very node `toEncoded` returns for a decoded member pairs with it wherever it is listed; where
- * several decoded members have that node, only the one in its place pairs. A member without that
- * identity pairs with the one in its place only where nothing shows another order: both unions have
- * as many members, no member is the projection of one listed elsewhere, and each member without
- * identity has the encoded kind of the one in its place. Effect's copies keep the order, and keep
- * the identity of every member that holds no suspension. `Schema.toCodecJson` moves the members
- * that encode `BigInt`, `Symbol` and `UniqueSymbol` first and gives them another encoded kind, so
- * the kinds in place differ. A hand-written wire union can list members in any order: one whose
- * members are not `toEncoded`'s nodes is paired by place, which is wrong where it lists members of
- * the same kinds in another order (#397).
+ * very node `toEncoded` returns for a decoded member pairs with it only in its own place: at the
+ * same index, or at the same index among the members that can take an object, as a native Option
+ * is. `Schema.toCodecJson` moves the members that encode `BigInt`, `Symbol` and `UniqueSymbol`
+ * first and writes them as kinds that take no object, so each other member keeps its place among
+ * those that take one. An identity member listed elsewhere is not paired, because the decoded union
+ * may read the value with another member: where the codec's wire member passes a native Option on
+ * unchanged, as `Any` does, the decoded union's plain member keeps it. So nothing below such a
+ * member is followed, and a None that its codec's wire side reads is sent as the schema writes it
+ * (#406). The places among members that take an object are counted on each side from its own
+ * encoded kinds, so a member before the codec that the derivation writes as a string, as it writes
+ * a `Date`, moves it out of its place too.
+ *
+ * A member without that identity pairs with the one in its place only where nothing shows another
+ * order: both unions have as many members, no member is the projection of one listed elsewhere, and
+ * each member without identity has the encoded kind of the one in its place. Effect's copies keep
+ * the order, and keep the identity of every member that holds no suspension. `Schema.toCodecJson`
+ * gives a moved member another encoded kind, so the kinds in place differ, and a member it builds
+ * again is paired with nothing in such a union (#406). A hand-written wire union can list members
+ * in any order: one whose members are not `toEncoded`'s nodes is paired by place, which is wrong
+ * where it lists members of the same kinds in another order (#397).
  */
 const pairMembers = (
   decoded: SchemaAST.Union,
@@ -427,11 +475,15 @@ const pairMembers = (
         ? kindOf(member) === kindOf(placed)
         : own[at]!.includes(placed);
     });
+  const decodedTaking = decoded.types.filter(takesObject);
+  const wirePlaces = objectPlaces(wire);
   const pairs = own.map((found, at) => {
     const placed = decoded.types[at];
     if (found.length === 0) return inPlace ? placed : undefined;
     if (placed !== undefined && found.includes(placed)) return placed;
-    return found.length === 1 ? found[0] : undefined;
+    const place = wirePlaces[at];
+    const taking = place === undefined ? undefined : decodedTaking[place];
+    return taking !== undefined && found.includes(taking) ? taking : undefined;
   });
   if (byWire === undefined) {
     byWire = new WeakMap();
