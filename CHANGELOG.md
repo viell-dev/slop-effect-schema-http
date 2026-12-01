@@ -129,27 +129,17 @@
   with no ancestor rename. Both now refuse, as a `None` one level down already did. Give the field
   on its decoded side or its encoded payload.
 
-  Below a suspension that a contract derived with `Schema.toCodecJson` writes, or a hand-written
-  rename spelled as `Schema.encodeKeys` spells it, a union's members are now paired with the decoded
-  union's where the schemas show that both sides read a value with them, which
-  `Schema.toCodecJson`'s reorder keeps. With `held: suspend(() => Union([Codec, Plain, BigInt]))`,
-  where `Codec = Struct({ x: OptionFromNullOr(P) })` and `Plain = Struct({ x: NullOr(Any) })`,
-  `Schema.toCodecJson` lists the `BigInt` member first, and a `None` given at `x`, which the codec's
-  wire member reads, was sent as `{}`. It now refuses. A `Some` there, which `Plain` reads, is sent
-  as `Any` writes it, as on 0.20.0. A codec member that pairs with nothing is not followed, so such
-  a `None` is still sent as `{}`
-  ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)). That covers a
-  hand-written wire union that lists `Schema.toEncoded(Codec)` without first listing that of each
-  member the decoded union lists before `Codec`. It also covers, in a union with a `BigInt` or
-  `Symbol` member, a codec member that `Schema.toCodecJson` builds again, as it does one holding a
-  `Number`, a `Date` or a suspension, and, where it moves such a member first, a codec member listed
-  after one whose wire side it does not keep, such as a `Date` or a `TimeZoneOffset`, which it
-  writes as a string or a number, or a `Duration`, which it builds again. A hand-written wire union
-  of new members of the same kinds, listed in another order, is paired by place, so such a `Some`
-  now refuses where 0.20.0 sent it
-  ([#397](https://github.com/viell-dev/slop-effect-schema-http/issues/397)). List a hand-written
-  wire union's members in the decoded union's order: a `None` that the codec's wire member reads
-  then refuses, and a `Some` that `Plain` reads is sent.
+  Inside a union in such a wire side, a member is followed where it is the decoded member's own wire
+  side at the same index, or, where Effect or `Schema.toCodecJson` builds it again, where it stands
+  in its place for the decoded union's only member that can take an object, as in
+  `next: optional(suspend(() => Node))`, whose `None` two or more levels down was sent as `{}` and
+  now refuses. A union reads a value with the first member that takes it on each side, and a
+  member's reading can rebuild the object it reads so that a member listed before it on the other
+  side takes the result, so no other member is followed. A `None` that a codec's wire member reads
+  is still sent as `{}` in a union that `Schema.toCodecJson` reorders, in a hand-written wire union
+  that lists the members in another order, and where a codec member without identity sits beside
+  another member that can take an object
+  ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)).
 - **Message change:** a `Some` given on the encoded side in those positions was refused already,
   naming the caller's field, as in
   `The schema cannot keep this field with the rest of the value at ["row"]["1"]`. It now reports the
