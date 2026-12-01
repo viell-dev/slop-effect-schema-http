@@ -84,16 +84,11 @@
 
 - The loose writer now follows a hand-written codec that can omit its key into its payload, as it
   follows one that writes a value. Where a field beside it fails its strict write, such a codec
-  keeps `limit` where 0.20.1 sent it nowhere or refused, if the writer finds the payload on the
-  wire. `Body.jsonSchema` applies the JSON codec first, which rebuilds a payload holding a `Number`,
-  `Date`, `BigInt`, `UndefinedOr`, `Schema.optional`, `Schema.Unknown` or `Schema.Option` field, a
-  codec that writes `undefined` or a suspension. Through such a payload, and through a codec with an
-  effectful encoder, a hand-written codec, whether it writes a value or can omit its key, can still
-  lose `limit` there with no error; the built-in codec keeps it
-  ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)). Through a followed
-  codec, a union member in the payload whose strict write fails runs its encoder as often as it does
-  through the other followed codecs and at a plain field: four times for one request, where it ran
-  three through a codec that can omit its key
+  keeps `limit` where 0.20.1 sent it nowhere or refused. The entry below extends this to every codec
+  that reads a payload ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)).
+  Through a followed codec, a union member in the payload whose strict write fails runs its encoder
+  as often as it does through the other followed codecs and at a plain field: four times for one
+  request, where it ran three through a codec that can omit its key
   ([#385](https://github.com/viell-dev/slop-effect-schema-http/issues/385)).
 
 - Inside a `Some` written loosely, as beside a field whose strict write fails, a hand-written codec
@@ -365,6 +360,29 @@
   runs, as on 0.20.1 ([#370](https://github.com/viell-dev/slop-effect-schema-http/issues/370)). A
   dropped field the reading made, such as a constructor default, is not the caller's, so it adds no
   run and changes no bytes, and nor does a value that is not plain data.
+
+- **Breaking:** the loose writer follows every Option codec that reads a payload into that payload,
+  so a stated field the read kept is written or refused
+  ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)). Effect reads a `Some`'s
+  payload against the codec's decoded side, taking the first member that fits, before the codec's
+  encoder runs. Where a field beside it fails its strict write, as one whose encoder adds a key its
+  wire struct does not state, `Some({ owner, limit })` therefore sent `limit` nowhere in 0.20.1
+  through a hand-written codec with an effectful encoder, with a
+  `transformOptional`/`transformOptionalEffect` pair or followed by a second transformation, and
+  through one over a payload `Body.jsonSchema` rebuilds, such as one holding a `Number`, `Date`,
+  `Schema.Unknown` or `Schema.Option` field, a codec that writes `undefined`, or a suspension. It
+  now keeps `limit`, as `OptionFromNullOr` does, also where such a codec sits in a union with a
+  scalar inside another `Some`. A codec whose own encoder refuses what the read kept, such as an
+  effectful one that refuses a `Some` holding `limit: "l"`, sent the value without `limit` in
+  0.20.1, even with no failing field beside it. It now fails naming the field, as
+  `["inner"]["value"]["limit"]` for `Struct({ inner: codec })`, so such a request now fails with a
+  `SchemaError`. Given that codec's encoded payload, the request was refused naming `limit`; it is
+  now refused with the encoder's own message, or with `Expected Option` where the codec is the whole
+  value ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). The codec's
+  encoder runs as often as before, and a payload member's encoder or check as often as through a
+  codec the writer already followed. A payload member that cannot write the value at all still loses
+  `limit` through such a codec, as before
+  ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)).
 
 ## 0.20.1 — 2026-11-28
 

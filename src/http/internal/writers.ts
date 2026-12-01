@@ -10,7 +10,10 @@ import { candidates } from "./candidates.js";
 import {
   choosesOpaqueOption,
   classFields,
+  decodedCodecs,
+  type DecodedCodecs,
   isOptionDeclaration,
+  readsOptionPayload,
   takesNoObject,
   unwrappedPayloadSource,
   writtenOptionSource,
@@ -687,13 +690,18 @@ function mapSame<A>(
  * @remarks
  * Each union pre-selects and orders its members by the installed Effect's rules, so it writes what
  * the plain writer writes when it can keep the whole value. It follows suspensions when written,
- * classes into their structs, and unwrapping Option codecs into their payloads. A transformation or
- * middleware on a union itself makes Effect choose again on a transformed copy. That choice is
- * noted against the copy and remains the schema's own.
+ * classes into their structs, and every Option codec that reads a payload into that payload, on
+ * both sides, whatever its encoder does with it. A transformation or middleware on a union itself
+ * makes Effect choose again on a transformed copy. That choice is noted against the copy and
+ * remains the schema's own.
  */
 export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
   type Visit = (ast: SchemaAST.AST, source?: SchemaAST.AST) => SchemaAST.AST;
-  const walker = (inPayload: boolean): Visit => {
+  /**
+   * A walk of the schema, or of a payload. Inside a codec's decoded payload, `within` finds the
+   * codecs nested there by identity, because that payload holds none of its own.
+   */
+  const walker = (inPayload: boolean, within?: DecodedCodecs): Visit => {
     const cache = new WeakMap<SchemaAST.AST, SchemaAST.AST>();
     const projections = new WeakMap<
       SchemaAST.AST,
@@ -703,7 +711,7 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
       if (source === ast) {
         const cached = cache.get(ast);
         if (cached !== undefined) return cached;
-        const result = rewrite(ast, source, visit, inPayload);
+        const result = rewrite(ast, source, visit, inPayload, within);
         cache.set(ast, result);
         return result;
       }
@@ -714,7 +722,7 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
       }
       const cached = projected.get(ast);
       if (cached !== undefined) return cached;
-      const result = rewrite(ast, source, visit, inPayload);
+      const result = rewrite(ast, source, visit, inPayload, within);
       projected.set(ast, result);
       return result;
     };
@@ -728,41 +736,48 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
     source: SchemaAST.AST,
     visit: Visit,
     inPayload: boolean,
+    within: DecodedCodecs | undefined,
   ): SchemaAST.AST => {
     // A synthetic strict attempt would change which member Effect writes inside a tagged Option.
-    if (inPayload && source._tag === "Union" && choosesOpaqueOption(source))
+    // An Option the writer follows into its payload is not opaque.
+    if (
+      inPayload &&
+      source._tag === "Union" &&
+      choosesOpaqueOption(
+        source,
+        (type) => payloadWalk(type, type, visit, within) !== undefined,
+      )
+    )
       return ast;
     if (ast._tag === "Suspend") {
       // Follow a suspended schema only when it is written, so a recursive one stays finite.
       let target: SchemaAST.AST | undefined;
       return new SchemaAST.Suspend(
         () =>
-          (target ??= visit(
-            ast.thunk(),
+          (target ??=
             source !== ast && source._tag === "Suspend"
-              ? source.thunk()
-              : undefined,
-          )),
+              ? visit(ast.thunk(), source.thunk())
+              : // In a decoded payload, the codecs behind a suspension are found once it resolves.
+                visit(within?.resolveAndRecord(ast) ?? ast.thunk())),
         ast.annotations,
         undefined,
         ast.encoding,
         ast.context,
       );
     }
-    const payload =
-      source._tag === "Declaration" ? writtenOptionSource(source) : undefined;
+    const follow = payloadWalk(ast, source, visit, within);
     if (
       ast._tag !== "Objects" &&
       ast._tag !== "Arrays" &&
       ast._tag !== "Union" &&
       classFields(ast) === undefined &&
-      payload === undefined
+      follow === undefined
     )
       return ast;
     const encoding =
       ast.encoding &&
       mapSame(ast.encoding, (link) => {
-        const target = (payload === undefined ? visit : visitPayload)(link.to);
+        const target = (follow === undefined ? visit : visitPayload)(link.to);
         return target === link.to
           ? link
           : new SchemaAST.Link(target, link.transformation);
@@ -770,11 +785,9 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
     if (ast._tag === "Declaration") {
       // Effect parses the native Some's payload before applying the codec's encoding links.
       const typeParameters =
-        payload === undefined
+        follow === undefined
           ? ast.typeParameters
-          : mapSame(ast.typeParameters, (parameter) =>
-              visitPayload(parameter, payload),
-            );
+          : mapSame(ast.typeParameters, (parameter) => follow(parameter));
       return encoding === ast.encoding && typeParameters === ast.typeParameters
         ? ast
         : new SchemaAST.Declaration(
@@ -866,6 +879,48 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
         )
       : ast;
   };
+  /**
+   * How to walk the payload of the codec at a place, or undefined where there is none to follow.
+   *
+   * @remarks
+   * Effect parses a Some's payload against the codec's decoded payload before its encoder runs, so
+   * a union there takes its first fit before the encoder sees the value. Every codec that reads a
+   * payload is followed there, so such a union can keep the whole value as anywhere else, and its
+   * encoder then runs on what the read kept, as often as it ran before.
+   *
+   * A codec whose payload is found on the wire is walked with that payload as the provenance of
+   * its nested codecs. Any other, such as one with an effectful encoder, more than one
+   * transformation, or a payload the JSON codec rebuilds, is walked through its decoded payload
+   * alone, where a nested codec is found by identity, as the comparison finds it: `Schema.toType`
+   * keeps the decoded side of the codec the JSON codec rebuilt. A native Option found by neither is
+   * a `Schema.Option`, whose contents stay Effect's.
+   */
+  const payloadWalk = (
+    ast: SchemaAST.AST,
+    source: SchemaAST.AST,
+    visit: Visit,
+    within: DecodedCodecs | undefined,
+  ): Visit | undefined => {
+    if (source._tag !== "Declaration") return undefined;
+    const payload = writtenOptionSource(source);
+    if (payload !== undefined)
+      return (parameter) => visitPayload(parameter, payload);
+    if (readsOptionPayload(source) && source.typeParameters.length === 1) {
+      let decoded = decodedWalks.get(source);
+      if (decoded === undefined)
+        decodedWalks.set(
+          source,
+          (decoded = walker(true, decodedCodecs([source]))),
+        );
+      return decoded;
+    }
+    return source === ast &&
+      isOptionDeclaration(ast) &&
+      within?.has(ast) === true
+      ? visit
+      : undefined;
+  };
+  const decodedWalks = new WeakMap<SchemaAST.AST, Visit>();
   const visitPayload = walker(true);
   return walker(false)(root);
 };

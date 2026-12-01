@@ -2752,7 +2752,7 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
       }),
   );
 
-  /** A codec the loose writer does not follow: its encoder is effectful. */
+  /** A codec whose encoder is effectful. */
   const effectful = (payload: Codec) =>
     Schema.NullOr(payload).pipe(
       Schema.decodeTo(
@@ -2767,55 +2767,121 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
         ),
       ),
     );
-  const Numbered = Schema.Union([
-    Owner,
-    Schema.Struct({ owner: Schema.String, limit: Schema.Number }),
-  ]);
-  const numbered = { ...owner, limit: 7 };
-  /** A codec the loose writer does not follow into its payload, given a Some holding `limit`. */
-  interface NotFollowed {
+  /** A codec that can omit its key, whose getters transform the whole optional value. */
+  const optionalEffect = (payload: Codec) =>
+    Schema.optional(payload).pipe(
+      Schema.decodeTo(
+        Schema.Option(Schema.toType(payload)),
+        new SchemaTransformation.Transformation(
+          SchemaGetter.transformOptional<Option.Option<unknown>, unknown>(
+            (value) =>
+              Option.some(Option.flatMap(value, Option.fromUndefinedOr)),
+          ),
+          SchemaGetter.transformOptionalEffect<unknown, Option.Option<unknown>>(
+            (value) => Effect.succeed(Option.flatMap(value, (some) => some)),
+          ),
+        ),
+      ),
+    );
+  /** A hand-written codec followed by a second transformation link. */
+  const twoLinks = (payload: Codec) =>
+    fromNull(payload).pipe(
+      Schema.decodeTo(
+        Schema.Option(Schema.toType(payload)),
+        SchemaTransformation.transform<
+          Option.Option<unknown>,
+          Option.Option<unknown>
+        >({ decode: (value) => value, encode: (value) => value }),
+      ),
+    );
+  /** The wider member's `limit` as the JSON codec rebuilds it, given and sent. */
+  const rebuilt = (limit: Codec, given: unknown, sent: unknown = given) => ({
+    payload: Schema.Union([
+      Owner,
+      Schema.Struct({ owner: Schema.String, limit }),
+    ]),
+    given: { ...owner, limit: given },
+    sent: { ...owner, limit: sent },
+  });
+  const Numbered = rebuilt(Schema.Number, 7);
+  /** The suspended payload of the #382 review, whose `next` holds a union. */
+  const Linked: Codec = Schema.suspend(() =>
+    Schema.Struct({
+      owner: Schema.String,
+      next: Schema.optionalKey(
+        Schema.Union([
+          Owner,
+          Schema.Struct({
+            owner: Schema.String,
+            limit: Schema.String,
+            next: Schema.optionalKey(Linked),
+          }),
+        ]),
+      ),
+    }),
+  );
+  /** A codec whose payload Effect reads before its encoder runs, and a Some holding `limit` for it. */
+  interface KeptRow {
     readonly held: Codec;
     readonly given: unknown;
     readonly whole: unknown;
-    readonly narrowed: unknown;
     readonly limit: string;
   }
-  const notFollowed: ReadonlyArray<NotFollowed> = [
-    ...through(effectful).map((position) => ({
-      held: position.held,
-      given: position.give(wide),
-      whole: position.sent(wide),
-      narrowed: position.sent(owner),
-      limit: position.limit,
-    })),
-    // `Body.jsonSchema` applies the JSON codec first, which rebuilds a payload holding a `Number`
-    // field, or a codec that writes `undefined`, so the writer no longer finds the payload the
-    // hand-written codec was built over.
-    {
-      held: fromNull(Numbered),
-      given: Option.some(numbered),
-      whole: numbered,
-      narrowed: owner,
-      limit: '["held"]["value"]["limit"]',
-    },
-    {
-      held: optionalKey(Numbered),
-      given: Option.some(numbered),
-      whole: numbered,
-      narrowed: owner,
-      limit: '["held"]["value"]["limit"]',
-    },
-    {
-      held: fromNull(
-        Schema.Struct({ inner: Schema.OptionFromOptional(Filter) }),
+  const keptRow = (
+    held: Codec,
+    given: unknown,
+    whole: unknown,
+    limit = '["held"]["value"]["limit"]',
+  ): KeptRow => ({ held, given, whole, limit });
+  const atPositions = (codec: (payload: Codec) => Codec) =>
+    through(codec).map((position) =>
+      keptRow(
+        position.held,
+        position.give(wide),
+        position.sent(wide),
+        position.limit,
       ),
-      given: Option.some({ inner: Option.some(wide) }),
-      whole: { inner: wide },
-      narrowed: { inner: owner },
-      limit: '["held"]["value"]["inner"]["value"]["limit"]',
-    },
+    );
+  // `Body.jsonSchema` applies the JSON codec first, which rebuilds a payload holding a `Number`,
+  // `Date`, `Schema.Unknown` or `Schema.Option` field, a codec that writes `undefined`, or a
+  // suspension, so the payload the hand-written codec was built over is no longer on the wire.
+  const rebuiltPayloads = (
+    codec: (payload: Codec) => Codec,
+  ): ReadonlyArray<KeptRow> => {
+    const dated = rebuilt(Schema.Date, new Date(0), new Date(0).toISOString());
+    const unknown = rebuilt(Schema.Unknown, "l");
+    const option = rebuilt(Schema.Option(Schema.String), Option.some("l"), {
+      _tag: "Some",
+      value: "l",
+    });
+    return [
+      ...[Numbered, dated, unknown, option].map((field) =>
+        keptRow(codec(field.payload), Option.some(field.given), field.sent),
+      ),
+      keptRow(
+        codec(Schema.Struct({ inner: Schema.OptionFromOptional(Filter) })),
+        Option.some({ inner: Option.some(wide) }),
+        { inner: wide },
+        '["held"]["value"]["inner"]["value"]["limit"]',
+      ),
+      keptRow(
+        codec(Linked),
+        Option.some({ ...owner, next: wide }),
+        { ...owner, next: wide },
+        '["held"]["value"]["next"]["limit"]',
+      ),
+    ];
+  };
+  /** Each codec #378 found the loose writer did not follow, at each position. */
+  const reachedThroughDecodedPayload: ReadonlyArray<KeptRow> = [
+    ...atPositions(effectful),
+    ...atPositions(optionalEffect),
+    ...atPositions(twoLinks),
+    ...rebuiltPayloads(fromNull),
+    ...rebuiltPayloads(optionalKey),
+    ...rebuiltPayloads(effectful),
   ];
-  const besideAdds = ({ held, given }: NotFollowed) =>
+  const besideAdds = ({ held, given }: KeptRow) =>
     json(Schema.Struct({ held, s: Adds }), {
       held: given,
       s: { a: "a" },
@@ -2823,10 +2889,10 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/364
   it.effect(
-    "refuses a stated field a stray key costs through a codec the writer does not follow",
+    "refuses a stated field a stray key costs through a codec with an effectful encoder",
     () =>
       Effect.gen(function* () {
-        // What its encoder writes plays no part in the check, so the codec need not be followed.
+        // What its encoder writes plays no part in the check.
         for (const position of through(effectful)) {
           const failure = yield* Effect.flip(send(position, withStray));
           expect(failure.message).toContain(position.limit);
@@ -2840,34 +2906,423 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/378
   it.effect(
-    "currently loses what the read kept through a codec the writer does not follow when a sibling's strict write fails",
+    "keeps what the read kept through a codec whose payload is not found on the wire when a sibling's strict write fails",
     () =>
       Effect.gen(function* () {
-        for (const row of notFollowed)
+        for (const row of reachedThroughDecodedPayload) {
           expect(yield* besideAdds(row)).toEqual({
-            held: row.narrowed,
+            held: row.whole,
             s: { a: "a" },
           });
-        // Without the failing sibling, the strict write keeps `limit`.
-        for (const { held, given, whole } of notFollowed)
+          // Without the failing sibling, the strict write keeps `limit` too.
           expect(
-            yield* json(Schema.Struct({ held }), { held: given } as never),
-          ).toEqual({ held: whole });
+            yield* json(Schema.Struct({ held: row.held }), {
+              held: row.given,
+            } as never),
+          ).toEqual({ held: row.whole });
+        }
       }),
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/378
-  it.effect.fails(
-    "keeps or refuses what the read kept through a codec the writer does not follow when a sibling's strict write fails",
+  it.effect(
+    "keeps what the read kept through such a codec in a union beside a scalar inside another Some",
     () =>
       Effect.gen(function* () {
-        for (const row of notFollowed)
-          yield* Effect.match(besideAdds(row), {
-            onSuccess: (body) =>
-              expect(body).toEqual({ held: row.whole, s: { a: "a" } }),
-            onFailure: (failure) =>
-              expect(failure.message).toContain(row.limit),
+        // Each outer codec reaches its payload through its decoded side, where such a union of an
+        // Option codec and a scalar is followed as one holding a codec found on the wire is.
+        for (const outer of [fromNull, effectful, Schema.OptionFromNullOr])
+          for (const inner of [effectful, Schema.OptionFromNullOr])
+            for (const choice of [
+              (codec: Codec) => Schema.Union([codec, Schema.Number]),
+              Schema.NullOr,
+            ]) {
+              const schema = Schema.Struct({
+                outer: outer(
+                  Schema.Struct({ inner: choice(inner(Numbered.payload)) }),
+                ),
+                s: Adds,
+              });
+              expect(
+                yield* json(schema, {
+                  outer: Option.some({ inner: Option.some(Numbered.given) }),
+                  s: { a: "a" },
+                } as never),
+              ).toEqual({ outer: { inner: Numbered.sent }, s: { a: "a" } });
+            }
+      }),
+  );
+
+  /** A codec whose effectful encoder refuses a Some whose `limit` is `"l"`. */
+  const refusing = Schema.NullOr(Filter).pipe(
+    Schema.decodeTo(
+      Schema.Option(Schema.toType(Filter)),
+      new SchemaTransformation.Transformation(
+        SchemaGetter.transform<
+          Option.Option<typeof Filter.Type>,
+          typeof Filter.Type | null
+        >(Option.fromNullOr),
+        SchemaGetter.transformEffect<
+          typeof Filter.Type | null,
+          Option.Option<typeof Filter.Type>
+        >((value) =>
+          Option.isSome(value) &&
+          "limit" in value.value &&
+          value.value.limit === "l"
+            ? Effect.fail(
+                new SchemaIssue.InvalidValue({ message: "limit l is refused" }),
+              )
+            : Effect.succeed(Option.getOrElse(value, () => null)),
+        ),
+      ),
+    ),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "refuses a field the codec's own encoder refuses where it sent the value without it",
+    () =>
+      Effect.gen(function* () {
+        // Effect's own encoding writes the narrower member before the encoder sees `limit`.
+        const refused = Option.some({ ...owner, limit: "l" });
+        const rows = [
+          [
+            Schema.Struct({ inner: refusing }),
+            { inner: refused },
+            '["inner"]["value"]["limit"]',
+          ],
+          [
+            Schema.Struct({ inner: refusing, s: Adds }),
+            { inner: refused, s: { a: "a" } },
+            '["inner"]["value"]["limit"]',
+          ],
+          [
+            Schema.Struct({
+              held: Schema.OptionFromNullOr(Schema.Struct({ inner: refusing })),
+            }),
+            { held: Option.some({ inner: refused }) },
+            '["held"]["value"]["inner"]["value"]["limit"]',
+          ],
+        ] as const;
+        for (const [schema, given, path] of rows) {
+          const failure = yield* Effect.flip(json(schema, given as never));
+          expect(failure.message).toContain(path);
+        }
+        // A Some it accepts sends as before.
+        const accepted = { ...owner, limit: "m" };
+        expect(
+          yield* json(Schema.Struct({ inner: refusing, s: Adds }), {
+            inner: Option.some(accepted),
+            s: { a: "a" },
+          }),
+        ).toEqual({ inner: accepted, s: { a: "a" } });
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "refuses a union holding such a codec as before, in each order and inside a Some",
+    () =>
+      Effect.gen(function* () {
+        // #359's loose attempt of the member that holds the value lost `limit` here (#401).
+        const withInner = Schema.Struct({ n: Schema.String, inner: refusing });
+        const narrow = Schema.Struct({ n: Schema.String });
+        const value = { n: "n", inner: Option.some({ ...owner, limit: "l" }) };
+        for (const [schema, given, path] of [
+          [
+            Schema.Union([withInner, narrow]),
+            value,
+            '["held"]["inner"]["value"]["limit"]',
+          ],
+          [Schema.Union([narrow, withInner]), value, '["held"]["inner"]'],
+          [
+            Schema.OptionFromNullOr(Schema.Union([narrow, withInner])),
+            Option.some(value),
+            '["held"]["value"]["inner"]',
+          ],
+          [
+            Schema.OptionFromNullOr(Schema.Union([withInner, narrow])),
+            Option.some(value),
+            '["held"]["value"]["inner"]["value"]["limit"]',
+          ],
+        ] as const) {
+          const failure = yield* Effect.flip(
+            json(Schema.Struct({ held: schema }), { held: given } as never),
+          );
+          expect(failure.message).toContain(path);
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "keeps limit as before through the built-in codecs and a codec whose payload is on the wire",
+    () =>
+      Effect.gen(function* () {
+        const controls: ReadonlyArray<readonly [Codec, object]> = [
+          [fromNull(Filter), wide],
+          [optionalKey(Filter), wide],
+          [Schema.OptionFromNullOr(Filter), wide],
+          [Schema.OptionFromOptional(Filter), wide],
+          [Schema.OptionFromNullOr(Numbered.payload), Numbered.given],
+          [Schema.OptionFromOptional(Numbered.payload), Numbered.given],
+        ];
+        for (const [held, given] of controls) {
+          const schema = Schema.Struct({ held, s: Adds });
+          expect(
+            yield* json(schema, {
+              held: Option.some(given),
+              s: { a: "a" },
+            } as never),
+          ).toEqual({ held: given, s: { a: "a" } });
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "runs a codec's effectful encoder as often as a synchronous one's where the writer now reaches its payload",
+    () =>
+      Effect.gen(function* () {
+        const runs = { encoder: 0, member: 0 };
+        const countedLimit = Schema.String.pipe(
+          Schema.encodeTo(
+            Schema.String,
+            new SchemaTransformation.Transformation(
+              SchemaGetter.transform<string, string>((limit) => limit),
+              SchemaGetter.transformEffect<string, string>((limit) =>
+                Effect.sync(() => {
+                  runs.member += 1;
+                  return limit;
+                }),
+              ),
+            ),
+          ),
+        );
+        const payload = Schema.Union([
+          Owner,
+          Schema.Struct({ owner: Schema.String, limit: countedLimit }),
+        ]);
+        const counted = (effect: boolean) =>
+          Schema.NullOr(payload).pipe(
+            Schema.decodeTo(
+              Schema.Option(Schema.toType(payload)),
+              new SchemaTransformation.Transformation(
+                SchemaGetter.transform<
+                  Option.Option<typeof payload.Type>,
+                  typeof payload.Encoded | null
+                >(Option.fromNullOr),
+                effect
+                  ? SchemaGetter.transformEffect<
+                      typeof payload.Type | null,
+                      Option.Option<typeof payload.Type>
+                    >((value) =>
+                      Effect.sync(() => {
+                        runs.encoder += 1;
+                        return Option.getOrElse(value, () => null);
+                      }),
+                    )
+                  : SchemaGetter.transform<
+                      typeof payload.Type | null,
+                      Option.Option<typeof payload.Type>
+                    >((value) => {
+                      runs.encoder += 1;
+                      return Option.getOrElse(value, () => null);
+                    }),
+              ),
+            ),
+          );
+        const count = (effect: boolean) =>
+          Effect.gen(function* () {
+            runs.encoder = 0;
+            runs.member = 0;
+            const sent = yield* json(
+              Schema.Struct({ held: counted(effect), s: Adds }),
+              { held: Option.some(wide), s: { a: "a" } } as never,
+            );
+            return { sent, ...runs };
           });
+        const synchronous = yield* count(false);
+        expect(synchronous.sent).toEqual({ held: wide, s: { a: "a" } });
+        expect(yield* count(true)).toEqual(synchronous);
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/411
+  const RefusingLimit = Schema.String.pipe(
+    Schema.encodeTo(
+      Schema.String,
+      new SchemaTransformation.Transformation(
+        SchemaGetter.transform<string, string>((limit) => limit),
+        SchemaGetter.transformEffect<string, string>((limit) =>
+          limit === "l"
+            ? Effect.fail(new SchemaIssue.InvalidValue({ message: "no l" }))
+            : Effect.succeed(limit),
+        ),
+      ),
+    ),
+  );
+  /** A string whose encoded side must be at least nine long, which `"l"` is not. */
+  const LongLimit = Schema.String.pipe(
+    Schema.encodeTo(Schema.String.check(Schema.isMinLength(9)), {
+      decode: SchemaGetter.passthrough(),
+      encode: SchemaGetter.passthrough(),
+    }),
+  );
+  /** Payloads whose wider member cannot write `limit: "l"`, strictly or loosely. */
+  const unwritableLimit = [RefusingLimit, LongLimit].map((limit) =>
+    Schema.Union([Owner, Schema.Struct({ owner: Schema.String, limit })]),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/411
+  it.effect(
+    "currently loses a stated field whose own member cannot write it through a codec whose write is not compared",
+    () =>
+      Effect.gen(function* () {
+        for (const payload of unwritableLimit) {
+          for (const codec of [fromNull, effectful, optionalKey])
+            expect(
+              yield* json(Schema.Struct({ held: codec(payload) }), {
+                held: Option.some(wide),
+              } as never),
+            ).toEqual({ held: owner });
+          // The built-in codec refuses it.
+          const failure = yield* Effect.flip(
+            json(Schema.Struct({ held: Schema.OptionFromNullOr(payload) }), {
+              held: Option.some(wide),
+            } as never),
+          );
+          expect(failure.message).toContain('["held"]["value"]["limit"]');
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/411
+  it.effect.fails(
+    "refuses a stated field whose own member cannot write it through a codec whose write is not compared",
+    () =>
+      Effect.gen(function* () {
+        for (const payload of unwritableLimit)
+          for (const codec of [fromNull, effectful, optionalKey]) {
+            const failure = yield* Effect.flip(
+              json(Schema.Struct({ held: codec(payload) }), {
+                held: Option.some(wide),
+              } as never),
+            );
+            expect(failure.message).toContain('["held"]["value"]["limit"]');
+          }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/412
+  class WideClass extends Schema.Class<WideClass>("WideClass")(Wide.fields) {}
+  const classInSome = (codec: (payload: Codec) => Codec) =>
+    Schema.Struct({
+      outer: Schema.OptionFromNullOr(
+        Schema.Struct({ inner: codec(Schema.Union([Owner, WideClass])) }),
+      ),
+    });
+  const plainInSome = {
+    outer: Option.some({ inner: Option.some(wide) }),
+  } as never;
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/412
+  it.effect(
+    "currently loses a stated field a class member cannot take as plain data through such a codec inside a Some",
+    () =>
+      Effect.gen(function* () {
+        for (const codec of [fromNull, effectful])
+          expect(yield* json(classInSome(codec), plainInSome)).toEqual({
+            outer: { inner: owner },
+          });
+        // The built-in codec refuses it.
+        const failure = yield* Effect.flip(
+          json(classInSome(Schema.OptionFromNullOr), plainInSome),
+        );
+        expect(failure.message).toContain(
+          '["outer"]["value"]["inner"]["value"]["limit"]',
+        );
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/412
+  it.effect.fails(
+    "refuses a stated field a class member cannot take as plain data through such a codec inside a Some",
+    () =>
+      Effect.gen(function* () {
+        for (const codec of [fromNull, effectful]) {
+          const failure = yield* Effect.flip(
+            json(classInSome(codec), plainInSome),
+          );
+          expect(failure.message).toContain(
+            '["outer"]["value"]["inner"]["value"]["limit"]',
+          );
+        }
+      }),
+  );
+
+  // A codec whose wire side refuses a payload whose `limit` is `"l"`.
+  const checked = Schema.NullOr(Filter)
+    .pipe(
+      Schema.check(
+        Schema.makeFilter(
+          (value) =>
+            value === null ||
+            !("limit" in value) ||
+            value.limit !== "l" ||
+            "limit l is refused",
+        ),
+      ),
+    )
+    .pipe(
+      Schema.decodeTo(
+        Schema.Option(Schema.toType(Filter)),
+        SchemaTransformation.transform<
+          Option.Option<typeof Filter.Type>,
+          typeof Filter.Type | null
+        >({
+          decode: Option.fromNullOr,
+          encode: (value) => Option.getOrElse(value, () => null),
+        }),
+      ),
+    );
+  const refusesOwnPayload = [
+    [Schema.Struct({ inner: checked }), { inner: wide }, '["inner"]'],
+    [checked, wide, ""],
+    [refusing, wide, ""],
+  ] as const;
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/413
+  it.effect(
+    "currently refuses with the decoded side's message where a codec refuses what the read kept from its encoded payload",
+    () =>
+      Effect.gen(function* () {
+        for (const [schema, given, at] of refusesOwnPayload) {
+          const failure = yield* Effect.flip(json(schema, given as never));
+          expect(failure.message).toBe(
+            at === "" ? "Expected Option" : `Expected Option\n  at ${at}`,
+          );
+        }
+        // As a field, an encoder's own refusal gives its own message.
+        const own = yield* Effect.flip(
+          json(Schema.Struct({ inner: refusing }), { inner: wide } as never),
+        );
+        expect(own.message).toContain("limit l is refused");
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/413
+  it.effect.fails(
+    "refuses naming the field or with the codec's own message where a codec refuses what the read kept from its encoded payload",
+    () =>
+      Effect.gen(function* () {
+        for (const [schema, given, at] of refusesOwnPayload) {
+          const failure = yield* Effect.flip(json(schema, given as never));
+          expect(
+            failure.message.includes(`${at}["limit"]`) ||
+              failure.message.includes("limit l is refused"),
+          ).toBe(true);
+        }
       }),
   );
 

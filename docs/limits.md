@@ -244,6 +244,15 @@ than sent without it, and the message says why where it can. In these examples `
   whole value instead. Give `held` its encoded payload, such as `{ a: 1 }` or `null`, or give `n`
   under its decoded name. Elsewhere the request's own reading gives the message: with the payload
   `Struct({ a: Number })`, the same value reads `Missing key at ["n"]`.
+- **A field an Option codec refuses to write**, where its encoder or its wire side refuses a `Some`
+  holding it, is named as one the schema cannot keep, where Effect's own encoding would have taken a
+  narrower member and sent the value without it. With an effectful encoder that refuses
+  `limit: "l"`, `{ inner: Option.some({ owner: "a", limit: "l" }) }` reads
+  `The schema cannot keep this field with the rest of the value at ["inner"]["value"]["limit"]`.
+  Given the codec's encoded payload, `{ inner: { owner: "a", limit: "l" } }`, the encoder's own
+  message is shown at `["inner"]`, and `Expected Option` where the codec's wire side refuses the
+  payload or the codec is the whole value
+  ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)).
 - **A field beside a Void** that its union member refuses gets the member's own error, such as
   `Expected number at ["extra"]["a"]`. A wire-named field beside it that the reading read under its
   decoded name, such as `filter: { page_size: "05" }`, is not named.

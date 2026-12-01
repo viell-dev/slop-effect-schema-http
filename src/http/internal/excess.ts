@@ -1629,7 +1629,8 @@ export const writtenOptionSource = (
     if (ast.encoding.length !== 1) return undefined;
     // The tagged Some/None encoding has two object alternatives and neither is the payload. An
     // encoder that can omit the key, as OptionFromOptional's does, places the payload as a plain
-    // one does where it writes it. An effectful encoder is not followed.
+    // one does where it writes it. An effectful encoder has no payload found here; the writer
+    // follows such a codec through its decoded payload instead.
     const { to, transformation } = ast.encoding[0];
     return transformation._tag === "Transformation" &&
       (transformation.encode._tag === "Transform" ||
@@ -1656,10 +1657,13 @@ export const writtenOptionSource = (
   return projected;
 };
 
-/** A union whose only object alternatives are opaque native Options. */
-export const choosesOpaqueOption = (ast: SchemaAST.Union): boolean => {
+/** A union whose only object alternatives are native Options the writer leaves opaque. */
+export const choosesOpaqueOption = (
+  ast: SchemaAST.Union,
+  follows: (type: SchemaAST.Declaration) => boolean,
+): boolean => {
   const opaqueOption = (type: Ast) =>
-    isOptionDeclaration(type) && writtenOptionSource(type) === undefined;
+    isOptionDeclaration(type) && !follows(type);
   return (
     ast.encoding === undefined &&
     ast.types.some(opaqueOption) &&
@@ -1896,7 +1900,7 @@ const codecsIn = (root: Ast): FoundCodecs => {
 };
 
 /** The codecs inside a decoded payload, as {@link decodedCodecs} finds them. */
-interface DecodedCodecs {
+export interface DecodedCodecs {
   /** Whether a native Option here is the decoded side of a codec recorded so far. */
   readonly has: (ast: Ast) => boolean;
   /**
@@ -1923,7 +1927,7 @@ interface DecodedCodecs {
  * suspension too, so no schema's thunk runs here that the comparison would not run. The codecs it
  * holds are recorded then.
  */
-const decodedCodecs = (types: ReadonlyArray<Ast>): DecodedCodecs => {
+export const decodedCodecs = (types: ReadonlyArray<Ast>): DecodedCodecs => {
   // Grows as the comparison resolves suspensions.
   const recorded = types.map(codecsIn);
   const resolved = new Set<Ast>();
