@@ -381,8 +381,8 @@ const kindOf = (ast: SchemaAST.AST): SchemaAST.AST["_tag"] =>
 
 /**
  * Encoded kinds that take no object, and so no native Option. Any other kind is taken to take one,
- * which only makes {@link pairMembers} pair fewer members: it then needs that member's wire side to
- * have been tried first.
+ * which only makes {@link pairMembers} pair fewer members: a member without identity pairs only
+ * where its decoded partner is the one member of its union that can take an object.
  */
 const objectless: ReadonlySet<SchemaAST.AST["_tag"]> = new Set([
   "String",
@@ -418,34 +418,25 @@ const memberPairings = new WeakMap<
  *
  * @remarks
  * A union reads a value with the first member that takes it, on each side in its own order, so a
- * member's index is no place in the data, as a key or a list index is. A wire member that is the
- * very node `toEncoded` returns for a decoded member pairs with it at the same index. Listed
- * elsewhere, it pairs with it only where the wire tries before it the very wire side of every
- * member that the decoded union tries before its partner and that can take an object, as a native
- * Option is. A value the wire member reads was then refused by each of those wire sides, which is
- * how the decoded union tells that those members do not take it. `Schema.toCodecJson` moves only
- * the members that encode `BigInt`, `Symbol` and `UniqueSymbol`, which take no object, and keeps a
- * member's wire node where it changes nothing, so its reorder still pairs where each member before
- * the codec keeps its own.
+ * member's index is no place in the data, as a key or a list index is. The schemas do not show
+ * which member each side reads a value with: a wire member's reading can rebuild the object it
+ * reads, as a struct does, so that a decoded member the wire tried first takes the result. So a
+ * wire member that is the very node `toEncoded` returns for a decoded member pairs with it only at
+ * the same index. Listed elsewhere, as where `Schema.toCodecJson` moves the members that encode
+ * `BigInt`, `Symbol` and `UniqueSymbol` first or where a hand-written wire union lists members in
+ * another order, it pairs with nothing. Nothing below it is followed then, and a None that a
+ * codec's wire side reads there is sent as the schema writes it (#406). At its own index it pairs
+ * even where the wire tries another member first, and the decoded union may then read the value
+ * with another member (#410).
  *
- * An identity member that the wire does not show so is not paired, because the decoded union may
- * read the value with another member: where the codec's wire member passes a native Option on
- * unchanged, as `Any` does, the decoded union's plain member keeps it. So nothing below such a
- * member is followed, and a None that its codec's wire side reads is sent as the schema writes it
- * (#406). That includes a derived union where a member before the codec that can take an object on
- * the decoded side has another wire side: one that takes no object, as a `Date` written as a string
- * or a `TimeZoneOffset` written as a number, or one built again, as a `Duration` or a struct that
- * holds a `Number`. At its own index, a member pairs even where the wire tries a member first that
- * the decoded union does not try before its partner (#410).
- *
- * A member without that identity pairs with the one in its place only where nothing shows another
- * order: both unions have as many members, no member is the projection of one listed elsewhere, and
- * each member without identity has the encoded kind of the one in its place. Effect's copies keep
- * the order, and keep the identity of every member that holds no suspension. `Schema.toCodecJson`
- * gives a moved member another encoded kind, so the kinds in place differ, and a member it builds
- * again is paired with nothing in such a union (#406). A hand-written wire union can list members
- * in any order: one whose members are not `toEncoded`'s nodes is paired by place, which is wrong
- * where it lists members of the same kinds in another order (#397).
+ * A member without that identity, as Effect's copy of a member that holds a suspension or a member
+ * `Schema.toCodecJson` builds again, pairs with the one in its place only where the decoded union
+ * reads every object with that one: it is the only decoded member that can take an object, as a
+ * native Option is, as in `NullOr`, `optional` or `UndefinedOr` of a suspension. Nothing may show
+ * another order either: both unions have as many members, no member is the projection of one listed
+ * elsewhere, and each member without identity has the encoded kind of the one in its place.
+ * Elsewhere it pairs with nothing (#406), so a hand-written wire union of new members listed in
+ * another order is not paired by place.
  */
 const pairMembers = (
   decoded: SchemaAST.Union,
@@ -472,21 +463,16 @@ const pairMembers = (
         ? kindOf(member) === kindOf(placed)
         : own[at]!.includes(placed);
     });
-  // The wire side a value must have been refused by before the decoded union reads it with a later
-  // member, for each member that can take an object.
-  const mustRefuse = decoded.types.map((type) =>
-    takesObject(type) ? SchemaAST.toEncoded(type) : undefined,
-  );
+  // Where one decoded member alone can take an object, the decoded union reads every object with
+  // it, whatever the wire member it came through rebuilt.
+  const objectTaking = decoded.types.filter(takesObject);
+  const alone = objectTaking.length === 1 ? objectTaking[0] : undefined;
   const pairs = own.map((found, at) => {
     const placed = decoded.types[at];
-    if (found.length === 0) return inPlace ? placed : undefined;
-    if (placed !== undefined && found.includes(placed)) return placed;
-    const tried = new Set(wire.types.slice(0, at).map(originOf));
-    return found.find((type) =>
-      mustRefuse
-        .slice(0, decoded.types.indexOf(type))
-        .every((side) => side === undefined || tried.has(side)),
-    );
+    if (placed === undefined) return undefined;
+    if (found.length === 0)
+      return inPlace && placed === alone ? placed : undefined;
+    return found.includes(placed) ? placed : undefined;
   });
   if (byWire === undefined) {
     byWire = new WeakMap();

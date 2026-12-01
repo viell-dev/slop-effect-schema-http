@@ -239,11 +239,16 @@ guard rewrites one copy per level of the value it reads. It drops a layer that i
 where Effect built the wire side the layers do not grow with depth. Below fields that a rename
 cannot tell apart, each level of recursion adds one alternative. Where the fields are suspensions
 that no identity pairs, as a hand-written rename writes them, a wrapper refuses at the name and no
-alternative is followed below it. An observed decode carries a flag in its parse options, tests the
-inputs at the guarded positions, and gives each tried union member a local flag so a failed member
-leaves no note. There is no additional schema parse. A refusal can end preparation before later
-callbacks would have run on a lossy reading. A note from a failed read inside decoding middleware is
-kept, so preparation can refuse input even when `Schema.catchDecoding` supplies a recovery value.
+alternative is followed below it. Inside a union, a wire member is followed only where it is the
+decoded member's own wire side at the same index, or a copy without identity in its place where that
+decoded member is the only one in its union that can take an object. Elsewhere the schemas do not
+show which member each side reads a value with, since a member's reading can rebuild the object it
+reads so that a member tried before it on the other side takes the result. An observed decode
+carries a flag in its parse options, tests the inputs at the guarded positions, and gives each tried
+union member a local flag so a failed member leaves no note. There is no additional schema parse. A
+refusal can end preparation before later callbacks would have run on a lossy reading. A note from a
+failed read inside decoding middleware is kept, so preparation can refuse input even when
+`Schema.catchDecoding` supplies a recovery value.
 
 The loose writer follows unwrapping codecs into the payload schema and its decoded projection. It
 can also follow a plain transformation whose wire shape exposes the same payload schema directly, in
