@@ -11,6 +11,7 @@ import {
   choosesOpaqueOption,
   classFields,
   isOptionDeclaration,
+  takesNoObject,
   writtenOptionSource,
 } from "./excess.js";
 import { isPlainData, statesPrototypeName } from "./plain.js";
@@ -319,10 +320,11 @@ const parser = (
  * drops a field the caller gave, those are tried first. None of this runs where the value may come
  * from data that is not plain, whose drops are Effect's own, nor where the write was not told what
  * the caller gave. Nor is a member tried this way where its write would take a `Some` holding an
- * object or list: Effect's reading of its payload can drop a field there that the check after the
- * write does not see, so the value takes the route it took before. In a one-of union, where one
- * member that holds the value is such a member, none is tried this way, since each member that
- * writes counts.
+ * object or list, or where an encoding link of the member or of a part of it leads to a schema that
+ * could take one, whatever the value holds: Effect's reading of such a payload can drop a field
+ * there that the check after the write does not see, so the value takes the route it took before.
+ * In a one-of union, where one member that holds the value is such a member, none is tried this
+ * way, since each member that writes counts.
  *
  * A failed attempt forgets what was noted inside it, so only the members of the write that succeeded
  * remain. An any-of union keeps its first success; a one-of union fails if two members write in one
@@ -1010,7 +1012,8 @@ const statesKeys = (
 
 /**
  * Whether a write through a schema takes no `Some` that holds an object or list, at a place of the
- * value whose structure the schema shows.
+ * value whose structure the schema shows, and leads to no schema that could take one where it
+ * cannot show the value.
  *
  * @remarks
  * Below a `Some`, what a write keeps is accounted for only by the check after the write, never by
@@ -1022,20 +1025,31 @@ const statesKeys = (
  * reads the decoded payload as it writes it and takes its first member that fits, so a field that
  * member does not state is sent nowhere and nothing reports it. A union cannot tell which of these
  * holds at a place, so any such `Some` counts.
+ *
+ * The value is followed through the schema as declared, and through an Effect class into the struct
+ * of its fields, which is built from the instance as it is. Effect writes a schema's own encoding
+ * links after the parts inside it, and a link's transformation can build any value, so what reaches
+ * a link's target is not the value followed here: a target from which any schema could take such a
+ * `Some` counts, whatever the value, as does a declaration's type parameter, such as a `Map`'s.
  */
 const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
   const active = new Map<object, Set<SchemaAST.AST>>();
   const visit = (ast: SchemaAST.AST, item: unknown): boolean => {
-    if (!isKeyed(item)) return true;
-    let seen = active.get(item);
-    if (seen === undefined) active.set(item, (seen = new Set()));
+    // What a value that is not an object reaches matters only through links and unions.
+    const noted = isKeyed(item) ? item : scalar;
+    let seen = active.get(noted);
+    if (seen === undefined) active.set(noted, (seen = new Set()));
     else if (seen.has(ast)) return true;
     seen.add(ast);
+    if (!linksClear(ast)) return false;
     switch (ast._tag) {
       case "Suspend":
         return visit(ast.thunk(), item);
       case "Union":
         return ast.types.every((member) => visit(member, item));
+    }
+    if (!isKeyed(item)) return true;
+    switch (ast._tag) {
       case "Objects":
         return Reflect.ownKeys(item).every(
           (key) =>
@@ -1053,9 +1067,12 @@ const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
           })
         );
       case "Declaration": {
+        const { typeParameters } = ast;
         if (!isOptionDeclaration(ast)) {
-          const fields = classFields(ast);
-          return fields === undefined || visit(fields, item);
+          const fields = effectClassFields(ast);
+          return fields === undefined
+            ? !typeParameters.some(holdsObjectSome)
+            : visit(fields, item);
         }
         if (!Option.isOption(item) || Option.isNone(item)) return true;
         const payload = Object.getOwnPropertyDescriptor(item, "value");
@@ -1068,6 +1085,85 @@ const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
     }
   };
   return visit(root, value);
+};
+
+/** The key the walk notes the schemas a value that is not an object reached under. */
+const scalar = {};
+
+/**
+ * Whether no encoding link of a schema leads to one that could take a `Some` holding an object or
+ * list. An Option codec's own link is written as its value says, and an Effect class's first link
+ * is followed with the instance's fields.
+ */
+const linksClear = (ast: SchemaAST.AST): boolean => {
+  if (ast.encoding === undefined || isOptionDeclaration(ast)) return true;
+  const links =
+    effectClassFields(ast) === undefined ? ast.encoding : ast.encoding.slice(1);
+  return !links.some(({ to }) => holdsObjectSome(to));
+};
+
+/**
+ * The struct of an Effect class's fields, such as a `Schema.Class`'s, which its first encoding link
+ * builds from the instance's own fields. Effect marks such a class with the `~constructor`
+ * annotation it reads its constructor from. Another declaration whose link leads to a struct may
+ * build its values any way, so it gets none.
+ */
+const effectClassFields = (ast: SchemaAST.AST): SchemaAST.AST | undefined =>
+  typeof ast.annotations?.["~constructor"] === "function"
+    ? classFields(ast)
+    : undefined;
+
+/** What {@link holdsObjectSome} found for a schema, kept once known. */
+const objectSomes = new WeakMap<SchemaAST.AST, boolean>();
+
+/**
+ * Whether a schema could take a `Some` holding an object or list anywhere: an Option declaration
+ * whose payload can be one, in the schema, its parts, what it suspends, a declaration's type
+ * parameters or its encoding links' targets.
+ */
+const holdsObjectSome = (root: SchemaAST.AST): boolean => {
+  const active = new Set<SchemaAST.AST>();
+  const visited: Array<SchemaAST.AST> = [];
+  const holds = (ast: SchemaAST.AST): boolean => {
+    const known = objectSomes.get(ast);
+    if (known !== undefined) return known;
+    if (active.has(ast)) return false;
+    active.add(ast);
+    visited.push(ast);
+    const found =
+      (isOptionDeclaration(ast) && !ast.typeParameters.every(takesNoObject)) ||
+      partsOf(ast).some(holds) ||
+      (ast.encoding ?? []).some(({ to }) => holds(to));
+    active.delete(ast);
+    // A schema reached again inside itself counts as holding nothing until it is done, so only a
+    // find is kept before the root is.
+    if (found) objectSomes.set(ast, true);
+    return found;
+  };
+  const found = holds(root);
+  if (!found) for (const ast of visited) objectSomes.set(ast, false);
+  return found;
+};
+
+/** The schemas a schema is made of, apart from its encoding. */
+const partsOf = (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.AST> => {
+  switch (ast._tag) {
+    case "Objects":
+      return [
+        ...ast.propertySignatures.map(({ type }) => type),
+        ...ast.indexSignatures.map(({ type }) => type),
+      ];
+    case "Arrays":
+      return [...ast.elements, ...ast.rest];
+    case "Union":
+      return ast.types;
+    case "Suspend":
+      return [ast.thunk()];
+    case "Declaration":
+      return ast.typeParameters;
+    default:
+      return [];
+  }
 };
 
 /** Whether a schema states every key a value holds, at each place whose structure it shows. */

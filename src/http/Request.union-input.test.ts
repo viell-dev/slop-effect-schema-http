@@ -63,6 +63,67 @@ const heldWith = (inner: Option.Option<unknown>) => ({
   b: "b",
 });
 
+/** An owner, or an owner with a limit. */
+const limitFilter = Schema.Union([
+  Schema.Struct({ owner: Schema.String }),
+  Schema.Struct({ owner: Schema.String, limit: Schema.String }),
+]);
+/** A codec whose effectful encoder refuses a Some whose `limit` is "l", so its strict write fails. */
+const refusesLimitL = Schema.NullOr(limitFilter).pipe(
+  Schema.decodeTo(
+    Schema.Option(Schema.toType(limitFilter)),
+    new SchemaTransformation.Transformation(
+      SchemaGetter.transform<
+        Option.Option<typeof limitFilter.Type>,
+        typeof limitFilter.Type | null
+      >(Option.fromNullOr),
+      SchemaGetter.transformEffect<
+        typeof limitFilter.Type | null,
+        Option.Option<typeof limitFilter.Type>
+      >((value) =>
+        Option.exists(
+          value,
+          (payload) => "limit" in payload && payload.limit === "l",
+        )
+          ? Effect.fail(
+              new SchemaIssue.InvalidValue(
+                { message: "limit l is refused" },
+                value,
+              ),
+            )
+          : Effect.succeed(Option.getOrNull(value)),
+      ),
+    ),
+  ),
+);
+/** A link from `{ n, inner }` to the same struct with `inner` in a Some. */
+const wrapsInSome = SchemaTransformation.transform<
+  { readonly n: string; readonly inner: typeof limitFilter.Type },
+  { readonly n: string; readonly inner: Option.Option<typeof limitFilter.Type> }
+>({
+  decode: (wrapped) => ({
+    ...wrapped,
+    inner: Option.getOrThrow(wrapped.inner),
+  }),
+  encode: (plain) => ({ ...plain, inner: Option.some(plain.inner) }),
+});
+/** A struct holding a schema's value as JSON text, as a query or header field. */
+const asText = (schema: Schema.Codec<unknown, unknown>) =>
+  Schema.Struct({ q: Schema.fromJsonString(schema) });
+/** How a query field holding a schema's value as JSON text refuses a value. */
+const refusedQuery = (schema: Schema.Top, value: unknown) =>
+  schemaFailure(queried(asText(schema as Schema.Codec<unknown, unknown>)), {
+    query: { q: value },
+  });
+/** How a header holding a schema's value as JSON text refuses a value. */
+const refusedHeader = (schema: Schema.Top, value: unknown) =>
+  schemaFailure(
+    Request.get("https://example.test/x").pipe(
+      Request.headers(asText(schema as Schema.Codec<unknown, unknown>)),
+    ),
+    { headers: { q: value } },
+  );
+
 describe("signature-less object candidates under unions", () => {
   const Empty = Schema.Struct({});
   const A = Schema.Struct({ a: Schema.String });
@@ -3701,6 +3762,243 @@ describe("a caller's field under a union", () => {
               heldWith(wide),
             ),
           ).toContain('["inner"]');
+        }),
+    );
+
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+    it.effect(
+      "leaves the value to its earlier route where a member's encoding leads to a schema that could take a Some of an object",
+      () =>
+        Effect.gen(function* () {
+          // Effect writes a schema's own encoding links after its parts, and a link's transformation
+          // can build any value, so a member whose link leads to such a schema is not tried, whether
+          // the transformation hands the value on or makes the Some itself.
+          const raw = { owner: "a", limit: "l" };
+          const target = Schema.Struct({ n: text, inner: refusesLimitL });
+          const members = [
+            [
+              Schema.Struct({ n: text, inner: Schema.Any }).pipe(
+                Schema.encodeTo(target, SchemaTransformation.passthrough()),
+              ),
+              Option.some(raw),
+            ],
+            [
+              Schema.Struct({ n: text, inner: limitFilter }).pipe(
+                Schema.encodeTo(target, wrapsInSome),
+              ),
+              raw,
+            ],
+          ] as const;
+          const short = Schema.Struct({ n: text });
+          for (const [member, inner] of members)
+            for (const options of [undefined, oneOf])
+              for (const union of [
+                Schema.Union([short, member], options),
+                Schema.Union([member, short], options),
+              ]) {
+                const value = { n: "n", inner };
+                expect(yield* refusedBody(union, value)).toContain('["inner"]');
+                expect(yield* refusedQuery(union, value)).toContain(
+                  '["q"]["inner"]',
+                );
+                expect(yield* refusedHeader(union, value)).toContain(
+                  '["q"]["inner"]',
+                );
+              }
+        }),
+    );
+
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+    it.effect(
+      "counts such a schema behind any link a member's write goes through",
+      () =>
+        Effect.gen(function* () {
+          const raw = { owner: "a", limit: "l" };
+          const some = Option.some(raw);
+          const target = Schema.Struct({ n: text, inner: refusesLimitL });
+          const anything = Schema.Struct({ n: text, inner: Schema.Any });
+          class Linked extends Schema.Class<Linked>("Linked")({
+            n: text,
+            inner: Schema.Struct({ x: Schema.Any }).pipe(
+              Schema.encodeTo(
+                Schema.Struct({ x: refusesLimitL }),
+                SchemaTransformation.passthrough(),
+              ),
+            ),
+          }) {}
+          // A declaration whose link builds the struct of the codec from its instance some other way.
+          class Holder {
+            constructor(readonly payload: typeof limitFilter.Type | null) {}
+          }
+          const holder = Schema.Struct({ inner: refusesLimitL }).pipe(
+            Schema.decodeTo(
+              Schema.declare(
+                (input): input is Holder => input instanceof Holder,
+              ),
+              SchemaTransformation.transform({
+                decode: (struct) => new Holder(Option.getOrNull(struct.inner)),
+                encode: (held) => ({ inner: Option.fromNullOr(held.payload) }),
+              }),
+            ),
+          );
+          const members: ReadonlyArray<readonly [Schema.Top, unknown]> = [
+            [Schema.Struct({ n: text, inner: holder }), new Holder(raw)],
+            // Two links, the second to the codec.
+            [
+              anything.pipe(
+                Schema.encodeTo(anything, SchemaTransformation.passthrough()),
+                Schema.encodeTo(target, SchemaTransformation.passthrough()),
+              ),
+              some,
+            ],
+            // A link that makes the Some, then one that hands it on.
+            [
+              Schema.Struct({ n: text, inner: limitFilter }).pipe(
+                Schema.encodeTo(anything, wrapsInSome),
+                Schema.encodeTo(target, SchemaTransformation.passthrough()),
+              ),
+              raw,
+            ],
+            // The same link, declared from the codec's end.
+            [
+              target.pipe(
+                Schema.decodeTo(anything, SchemaTransformation.passthrough()),
+              ),
+              some,
+            ],
+            // A field whose own link leads to the codec, also in a class.
+            [
+              Schema.Struct({
+                n: text,
+                inner: Schema.Struct({ x: Schema.Any }).pipe(
+                  Schema.encodeTo(
+                    Schema.Struct({ x: refusesLimitL }),
+                    SchemaTransformation.passthrough(),
+                  ),
+                ),
+              }),
+              { x: some },
+            ],
+            [Linked, { x: some }],
+            // Suspended around the member or the link's target, a renamed target, and a member
+            // renamed before its link.
+            [
+              Schema.suspend(() =>
+                anything.pipe(
+                  Schema.encodeTo(target, SchemaTransformation.passthrough()),
+                ),
+              ),
+              some,
+            ],
+            [
+              anything.pipe(
+                Schema.encodeTo(
+                  Schema.suspend(() => target),
+                  SchemaTransformation.passthrough(),
+                ),
+              ),
+              some,
+            ],
+            [
+              anything.pipe(
+                Schema.encodeTo(
+                  target.pipe(Schema.encodeKeys({ n: "wire_n" })),
+                  SchemaTransformation.passthrough(),
+                ),
+              ),
+              some,
+            ],
+            // A link to a schema whose own link leads to the codec.
+            [
+              anything.pipe(
+                Schema.encodeTo(
+                  anything.pipe(
+                    Schema.encodeTo(target, SchemaTransformation.passthrough()),
+                  ),
+                  SchemaTransformation.passthrough(),
+                ),
+              ),
+              some,
+            ],
+            // Text whose link builds the Some from what the caller gave.
+            [
+              Schema.Struct({
+                n: text,
+                inner: text.pipe(
+                  Schema.encodeTo(
+                    Schema.Struct({ x: refusesLimitL }),
+                    SchemaTransformation.transform<
+                      string,
+                      {
+                        readonly x: Option.Option<typeof limitFilter.Type>;
+                      }
+                    >({
+                      decode: () => "",
+                      encode: (joined) => {
+                        const [owner = "", limit = ""] = joined.split("|");
+                        return { x: Option.some({ owner, limit }) };
+                      },
+                    }),
+                  ),
+                ),
+              }),
+              "a|l",
+            ],
+            [
+              anything.pipe(
+                Schema.encodeKeys({ n: "wire_n" }),
+                Schema.encodeTo(
+                  Schema.Struct({ wire_n: text, inner: refusesLimitL }),
+                  SchemaTransformation.passthrough(),
+                ),
+              ),
+              some,
+            ],
+          ];
+          const short = Schema.Struct({ n: text });
+          for (const [member, inner] of members) {
+            const value = { n: "n", inner };
+            for (const union of [
+              Schema.Union([short, member]),
+              Schema.Union([member, short]),
+            ])
+              expect(yield* refusedBody(union, value)).toContain('["inner"]');
+            for (const union of [
+              Schema.Union([short, member], oneOf),
+              Schema.Union([member, short], oneOf),
+            ])
+              expect(yield* refusedHeader(union, value)).toContain(
+                '["q"]["inner"]',
+              );
+          }
+          // A Map's entries are written as Effect reads them. Where its member comes first in an
+          // any-of union, that reading writes the value, as before.
+          const mapped = Schema.Struct({
+            n: text,
+            inner: Schema.ReadonlyMap(text, refusesLimitL),
+          });
+          const inMap = { n: "n", inner: new Map([["k", some]]) };
+          for (const union of [
+            Schema.Union([short, mapped]),
+            Schema.Union([short, mapped], oneOf),
+            Schema.Union([mapped, short], oneOf),
+          ])
+            expect(yield* refusedBody(union, inMap)).toContain('["inner"]');
+          // A class is followed into its fields as the instance holds them, so one that holds a None
+          // where a codec could take a Some is still tried.
+          class Holding extends Schema.Class<Holding>("Holding")({
+            n: text,
+            inner: Schema.OptionFromNullOr(limitFilter),
+            b: writeOnly("Write-only b"),
+          }) {}
+          for (const options of [undefined, oneOf])
+            expect(
+              yield* sentBody(Schema.Union([short, Holding], options), {
+                n: "n",
+                inner: Option.none(),
+                b: "b",
+              }),
+            ).toBe('{"n":"n","inner":null,"b":"b"}');
         }),
     );
 
