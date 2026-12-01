@@ -1042,8 +1042,10 @@ the schema does with it. These are the places where it cannot, and what happens 
   ([#374](https://github.com/viell-dev/slop-effect-schema-http/issues/374)). A `Schema.Error` or
   `Schema.TaggedError` is still refused in a union with a struct, a record or another class that
   could have built what it writes, unless preparation copied its instance to bring out a field it
-  does not list or the instance is the payload of a `Some` given on an unwrapping codec's decoded
-  side. It is also still refused where preparation does not read the value given there: its instance
+  does not list or the instance is in the payload of a `Some` given on an unwrapping codec's decoded
+  side, where the class is at its place in any form: in the union, behind `Schema.suspend`, in
+  `Schema.NullOr` or a nested union, or in another member of an enclosing union at the same field.
+  It is also still refused where preparation does not read the value given there: its instance
   inside another instance kept as given, as in a recursive class's instance, and its instance or
   plain data below a hand-written transformation
   ([#350](https://github.com/viell-dev/slop-effect-schema-http/issues/350)). A field a default fills
