@@ -399,12 +399,25 @@ const objectless: ReadonlySet<SchemaAST.AST["_tag"]> = new Set([
   "Never",
 ]);
 
-/** Whether a node's encoded side can take an object, as a native Option is. */
+const isMiddleware = (link: SchemaAST.Link): boolean =>
+  link.transformation._tag === "Middleware";
+
+/**
+ * Whether a node can take an object, as a native Option is, judged by the input side of its own
+ * encoding chain rather than by its projection. `toEncoded` drops decoding middleware, which can
+ * take any value: `Schema.fromJsonString(Schema.Any).pipe(Schema.catchDecoding(…))` projects to a
+ * string but recovers an object. So a node with a middleware link counts as taking one, and a
+ * union's members are each judged the same way before projection.
+ */
 const takesObject = (ast: SchemaAST.AST): boolean => {
-  const encoded = SchemaAST.toEncoded(ast);
-  return encoded._tag === "Union"
-    ? encoded.types.some(takesObject)
-    : !objectless.has(encoded._tag);
+  let input = ast;
+  while (input.encoding !== undefined) {
+    if (input.encoding.some(isMiddleware)) return true;
+    input = input.encoding.at(-1)!.to;
+  }
+  return input._tag === "Union"
+    ? input.types.some(takesObject)
+    : !objectless.has(input._tag);
 };
 
 const memberPairings = new WeakMap<
@@ -432,11 +445,13 @@ const memberPairings = new WeakMap<
  * A member without that identity, as Effect's copy of a member that holds a suspension or a member
  * `Schema.toCodecJson` builds again, pairs with the one in its place only where the decoded union
  * reads every object with that one: it is the only decoded member that can take an object, as a
- * native Option is, as in `NullOr`, `optional` or `UndefinedOr` of a suspension. Nothing may show
- * another order either: both unions have as many members, no member is the projection of one listed
- * elsewhere, and each member without identity has the encoded kind of the one in its place.
- * Elsewhere it pairs with nothing (#406), so a hand-written wire union of new members listed in
- * another order is not paired by place.
+ * native Option is, as in `NullOr`, `optional` or `UndefinedOr` of a suspension. A member counts as
+ * one that can where its own encoding chain takes an object or holds decoding middleware, which can
+ * take any value, as `Schema.catchDecoding` does although its projection may be a string ({@link
+ * takesObject}). Nothing may show another order either: both unions have as many members, no member
+ * is the projection of one listed elsewhere, and each member without identity has the encoded kind
+ * of the one in its place. Elsewhere it pairs with nothing (#406), so a hand-written wire union of
+ * new members listed in another order is not paired by place.
  */
 const pairMembers = (
   decoded: SchemaAST.Union,

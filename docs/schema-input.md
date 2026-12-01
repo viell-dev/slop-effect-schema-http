@@ -868,18 +868,20 @@ the schema does with it. These are the places where it cannot, and what happens 
   without that identity, as Effect's copy of a member that holds a suspension or one that
   `Schema.toCodecJson` builds again, pairs with the one in its place where nothing shows another
   order and that decoded member is the only one that can take an object, as a native `Option` is, as
-  in `NullOr`, `optional` or `UndefinedOr` of a suspension. Elsewhere a member pairs with nothing. A
-  union reads a value with the first member that takes it, on each side in its own order, and a
-  member's reading can rebuild the object it reads so that a member tried before it on the other
-  side takes the result, so the schemas do not show which member either side reads it with. Nothing
-  below a codec member that pairs with nothing is followed, so a `None` that its wire side reads
-  there is sent as `{}` ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)).
-  That covers a union that `Schema.toCodecJson` reorders, as it moves members that encode `BigInt`,
-  `Symbol` and `UniqueSymbol` first, a hand-written wire union that lists the members in another
-  order, and a codec member without identity beside another member that can take an object. At its
-  own place, a member pairs even where the wire union lists another member first, and the decoded
-  union may then read the value with another member. So an `Option` that the codec's wire member
-  passes on, as `Any` does, refuses there although a plain member keeps it
+  in `NullOr`, `optional` or `UndefinedOr` of a suspension. A member with decoding middleware, such
+  as `Schema.catchDecoding`, counts as one that can take an object, since its recovery can take any
+  value although its wire side may be a string. Elsewhere a member pairs with nothing. A union reads
+  a value with the first member that takes it, on each side in its own order, and a member's reading
+  can rebuild the object it reads so that a member tried before it on the other side takes the
+  result, so the schemas do not show which member either side reads it with. Nothing below a codec
+  member that pairs with nothing is followed, so a `None` that its wire side reads there is sent as
+  `{}` ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)). That covers a
+  union that `Schema.toCodecJson` reorders, as it moves members that encode `BigInt`, `Symbol` and
+  `UniqueSymbol` first, a hand-written wire union that lists the members in another order, and a
+  codec member without identity beside another member that can take an object. At its own place, a
+  member pairs even where the wire union lists another member first, and the decoded union may then
+  read the value with another member. So an `Option` that the codec's wire member passes on, as
+  `Any` does, refuses there although a plain member keeps it
   ([#410](https://github.com/viell-dev/slop-effect-schema-http/issues/410)). A hand-written wire
   union that lists `Schema.toEncoded` of each decoded member in the decoded union's order pairs
   every member, so a `None` that a codec's wire member reads there refuses. A hand-written rename

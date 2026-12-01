@@ -5779,6 +5779,51 @@ describe("an invalid Some payload keeps its decoded error", () => {
       }),
   );
 
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/344
+  it.effect(
+    "sends an Option a member with decoding middleware takes, although its wire side is text",
+    () =>
+      Effect.gen(function* () {
+        // `Recovering` writes JSON text, and through Schema.catchDecoding takes a value it cannot
+        // parse, so the decoded union takes the given object with it. Its projection is a string,
+        // but its middleware can take an object, so the codec's annotated copy, which has no
+        // identity, is not its union's only object-taking member and pairs with nothing. The value
+        // is sent as main sends it, also where `Recovering` sits in a union of its own.
+        const Codec = Schema.Struct({
+          x: Schema.OptionFromNullOr(Schema.Any),
+          y: Schema.String,
+        });
+        for (const [x, text] of [
+          [Option.none(), '{"x":{"_id":"Option","_tag":"None"},"y":"keep"}'],
+          [
+            Option.some(1),
+            '{"x":{"_id":"Option","_tag":"Some","value":1},"y":"keep"}',
+          ],
+        ] as const) {
+          const given = { x, y: "keep" };
+          const Recovering = Schema.fromJsonString(Schema.Any).pipe(
+            Schema.catchDecoding(() => Effect.succeedSome(given)),
+          );
+          for (const first of [
+            Recovering,
+            Schema.Union([Recovering, Schema.Number]),
+          ])
+            for (const [schema, within] of atRootAndBelow(
+              unionByHand(
+                [first, Codec],
+                [
+                  Schema.toEncoded(first),
+                  Schema.toEncoded(Codec).annotate({ description: "copy" }),
+                ],
+              ),
+            ))
+              expect(
+                yield* json(schema, within({ h: given, n: "s" }) as never),
+              ).toEqual(within({ h: text, n: "s" }));
+        }
+      }),
+  );
+
   /**
    * A hand-written wire union of new members, listed in another order than the decoded union's:
    * nothing shows which member each stands for.
