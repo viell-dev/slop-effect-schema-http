@@ -1136,7 +1136,7 @@ describe("writers keep or refuse what they cannot write", () => {
             [
               Schema.Struct({ held: codec }),
               givenHeldSome,
-              '["held"]',
+              '["held"]["value"]',
             ] as const,
         ),
         [
@@ -1144,12 +1144,12 @@ describe("writers keep or refuse what they cannot write", () => {
             held: Schema.OptionFromNullOr(Schema.Struct({ inner: P })),
           }),
           (value) => givenHeldSome({ inner: value }),
-          '["held"]["inner"]',
+          '["held"]["value"]["inner"]',
         ],
         [
           Schema.Struct({ held: Schema.OptionFromNullOr(Schema.Array(P)) }),
           (value) => givenHeldSome([value]),
-          '["held"][0]',
+          '["held"]["value"][0]',
         ],
       ];
       return routes;
@@ -1751,9 +1751,43 @@ describe("writers keep or refuse what they cannot write", () => {
             { held: Option.some(Object.assign(new Date(0), { id: 1 })) },
           ),
         ).toBe(
-          'SchemaError: The schema cannot keep this Date as an object\n  at ["held"]',
+          'SchemaError: The schema cannot keep this Date as an object\n  at ["held"]["value"]',
         );
       }),
+    );
+
+    // A loss inside a Some is named under the wrapper's `value`, as every other refusal there is.
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/330
+    it.effect(
+      "names a built-in and a field a Some's payload loses under one path style",
+      () =>
+        Effect.gen(function* () {
+          const P = Schema.Struct({ a: Schema.optionalKey(Schema.String) });
+          const Filter = Schema.Union([
+            Schema.Struct({ owner: Schema.String }),
+            Schema.Struct({ owner: Schema.String, limit: Schema.String }),
+          ]);
+          const schema = Schema.Struct({
+            held: nullOrOption(Schema.Struct({ d: P, f: Filter })),
+          });
+          const notKept = (path: string) =>
+            `The schema cannot keep this field with the rest of the value\n  at ${path}`;
+          expect(
+            yield* outcomeAt(
+              schema,
+              givenHeldSome({
+                d: new Date(0),
+                f: { owner: "a", limit: "l", stray: "x" },
+              }),
+            ),
+          ).toBe(
+            [
+              `SchemaError: ${notKept('["held"]["value"]["f"]["limit"]')}`,
+              notKept('["held"]["value"]["f"]["stray"]'),
+              'The schema cannot keep this Date as an object\n  at ["held"]["value"]["d"]',
+            ].join("\n"),
+          );
+        }),
     );
 
     // Comparing the payload of a Some given on the decoded side must not resolve a suspension that no
@@ -1769,11 +1803,19 @@ describe("writers keep or refuse what they cannot write", () => {
             name: string,
             wrap: (payload: Schema.Top) => Schema.Top,
             give: (payload: object) => unknown,
+            /** The path to the payload, under the wrapper's `value` where it is in a `Some`. */
+            at: string,
           ];
+          const inSome = '["held"]["value"]';
           const wraps: ReadonlyArray<Wrap> = [
-            ["OptionFromNullOr", Schema.OptionFromNullOr, Option.some],
-            ["a hand-written codec", nullOrOption, Option.some],
-            ["no codec", (payload) => payload, (payload) => payload],
+            ["OptionFromNullOr", Schema.OptionFromNullOr, Option.some, inSome],
+            ["a hand-written codec", nullOrOption, Option.some, inSome],
+            [
+              "no codec",
+              (payload) => payload,
+              (payload) => payload,
+              '["held"]',
+            ],
           ];
           /** `held` as `wrap` of `a` or `kind: "other"`, whose `x` is `Y`, suspended or not. */
           const union = (
@@ -1801,7 +1843,7 @@ describe("writers keep or refuse what they cannot write", () => {
               }),
             };
           };
-          for (const [name, wrap, give] of wraps) {
+          for (const [name, wrap, give, at] of wraps) {
             // The member the read takes leaves `x` out, or it is absent: no value reaches it.
             const absent = union(wrap, true, false);
             expect(
@@ -1813,7 +1855,7 @@ describe("writers keep or refuse what they cannot write", () => {
             for (const [given, expected] of [
               [
                 { a: "1", x: new Date(0) },
-                'SchemaError: The schema cannot keep this Date as an object\n  at ["held"]["x"]',
+                `SchemaError: The schema cannot keep this Date as an object\n  at ${at}["x"]`,
               ],
               [
                 { a: "1", x: { y: "1" } },
