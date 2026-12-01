@@ -3597,6 +3597,118 @@ describe("a caller's field under a union", () => {
       }),
     );
 
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+    it.effect(
+      "leaves the value to its earlier route where a member that holds it would write a Some through a codec whose write is not compared",
+      () =>
+        Effect.gen(function* () {
+          // Effect reads such a Some's payload as it writes it and takes the first member that fits.
+          // The check after the write never compares what a codec without a source wrote, and
+          // inside Schema.Option that reading is the schema's own, so a field it drops there would
+          // be sent nowhere. The member that holds the value is not tried, as before this change.
+          const Owner = Schema.Struct({ owner: text });
+          const Filter = Schema.Union([
+            Owner,
+            Schema.Struct({ owner: text, limit: text }),
+          ]);
+          // Its wider member cannot write a `limit` this short, so its payload is written loosely.
+          const FilterCode = Schema.Union([
+            Owner,
+            Schema.Struct({ owner: text, limit: longCode }),
+          ]);
+          const codec = (
+            payload: Schema.Codec<unknown, unknown>,
+            effectful: boolean,
+          ) =>
+            Schema.NullOr(payload).pipe(
+              Schema.decodeTo(
+                Schema.Option(Schema.toType(payload)),
+                new SchemaTransformation.Transformation(
+                  SchemaGetter.transform<Option.Option<unknown>, unknown>(
+                    Option.fromNullOr,
+                  ),
+                  effectful
+                    ? SchemaGetter.transformEffect(
+                        (value: Option.Option<unknown>) =>
+                          Effect.succeed(Option.getOrNull(value)),
+                      )
+                    : // Not Effect's own getter, which would make it a built-in codec.
+                      SchemaGetter.transform((value: Option.Option<unknown>) =>
+                        Option.getOrElse(value, () => null),
+                      ),
+                ),
+              ),
+            );
+          const holding = (inner: Schema.Top) =>
+            Schema.Struct({ n: text, inner, b: writeOnly("Write-only b") });
+          const short = Schema.Struct({ n: text });
+          const value = (inner: Option.Option<unknown>) => ({
+            n: "n",
+            inner,
+            b: "b",
+          });
+          const wide = Option.some({ owner: "a", limit: "l" });
+          for (const inner of [codec(Filter, true), Schema.Option(Filter)])
+            for (const union of [
+              Schema.Union([short, holding(inner)]),
+              Schema.Union([holding(inner), short]),
+            ])
+              expect(yield* refusedBody(union, value(wide))).toContain(
+                '["inner"]',
+              );
+          // A codec the writer follows, but whose write is not compared either.
+          expect(
+            yield* refusedBody(
+              Schema.Union([short, holding(codec(FilterCode, false))]),
+              value(wide),
+            ),
+          ).toContain('["inner"]');
+          // Such a codec still writes a None or a payload with no field in a member tried this way,
+          // and a built-in codec, whose write is compared, writes the whole payload, also inside
+          // another Some.
+          expect(
+            yield* sentBody(
+              Schema.Union([short, holding(codec(Filter, true))]),
+              value(Option.none()),
+            ),
+          ).toBe('{"n":"n","inner":null,"b":"b"}');
+          expect(
+            yield* sentBody(
+              Schema.Union([short, holding(codec(text, true))]),
+              value(Option.some("x")),
+            ),
+          ).toBe('{"n":"n","inner":"x","b":"b"}');
+          const kept = '{"n":"n","inner":{"owner":"a","limit":"l"},"b":"b"}';
+          const builtIn = holding(Schema.OptionFromNullOr(Filter));
+          expect(
+            yield* sentBody(Schema.Union([short, builtIn]), value(wide)),
+          ).toBe(kept);
+          expect(
+            yield* sentBody(
+              Schema.Struct({
+                f: Schema.OptionFromNullOr(Schema.Union([short, builtIn])),
+              }),
+              { f: Option.some(value(wide)) },
+            ),
+          ).toBe(`{"f":${kept}}`);
+          // In an any-of union, a later member that holds the value writes it in such a member's
+          // place. In a one-of union both would count, so neither is tried.
+          const effectful = holding(codec(Filter, true));
+          expect(
+            yield* sentBody(
+              Schema.Union([short, effectful, builtIn]),
+              value(wide),
+            ),
+          ).toBe(kept);
+          expect(
+            yield* refusedBody(
+              Schema.Union([short, builtIn, effectful], oneOf),
+              value(wide),
+            ),
+          ).toContain('["b"]');
+        }),
+    );
+
     // https://github.com/viell-dev/slop-effect-schema-http/issues/335
     // Below a parent, the value is read with the request's own options once the strict read fails
     // on the check, and that reading takes the first member that fits, which strips `b`.

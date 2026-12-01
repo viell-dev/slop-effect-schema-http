@@ -1845,6 +1845,16 @@ const unwrapsWithoutSource = (ast: Ast): ast is SchemaAST.Declaration =>
   ast.typeParameters.length === 1 &&
   optionSource(ast, true) === undefined;
 
+/**
+ * The payload schema through which the check after a loose write compares what a codec that unwraps
+ * a Some wrote, or undefined for a codec {@link unwrapsWithoutSource}, whose write is its own and
+ * is never compared.
+ */
+export const comparedPayload = (ast: SchemaAST.Declaration): Ast | undefined =>
+  readsOptionPayload(ast) && ast.typeParameters.length === 1
+    ? optionSource(ast, true)
+    : undefined;
+
 /** The decoded sides of codecs found in a schema, and its suspensions not yet resolved there. */
 interface FoundCodecs {
   readonly codecs: ReadonlySet<Ast>;
