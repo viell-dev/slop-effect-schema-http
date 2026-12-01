@@ -41,6 +41,28 @@ const refusedBody = (schema: Schema.Top, body: unknown) =>
     body,
   } as never);
 
+/** A codec whose encoder is effectful, which the writer does not follow. */
+const effectfulCodec = (payload: Schema.Codec<unknown, unknown>) =>
+  Schema.NullOr(payload).pipe(
+    Schema.decodeTo(
+      Schema.Option(Schema.toType(payload)),
+      new SchemaTransformation.Transformation(
+        SchemaGetter.transform<Option.Option<unknown>, unknown>(
+          Option.fromNullOr,
+        ),
+        SchemaGetter.transformEffect((value: Option.Option<unknown>) =>
+          Effect.succeed(Option.getOrNull(value)),
+        ),
+      ),
+    ),
+  );
+/** A value of `n`, `inner` and `b`. */
+const heldWith = (inner: Option.Option<unknown>) => ({
+  n: "n",
+  inner,
+  b: "b",
+});
+
 describe("signature-less object candidates under unions", () => {
   const Empty = Schema.Struct({});
   const A = Schema.Struct({ a: Schema.String });
@@ -3616,33 +3638,12 @@ describe("a caller's field under a union", () => {
             Owner,
             Schema.Struct({ owner: text, limit: Schema.Number }),
           ]);
-          // An effectful encoder, which the writer does not follow.
-          const effectful = (payload: Schema.Codec<unknown, unknown>) =>
-            Schema.NullOr(payload).pipe(
-              Schema.decodeTo(
-                Schema.Option(Schema.toType(payload)),
-                new SchemaTransformation.Transformation(
-                  SchemaGetter.transform<Option.Option<unknown>, unknown>(
-                    Option.fromNullOr,
-                  ),
-                  SchemaGetter.transformEffect(
-                    (value: Option.Option<unknown>) =>
-                      Effect.succeed(Option.getOrNull(value)),
-                  ),
-                ),
-              ),
-            );
           const holding = (inner: Schema.Top) =>
             Schema.Struct({ n: text, inner, b: writeOnly("Write-only b") });
           const short = Schema.Struct({ n: text });
-          const value = (inner: Option.Option<unknown>) => ({
-            n: "n",
-            inner,
-            b: "b",
-          });
           const wide = Option.some({ owner: "a", limit: "l" });
           for (const inner of [
-            effectful(Filter),
+            effectfulCodec(Filter),
             Schema.Option(Filter),
             Schema.OptionFromNullOr(Filter),
           ])
@@ -3650,12 +3651,12 @@ describe("a caller's field under a union", () => {
               Schema.Union([short, holding(inner)]),
               Schema.Union([holding(inner), short]),
             ])
-              expect(yield* refusedBody(union, value(wide))).toContain(
+              expect(yield* refusedBody(union, heldWith(wide))).toContain(
                 '["inner"]',
               );
           // Beside another member whose codec reads the Some another way, the check compares neither
           // write, and this one would drop `limit`, a number `Filter` does not take.
-          const numbered = value(Option.some({ owner: "a", limit: 7 }));
+          const numbered = heldWith(Option.some({ owner: "a", limit: 7 }));
           for (const union of [
             Schema.Union([
               short,
@@ -3672,14 +3673,14 @@ describe("a caller's field under a union", () => {
           // A None or a Some of a value with no fields is still written by a member tried this way.
           expect(
             yield* sentBody(
-              Schema.Union([short, holding(effectful(Filter))]),
-              value(Option.none()),
+              Schema.Union([short, holding(effectfulCodec(Filter))]),
+              heldWith(Option.none()),
             ),
           ).toBe('{"n":"n","inner":null,"b":"b"}');
           expect(
             yield* sentBody(
-              Schema.Union([short, holding(effectful(text))]),
-              value(Option.some("x")),
+              Schema.Union([short, holding(effectfulCodec(text))]),
+              heldWith(Option.some("x")),
             ),
           ).toBe('{"n":"n","inner":"x","b":"b"}');
           // In an any-of union, another member that holds the value writes it in such a member's
@@ -3689,7 +3690,7 @@ describe("a caller's field under a union", () => {
           expect(
             yield* sentBody(
               Schema.Union([short, builtIn, anything]),
-              value(wide),
+              heldWith(wide),
             ),
           ).toBe(
             '{"n":"n","inner":{"_id":"Option","_tag":"Some","value":{"owner":"a","limit":"l"}},"b":"b"}',
@@ -3697,7 +3698,7 @@ describe("a caller's field under a union", () => {
           expect(
             yield* refusedBody(
               Schema.Union([short, builtIn, anything], oneOf),
-              value(wide),
+              heldWith(wide),
             ),
           ).toContain('["inner"]');
         }),
