@@ -147,6 +147,60 @@ const classPlaces = (struct: Schema.Top, cls: Schema.Top) =>
     ],
   ] as const;
 
+/**
+ * How often finding the schemas at a place in a `Some` reads the tag of a recursive struct `depth`
+ * levels deep, where each field schema is on both sides of the struct, after checking what is sent.
+ */
+const lookupReads = (depth: number) =>
+  Effect.gen(function* () {
+    class Failed extends Schema.Error<Failed>("Failed")({
+      id: Schema.Number,
+    }) {}
+    const fields = {
+      t: Schema.Literal("n"),
+      v: Schema.optionalKey(
+        Schema.Union([Schema.Struct({ id: Schema.Number }), Failed]),
+      ),
+      next: Schema.optionalKey(
+        Schema.suspend((): Schema.Codec<unknown> => Node),
+      ),
+    };
+    const level = Schema.Struct(fields).pipe(
+      Schema.encodeTo(
+        Schema.Struct(fields),
+        SchemaTransformation.transform({
+          decode: (value) => value,
+          encode: (value) => value,
+        }),
+      ),
+    );
+    const Node = Schema.Union([level, Schema.Null]) as Schema.Codec<unknown>;
+    let count = 0;
+    const counted = (value: object) =>
+      new Proxy(value, {
+        get: (target, key, receiver) => {
+          if (key === "t") count++;
+          return Reflect.get(target, key, receiver) as unknown;
+        },
+      });
+    let value: unknown = counted({
+      t: "n",
+      v: new Failed({ id: 1 }),
+    });
+    let sent = '{"t":"n","v":{"id":1}}';
+    for (let at = 0; at < depth; at++) {
+      value = counted({ t: "n", next: value });
+      sent = `{"t":"n","next":${sent}}`;
+    }
+    expect(
+      yield* outcomeAt(
+        Schema.Struct({ held: Schema.OptionFromNullOr(Node) }),
+        givenHeldSome(value),
+      ),
+    ).toBe(`sent ${sentHeld(sent)}`);
+    return count;
+  });
+
 /** The library's message for a field it cannot keep with the rest of the value. */
 const notKept = (path: string) =>
   `The schema cannot keep this field with the rest of the value\n  at ${path}`;
@@ -1853,6 +1907,22 @@ describe("writers keep or refuse what they cannot write", () => {
           ).toBe(
             `SchemaError: The schema cannot keep this Error as an object\n  at ${at}`,
           );
+        }),
+    );
+
+    // Finding the schemas at a place in a Some takes each schema once there, so its work grows with
+    // the depth and not with the number of ways to reach the place. Here each field schema is on
+    // both sides of the struct, as one field schema is in two members of a union. The comparison
+    // walks the decoded side only, so its own walk stays linear (#370), and the reads of the tag,
+    // which finding the schemas makes at each level, show the lookup's work.
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/330
+    it.effect(
+      "finds the schemas at a place in a Some in work linear in its depth",
+      () =>
+        Effect.gen(function* () {
+          // Linear work adds the same reads per level; repeating each schema doubled them.
+          const [short, long] = [yield* lookupReads(8), yield* lookupReads(12)];
+          expect(long).toBeLessThan(short * 2);
         }),
     );
 
