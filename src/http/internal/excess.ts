@@ -2590,10 +2590,23 @@ interface Found {
   /** Whether each value a class's {@link ownInstanceTest} has tested is the class's own instance. */
   instances?: Map<OwnInstanceTest, Map<object, boolean>>;
   /**
-   * How many payloads of a `Some` given on an unwrapping Option codec's decoded side the comparison
-   * is inside: there a class's own instance in a union is the class's to write.
+   * The payload of a `Some` given on an unwrapping Option codec's decoded side that the comparison
+   * is inside, the innermost one: there a value an Effect class at its place takes as its own is the
+   * class's to write ({@link ownedInSome}).
    */
-  someDepth?: number;
+  some?: SomePayload | undefined;
+}
+
+/** The payload of a `Some` given on the decoded side, and the caller's values in it the comparison is at. */
+interface SomePayload {
+  /** The schema the codec reads its payload with. */
+  readonly schema: Ast;
+  /** The length of the comparison's path at the payload. */
+  readonly depth: number;
+  /** The caller's value at each position from the payload down to the comparison's current one. */
+  readonly values: unknown[];
+  /** The schemas at each of those positions found so far, as {@link sidesInSome} finds them. */
+  readonly sides: Array<ReadonlyArray<Ast>>;
 }
 
 /** Compares what went into a schema step at a position with what came out there. */
@@ -2708,7 +2721,10 @@ const lostHiddenContent = (
   return true;
 };
 
-/** Descend one position, keeping the shared path stack balanced. */
+/**
+ * Descend one position, keeping the shared path stack balanced, and in a `Some`'s payload the stack
+ * of the caller's values along it.
+ */
 const within = (
   check: RebuildCheck,
   supplied: unknown,
@@ -2718,9 +2734,59 @@ const within = (
   found: Found,
 ) => {
   path.push(key);
-  check(supplied, result, path, found);
+  const some = found.some;
+  if (some === undefined) check(supplied, result, path, found);
+  else {
+    some.values.push(supplied);
+    check(supplied, result, path, found);
+    some.values.pop();
+    if (some.sides.length > some.values.length)
+      some.sides.length = some.values.length;
+  }
   path.pop();
 };
+
+/**
+ * The schemas at the comparison's position in a `Some`'s payload, found as normalisation finds those
+ * at a copy ({@link Copy.sides}): from the payload's schema down the comparison's path, the members
+ * of unions and suspended schemas there that a tag leaves, each followed by its encoded sides, and
+ * under each key the schemas those state for it, so also another member of an enclosing union that
+ * holds this place. Found only where a check asks, once per position while the comparison is below
+ * it, from the caller's values it already read. A suspension is resolved only at a value the
+ * caller gave, and the members' tags are read on each of those values.
+ */
+const sidesInSome = (
+  some: SomePayload,
+  path: ReadonlyArray<PropertyKey>,
+): ReadonlyArray<Ast> => {
+  const { values, sides } = some;
+  for (let level = sides.length; level < values.length; level++) {
+    const types =
+      level === 0
+        ? [some.schema]
+        : typesAt(sides[level - 1]!, path[some.depth + level - 1]!);
+    const into = collected();
+    for (const type of types) collect(type, values[level], into);
+    sides.push(into.sides);
+  }
+  return sides[values.length - 1] ?? [];
+};
+
+/**
+ * Whether the comparison is in the payload of a `Some` given on the decoded side, where an Effect
+ * class at this place, as {@link sidesInSome} finds them, takes the value as its own instance. The
+ * class writes its own instance as its fields, whichever member Effect tries first, so what the
+ * value holds outside them is the class's to write, as {@link takenAsOwn} says of a copy.
+ */
+const ownedInSome = (
+  value: object,
+  path: ReadonlyArray<PropertyKey>,
+  found: Found,
+): boolean =>
+  found.some !== undefined &&
+  sidesInSome(found.some, path).some(
+    (side) => ownInstanceTest(side)?.(value, found) === true,
+  );
 
 /**
  * Every name an {@link isStructural} node reads from an object, under its decoded or, for a key
@@ -2980,7 +3046,9 @@ const structLoss = (
     const kind = rebuiltKind(copy?.of ?? supplied, result, found, credited);
     if (
       kind !== undefined &&
-      (copy === undefined || !takenAsOwn(copy, node, found))
+      !(copy === undefined
+        ? ownedInSome(supplied, path, found)
+        : takenAsOwn(copy, node, found))
     )
       recordContentLoss(kind, path, found, "object");
   };
@@ -3057,7 +3125,8 @@ const rebuildChecks = {
  * with the field it was read into. An unwrapping Option codec's payload is compared whichever side
  * it was given on, and a loss inside a `Some` given on the decoded side is named under the wrapper's
  * `value`. A class's own instance is the class's to write, so in the payload of such a `Some`, a
- * union leaves it to a class among its members.
+ * value that an Effect class at its place takes as its own is left to the class, wherever the
+ * class is there ({@link ownedInSome}).
  *
  * For JSON, the canonical codec of `Schema.ObjectKeyword` also copies only the top-level string
  * fields of an object and the positions of an array. Everywhere else a symbol field or a built-in
@@ -3151,8 +3220,17 @@ function rebuildCheck(
         Array.isArray(supplied)
       )
         return;
-      if (!lostHiddenContent(supplied, result, path, found, "record"))
-        symbols(supplied, result, path, found);
+      const kind = rebuiltKind(supplied, result, found);
+      if (kind !== undefined) {
+        if (!ownedInSome(supplied, path, found))
+          recordContentLoss(kind, path, found, "record");
+        return;
+      }
+      const before = found.lost.length;
+      symbols(supplied, result, path, found);
+      // A symbol at a class's own instance is a key none of its fields states, which it strips too.
+      if (found.lost.length > before && ownedInSome(supplied, path, found))
+        found.lost.length = before;
     };
   };
   /**
@@ -3239,21 +3317,27 @@ function rebuildCheck(
         // An unwrapping Option codec exposes its payload: a value given on its encoded side is read
         // as one, and a Some given on its decoded side holds one.
         if (!readsOptionPayload(node)) return undefined;
-        const payload = build(node.encoding!.at(-1)!.to, builder);
+        const schema = node.encoding!.at(-1)!.to;
+        const payload = build(schema, builder);
         if (payload === undefined) return undefined;
         return (supplied, result, path, found) => {
           if (!Option.isOption(result) || !Option.isSome(result)) return;
-          if (!Option.isOption(supplied))
+          if (!Option.isOption(supplied)) {
             payload(supplied, result.value, path, found);
-          else {
-            const some = ownSome(supplied);
-            if (some === undefined) return;
-            const depth = found.someDepth ?? 0;
-            found.someDepth = depth + 1;
-            // The wrapper's `value` is a step of the caller's path, as in every refusal inside it.
-            within(payload, some.value, result.value, path, "value", found);
-            found.someDepth = depth;
+            return;
           }
+          const some = ownSome(supplied);
+          if (some === undefined) return;
+          // The wrapper's `value` is a step of the caller's path, as in every refusal inside it.
+          const outer = found.some;
+          found.some = {
+            schema,
+            depth: path.length + 1,
+            values: [],
+            sides: [],
+          };
+          within(payload, some.value, result.value, path, "value", found);
+          found.some = outer;
         };
       }
       case "Objects": {
@@ -3346,21 +3430,7 @@ function rebuildCheck(
           return check === undefined ? [] : [[member, check] as const];
         });
         if (members.length === 0) return undefined;
-        // A class's own instance is the class's to write. In the payload of a Some given on the
-        // decoded side, an instance a class in the union takes as its own is left to that class,
-        // even where a member before it read the instance.
-        const owners = node.types.flatMap((member) => {
-          const owns = ownInstanceTest(member);
-          return owns === undefined ? [] : [owns];
-        });
         return (supplied, result, path, found) => {
-          if (
-            owners.length > 0 &&
-            (found.someDepth ?? 0) > 0 &&
-            isObject(supplied) &&
-            owners.some((owns) => owns(callersValue(supplied), found))
-          )
-            return;
           for (const [member, check] of members)
             if (!ruledOut(member, supplied))
               check(supplied, result, path, found);

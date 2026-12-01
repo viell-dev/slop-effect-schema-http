@@ -89,18 +89,20 @@
   `Schema.instanceOf` or `Schema.declare` makes, is taken to accept it, and there the struct's
   reading is still sent ([#399](https://github.com/viell-dev/slop-effect-schema-http/issues/399)). A
   record in such a `Some` now also refuses a built-in or a symbol field it would drop, as it already
-  did for a value given on the codec's encoded side. In a `Some`, a class's own instance in a union
-  is left to the class, as on 0.20.1, even where a struct or record before it reads it. Class
-  instances with fields, typed arrays, an `Option.some`, a `Result` and plain objects are read by
-  their own fields as before. A struct that reads a name the value only inherits, such as a `URL`'s
-  `href` or a `Map`'s `size`, still sends it, a codec that reads the built-in itself writes it as on
-  0.20.1 ([#374](https://github.com/viell-dev/slop-effect-schema-http/issues/374) records where it
-  does not), and an empty struct keeps the value as given. Every request that 0.20.1 sent and that
-  does not refuse sends the same bytes. Convert the value to plain data first. `ObjectKeyword`'s
-  JSON codec below a rename, a field below an integer-like rename, a struct with a default in a
-  union beside a class, another codec, `Schema.Unknown` or `Schema.Void`, or in a field of a union
-  member, a `Schema.StructWithRest` with a default, and a union of tagged structs with a member
-  behind `Schema.suspend` can still send a built-in as `{}` or as the struct's defaults
+  did for a value given on the codec's encoded side. In a `Some`, a class's own instance is left to
+  the class wherever the class is at that place, as on 0.20.1, even where a struct or record before
+  it reads it: in the union, behind `Schema.suspend`, in `Schema.NullOr` or a nested union, or in
+  another member of an enclosing union at the same field. Class instances with fields, typed arrays,
+  an `Option.some`, a `Result` and plain objects are read by their own fields as before. A struct
+  that reads a name the value only inherits, such as a `URL`'s `href` or a `Map`'s `size`, still
+  sends it, a codec that reads the built-in itself writes it as on 0.20.1
+  ([#374](https://github.com/viell-dev/slop-effect-schema-http/issues/374) records where it does
+  not), and an empty struct keeps the value as given. Every request that 0.20.1 sent and that does
+  not refuse sends the same bytes. Convert the value to plain data first. `ObjectKeyword`'s JSON
+  codec below a rename, a field below an integer-like rename, a struct with a default in a union
+  beside a class, another codec, `Schema.Unknown` or `Schema.Void`, or in a field of a union member,
+  a `Schema.StructWithRest` with a default, and a union of tagged structs with a member behind
+  `Schema.suspend` can still send a built-in as `{}` or as the struct's defaults
   ([#337](https://github.com/viell-dev/slop-effect-schema-http/issues/337)), and so can a
   `Schema.Class` with fields
   ([#375](https://github.com/viell-dev/slop-effect-schema-http/issues/375)).
@@ -111,12 +113,14 @@
   as the plain struct route already did. A value whose getter throws there now fails preparation
   with a defect on those routes too. Where a struct would refuse a value preparation copied, the
   comparison also asks each Effect class there whether the value is its own instance, and each of
-  Effect's built-in declarations before the struct whether it takes the value. A union in the
-  payload of a `Some` given on the decoded side asks its classes too. Each class asks once per
-  value. These tests use `instanceof`, which runs a Proxy's `getPrototypeOf` trap, and
-  `Schema.Date`'s calls the value's `getTime`. The comparison no longer resolves a `Schema.suspend`
-  at a field the read left out, such as one only a union member the read did not take states, where
-  0.20.1 ran its thunk.
+  Effect's built-in declarations before the struct whether it takes the value. In the payload of a
+  `Some` given on the decoded side, where a struct or record would refuse a value, the comparison
+  finds the schemas at its place from the payload's schema, reading the members' tags on the
+  caller's values on the way and resolving a suspension there, and asks each Effect class among
+  them. Each class asks once per value. These tests use `instanceof`, which runs a Proxy's
+  `getPrototypeOf` trap, and `Schema.Date`'s calls the value's `getTime`. The comparison no longer
+  resolves a `Schema.suspend` at a field the read left out, such as one only a union member the read
+  did not take states, where 0.20.1 ran its thunk.
 
 - A struct with renamed keys, such as one from `Schema.encodeKeys`, that holds a hand-written codec
   that can omit its key is now checked as one holding `Schema.OptionFromOptional` is: the check

@@ -117,6 +117,40 @@ const nullOrOption = <S extends Schema.Top>(payload: S) =>
     ),
   );
 
+/**
+ * Each place an Effect class may be beside a struct that reads its instance first, and whether the
+ * instance is given in the field `v` there.
+ */
+const classPlaces = (struct: Schema.Top, cls: Schema.Top) =>
+  [
+    [Schema.Union([struct, Schema.suspend(() => cls)]), false],
+    [Schema.Union([struct, Schema.NullOr(cls)]), false],
+    [Schema.Union([struct, Schema.UndefinedOr(cls)]), false],
+    [Schema.Union([struct, Schema.Union([cls, Schema.Number])]), false],
+    [
+      Schema.Union([
+        struct,
+        Schema.suspend(() => Schema.Union([cls, Schema.Number])),
+      ]),
+      false,
+    ],
+    [
+      Schema.Union([Schema.Struct({ v: struct }), Schema.Struct({ v: cls })]),
+      true,
+    ],
+    [
+      Schema.Union([
+        Schema.Struct({ v: struct }),
+        Schema.Struct({ v: Schema.suspend(() => cls) }),
+      ]),
+      true,
+    ],
+  ] as const;
+
+/** The library's message for a field it cannot keep with the rest of the value. */
+const notKept = (path: string) =>
+  `The schema cannot keep this field with the rest of the value\n  at ${path}`;
+
 /** The property Effect's class check also accepts as the class's own, for hot reloads. */
 const marker = (schema: { readonly identifier: string }) =>
   `~effect/Schema/Class/${schema.identifier}`;
@@ -1756,6 +1790,72 @@ describe("writers keep or refuse what they cannot write", () => {
       }),
     );
 
+    // A class may take its own instance wherever it is at the instance's place: behind a suspension,
+    // in Schema.NullOr or a nested union, or as another member of an enclosing union that holds
+    // the class at the same field.
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/330
+    it.effect(
+      "leaves a Schema.Error instance in a Some to its class wherever the class is there",
+      () =>
+        Effect.gen(function* () {
+          class Failed extends Schema.Error<Failed>("Failed")({
+            id: Schema.Number,
+          }) {}
+          class Stated extends Schema.Error<Stated>("Stated")({
+            message: Schema.String,
+          }) {}
+          class Other extends Schema.Error<Other>("Other")({
+            id: Schema.Number,
+          }) {}
+          const Id = Schema.Struct({ id: Schema.Number });
+          const M = Schema.Struct({ message: Schema.String });
+          const families = [
+            [Id, Failed, () => new Failed({ id: 1 }), '{"id":1}'],
+            [M, Stated, () => new Stated({ message: "m" }), '{"message":"m"}'],
+          ] as const;
+          for (const codec of [Schema.OptionFromNullOr, nullOrOption])
+            for (const [struct, cls, instance, written] of families)
+              for (const [payload, inField] of classPlaces(struct, cls)) {
+                const schema = Schema.Struct({ held: codec(payload) });
+                const give = (value: unknown) =>
+                  givenHeldSome(inField ? { v: value } : value);
+                expect(yield* outcomeAt(schema, give(instance()))).toBe(
+                  `sent ${sentHeld(inField ? `{"v":${written}}` : written)}`,
+                );
+              }
+          // A value that is not the class's own instance is still rebuilt by the struct.
+          const at = '["held"]["value"]';
+          for (const codec of [Schema.OptionFromNullOr, nullOrOption])
+            for (const [payload, inField] of classPlaces(Id, Failed)) {
+              const schema = Schema.Struct({ held: codec(payload) });
+              const give = (value: unknown) =>
+                givenHeldSome(inField ? { v: value } : value);
+              const where = inField ? `${at}["v"]` : at;
+              for (const [value, kind] of [
+                [Object.assign(new Error("x"), { id: 1 }), "this Error"],
+                [new Other({ id: 1 }), "this Error"],
+                [Object.assign(new Date(0), { id: 1 }), "this Date"],
+              ] as const)
+                expect(yield* outcomeAt(schema, give(value))).toBe(
+                  `SchemaError: The schema cannot keep ${kind} as an object\n  at ${where}`,
+                );
+            }
+          // With the struct first and no class there, a native Error is rebuilt.
+          expect(
+            yield* outcomeAt(
+              Schema.Struct({
+                held: Schema.OptionFromNullOr(
+                  Schema.Union([M, Schema.suspend(() => Stated)]),
+                ),
+              }),
+              givenHeldSome(new Error("x")),
+            ),
+          ).toBe(
+            `SchemaError: The schema cannot keep this Error as an object\n  at ${at}`,
+          );
+        }),
+    );
+
     // A loss inside a Some is named under the wrapper's `value`, as every other refusal there is.
     // https://github.com/viell-dev/slop-effect-schema-http/issues/330
     it.effect(
@@ -1770,8 +1870,6 @@ describe("writers keep or refuse what they cannot write", () => {
           const schema = Schema.Struct({
             held: nullOrOption(Schema.Struct({ d: P, f: Filter })),
           });
-          const notKept = (path: string) =>
-            `The schema cannot keep this field with the rest of the value\n  at ${path}`;
           expect(
             yield* outcomeAt(
               schema,
