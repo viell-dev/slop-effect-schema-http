@@ -159,7 +159,10 @@ would drop a field the caller gave, the members that state every key go first, s
 only to be set aside and a recursive union does not write each level twice. These attempts follow
 what the caller gave, so they run only where the union's value comes from plain data: not in or
 below a value that is not, and, where the value cannot be matched with a place in the caller's, only
-if all of it is plain data.
+if all of it is plain data. Nor do they try a member whose write would take a `Some` holding an
+object or list. Effect reads such a payload as it writes it, and what that drops is seen only by the
+check after the write, which compares it only where the codec has a source and no other schema at
+that place reads the `Some` another way; a union cannot see the unions around it to tell.
 
 These checks, and the relaxed write's below, run only where preparation can establish what the
 caller gave: on plain data, judged place by place. Plain data is a list whose prototype is
