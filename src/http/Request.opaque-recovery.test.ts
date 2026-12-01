@@ -5757,6 +5757,42 @@ describe("an invalid Some payload keeps its decoded error", () => {
       }),
   );
 
+  // The wire union holds no wire side of the codec, which the decoded union tries first.
+  const codecOffTheWire = unionByHand(
+    [CodecMember, AnyMember],
+    [Schema.toEncoded(AnyMember)],
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/407
+  it.effect(
+    "currently names no field for a None the decoded union reads with a codec the wire union does not hold",
+    () =>
+      Effect.gen(function* () {
+        for (const [schema, within] of atRootAndBelow(codecOffTheWire)) {
+          const failure = yield* Effect.flip(
+            json(schema, within({ h: { x: Option.none() }, n: "s" }) as never),
+          );
+          expect(failure.message).toBe(
+            "The schema cannot keep the content of this value",
+          );
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/407
+  it.effect.fails(
+    "names the field of a None the decoded union reads with a codec the wire union does not hold",
+    () =>
+      Effect.gen(function* () {
+        for (const [schema, within, path] of atRootAndBelow(codecOffTheWire)) {
+          const failure = yield* Effect.flip(
+            json(schema, within({ h: { x: Option.none() }, n: "s" }) as never),
+          );
+          expect(failure.message).toBe(notHeld(path));
+        }
+      }),
+  );
+
   /**
    * The codec's own wire side at its decoded index, after a member that the decoded union does not
    * try first.
