@@ -103,6 +103,7 @@
   ([#337](https://github.com/viell-dev/slop-effect-schema-http/issues/337)), and so can a
   `Schema.Class` with fields
   ([#375](https://github.com/viell-dev/slop-effect-schema-http/issues/375)).
+
 - The rebuild comparison reads a caller's value that is not plain data more often on the routes it
   now covers: once per comparison, it reads the value's kind with `Object.prototype.toString`, which
   runs a `Symbol.toStringTag` getter, and its `toJSON` where the value has no own enumerable field,
@@ -112,7 +113,9 @@
   Effect's built-in declarations before the struct whether it takes the value. A union in the
   payload of a `Some` given on the decoded side asks its classes too. Each class asks once per
   value. These tests use `instanceof`, which runs a Proxy's `getPrototypeOf` trap, and
-  `Schema.Date`'s calls the value's `getTime`.
+  `Schema.Date`'s calls the value's `getTime`. The comparison no longer resolves a `Schema.suspend`
+  at a field the read left out, such as one only a union member the read did not take states, where
+  0.20.1 ran its thunk.
 
 - A struct with renamed keys, such as one from `Schema.encodeKeys`, that holds a hand-written codec
   that can omit its key is now checked as one holding `Schema.OptionFromOptional` is: the check

@@ -3066,7 +3066,11 @@ const rebuildChecks = {
  *
  * Each step is compiled once per schema and visits only the positions where such a node can be,
  * with one shared path that is copied only for a loss, so an array of rows checks each row without
- * rediscovering its schema or allocating a path. A suspended schema is read on first use.
+ * rediscovering its schema or allocating a path. A suspended schema is read on first use, and only
+ * where the step put an object at its position, since nothing else is compared: a field that only
+ * a member the read did not take states is left out of the read's result, so its suspension is not
+ * resolved. Where the member the read took states the field too, the suspension is read there as
+ * the same field stated directly would be.
  */
 export function rebuildLoss(ast: Ast, json: boolean): Comparison | undefined {
   const memo = rebuildChecks[json ? "json" : "schema"];
@@ -3361,9 +3365,13 @@ function rebuildCheck(
         };
       }
       case "Suspend": {
-        // Building a request must not force the thunk, whose target may be assigned later.
+        // Building a request must not force the thunk, whose target may be assigned later. Every
+        // check here compares only where the step put an object, so the thunk runs only where a
+        // value reaches the suspension: not at a field the step left out, as a member the read did
+        // not take leaves out the fields only it states.
         let target: RebuildCheck | undefined | null = null;
         return (supplied, result, path, found) => {
+          if (!isObject(result)) return;
           if (target === null) target = build(node.thunk(), builder);
           target?.(supplied, result, path, found);
         };
