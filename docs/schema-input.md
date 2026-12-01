@@ -265,10 +265,14 @@ Effect reads that payload as it writes it and takes the first member that fits, 
 after the write could see what that drops, which it does only where the codec has a source and
 nothing else at that place reads the `Some` another way. A union cannot tell which holds, so it
 writes the value without these attempts; a `None`, or a `Some` of a value with no fields, does not
-stop them. Inside text the caller gave as text, where everything the caller gave is plain data,
-every key the text holds is the caller's, so the union writes what it writes with the check passing
-strictly, though Effect's own write drops the field. Where that write fails too, preparation writes
-what the fields' own readings give and refuses what they lose.
+stop them. Nor is a member tried this way where an encoding link of its own, or of a part of it,
+leads to a schema that could take such a `Some`, whatever the value holds: Effect writes a link
+after the parts inside it, and the link's transformation can build any value. An Effect class, such
+as a `Schema.Class`, is followed into its fields as its instance holds them, and a renamed struct's
+link leads only to its fields' encoded sides. Inside text the caller gave as text, where everything
+the caller gave is plain data, every key the text holds is the caller's, so the union writes what it
+writes with the check passing strictly, though Effect's own write drops the field. Where that write
+fails too, preparation writes what the fields' own readings give and refuses what they lose.
 
 A strict read takes a class instance by its class, but a loose read takes the first member that
 fits, and a struct fits any object. Where the loose read's struct would strip the instance, the
@@ -1049,8 +1053,11 @@ the schema does with it. These are the places where it cannot, and what happens 
   payload through the first member of `Filter` that fits, and where another member reads `inner`
   with another payload ([#312](https://github.com/viell-dev/slop-effect-schema-http/issues/312)), or
   the codec has no source ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)),
-  nothing after the write would report a `limit` dropped there. Use a step that does not read the
-  parse options.
+  nothing after the write would report a `limit` dropped there. So is a union whose member's
+  encoding leads to such a codec, whatever the value holds, as
+  `Struct({ n, inner: Any }).pipe(encodeTo(Struct({ n, inner: OptionFromNullOr(Filter) }), passthrough()))`
+  does, or a link whose transformation makes the `Some`, and a `Map` whose values such a codec
+  writes. Use a step that does not read the parse options.
 - Under `oneOf`, a member that holds the value can fail its strict write first in a union below it,
   where that union's member that holds the value there fails on a step that reads the parse options
   and its other member on a key a loose write strips. The member is then written loosely beside a

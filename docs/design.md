@@ -162,7 +162,11 @@ below a value that is not, and, where the value cannot be matched with a place i
 if all of it is plain data. Nor do they try a member whose write would take a `Some` holding an
 object or list. Effect reads such a payload as it writes it, and what that drops is seen only by the
 check after the write, which compares it only where the codec has a source and no other schema at
-that place reads the `Some` another way; a union cannot see the unions around it to tell.
+that place reads the `Some` another way; a union cannot see the unions around it to tell. A member's
+encoding links, and those of its parts, count wherever they lead to a schema that could take such a
+`Some`, whatever the value holds: Effect writes a link after the parts inside it, and its
+transformation can build any value. An Effect class, such as a `Schema.Class`, is followed into its
+fields as the instance holds them.
 
 These checks, and the relaxed write's below, run only where preparation can establish what the
 caller gave: on plain data, judged place by place. Plain data is a list whose prototype is

@@ -343,7 +343,7 @@ const isStructural = (ast: Ast): boolean =>
  * An alternative Effect's parser refuses any object for, as text, a number or `null` is, also
  * through plain transformations between such schemas, as `Schema.FiniteFromString` is.
  */
-const takesNoObject = (ast: Ast): boolean =>
+export const takesNoObject = (ast: Ast): boolean =>
   (ast._tag === "Union"
     ? ast.types.every(takesNoObject)
     : stageRefuses(ast, "record") && stageRefuses(ast, "array")) &&
