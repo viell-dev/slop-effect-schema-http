@@ -10,6 +10,8 @@ import { candidates } from "./candidates.js";
 import {
   choosesOpaqueOption,
   classFields,
+  comparedPayload,
+  isOptionDeclaration,
   writtenOptionSource,
 } from "./excess.js";
 import { isPlainData, statesPrototypeName } from "./plain.js";
@@ -317,7 +319,11 @@ const parser = (
  * the value whatever the others write, as where every other member the loose attempts may take
  * drops a field the caller gave, those are tried first. None of this runs where the value may come
  * from data that is not plain, whose drops are Effect's own, nor where the write was not told what
- * the caller gave.
+ * the caller gave. Nor is a member tried this way where its write would take a `Some` holding an
+ * object or list through a codec whose write nothing compares, such as a hand-written one or
+ * `Schema.Option`: Effect's reading there can drop a field the check after the write cannot see,
+ * so the value takes the route it took before. In a one-of union, where one member that holds the
+ * value is such a member, none is tried this way, since each member that writes counts.
  *
  * A failed attempt forgets what was noted inside it, so only the members of the write that succeeded
  * remain. An any-of union keeps its first success; a one-of union fails if two members write in one
@@ -453,6 +459,24 @@ const noting = (
       /** What the caller gave for this value, asked only once a stage needs it. */
       const given = () =>
         supplied === undefined ? unaccounted : supplied(input);
+      const accounted = new Map<number, boolean>();
+      /** Whether what a member's loose write leaves out of this value can be accounted for. */
+      const accountable = (index: number) => {
+        let known = accounted.get(index);
+        if (known === undefined)
+          accounted.set(
+            index,
+            (known = accountsFor(original.types[index]!, input)),
+          );
+        return known;
+      };
+      /**
+       * Whether a member that covers the value may be written in a stage added for a step that reads
+       * the options. In a one-of union, every member that covers the value would count against the
+       * others, so none may be where one cannot.
+       */
+      const triable = (index: number) =>
+        oneOf ? [...covering].every(accountable) : accountable(index);
       /** Whether a member writing this value drops a field the caller gave, where it can be told. */
       const losesGiven = (index: number) => {
         if (covering.has(index)) return false;
@@ -462,15 +486,17 @@ const noting = (
         );
       };
       /**
-       * The members that cover the value and were not yet tried as the write's options say. Once two
-       * of them have written a one-of union's value, neither is chosen and no other is tried.
+       * The members that cover the value and were not yet tried as the write's options say, where
+       * what such a write leaves out can be accounted for. Once two of them have written a one-of
+       * union's value, neither is chosen and no other is tried.
        */
       const coveringLeft: Stage = {
         attempts: looseCovering,
         admits: ({ index }) =>
           ambiguous === undefined &&
           !loosened.has(index) &&
-          given() !== unaccounted,
+          given() !== unaccounted &&
+          triable(index),
         // What such a member writes in the place of a field the caller gave is not theirs.
         keeps: (output) => {
           const at = given();
@@ -981,6 +1007,69 @@ const statesKeys = (
       );
     });
   return true;
+};
+
+/**
+ * Whether what a loose write through a schema leaves out of a value can be accounted for afterwards:
+ * every `Some` the value holds, at a place whose structure the schema shows, that holds an object or
+ * list is written by a codec whose write the check after it compares.
+ *
+ * @remarks
+ * Anywhere else, Effect reads the decoded payload as it writes it and takes its first member that
+ * fits. Through a codec that unwraps the `Some` without a source, a field that member does not state
+ * is sent nowhere and nothing reports it
+ * ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)); inside
+ * `Schema.Option`, or an `Option` written to another, the same reading is the schema's own and can
+ * drop it as well. Inside a codec with a source the walk goes on through that source, as the check
+ * does. Where the schema is itself a payload's decoded side, a codec nested in it has no encoding
+ * and counts as one without a source.
+ */
+const accountsFor = (root: SchemaAST.AST, value: unknown): boolean => {
+  const active = new Map<object, Set<SchemaAST.AST>>();
+  const visit = (ast: SchemaAST.AST, item: unknown): boolean => {
+    if (!isKeyed(item)) return true;
+    let seen = active.get(item);
+    if (seen === undefined) active.set(item, (seen = new Set()));
+    else if (seen.has(ast)) return true;
+    seen.add(ast);
+    switch (ast._tag) {
+      case "Suspend":
+        return visit(ast.thunk(), item);
+      case "Union":
+        return ast.types.every((member) => visit(member, item));
+      case "Objects":
+        return Reflect.ownKeys(item).every(
+          (key) =>
+            !Object.prototype.propertyIsEnumerable.call(item, key) ||
+            item[key] === undefined ||
+            (writtenWith(ast, key)?.every((type) => visit(type, item[key])) ??
+              true),
+        );
+      case "Arrays":
+        return (
+          !Array.isArray(item) ||
+          item.every((element, index) => {
+            const type = itemType(ast, index, item.length);
+            return type === undefined || visit(type, element);
+          })
+        );
+      case "Declaration": {
+        if (!isOptionDeclaration(ast)) {
+          const fields = classFields(ast);
+          return fields === undefined || visit(fields, item);
+        }
+        if (!Option.isOption(item) || Option.isNone(item)) return true;
+        const payload = Object.getOwnPropertyDescriptor(item, "value");
+        if (payload === undefined || !("value" in payload)) return false;
+        if (!isKeyed(payload.value)) return true;
+        const source = comparedPayload(ast);
+        return source !== undefined && visit(source, payload.value);
+      }
+      default:
+        return true;
+    }
+  };
+  return visit(root, value);
 };
 
 /** Whether a schema states every key a value holds, at each place whose structure it shows. */

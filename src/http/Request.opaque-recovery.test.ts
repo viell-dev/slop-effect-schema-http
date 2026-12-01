@@ -3309,23 +3309,39 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
             held: sent,
           });
         }
-        // An effectful encoder that refuses this Some, in the wider member listed first.
-        const wideFirst = Schema.Struct({
-          held: Schema.OptionFromNullOr(
-            Schema.Union([
-              Schema.Struct({ n: Schema.String, inner: validating }),
-              Schema.Struct({ n: Schema.String }),
-            ]),
-          ),
-        });
-        const refused = yield* Effect.flip(
-          json(wideFirst, {
-            held: Option.some({ n: "n", inner: Option.some(wide) }),
-          } as never),
-        );
-        expect(refused.message).toContain(
-          '["held"]["value"]["inner"]["value"]["limit"]',
-        );
+        // An effectful encoder that refuses this Some, so the member that states `inner` cannot
+        // write it strictly. Written loosely, Effect's reading of its payload would take `Owner`
+        // and drop `limit`, which nothing compares, so that member is not tried loosely in the
+        // narrower one's place and the narrower one's drop of `inner` is refused, in the plain
+        // union too and in either order
+        // (https://github.com/viell-dev/slop-effect-schema-http/issues/378).
+        const holds = Schema.Struct({ n: Schema.String, inner: validating });
+        const short = Schema.Struct({ n: Schema.String });
+        const value = { n: "n", inner: Option.some(wide) };
+        const forms = [
+          [
+            Schema.OptionFromNullOr(Schema.Union([holds, short])),
+            Option.some(value),
+            '["held"]["value"]["inner"]["value"]["limit"]',
+          ],
+          [
+            Schema.OptionFromNullOr(Schema.Union([short, holds])),
+            Option.some(value),
+            '["held"]["value"]["inner"]',
+          ],
+          [
+            Schema.Union([holds, short]),
+            value,
+            '["held"]["inner"]["value"]["limit"]',
+          ],
+          [Schema.Union([short, holds]), value, '["held"]["inner"]'],
+        ] as const;
+        for (const [held, given, path] of forms) {
+          const refused = yield* Effect.flip(
+            json(Schema.Struct({ held }), { held: given } as never),
+          );
+          expect(refused.message).toContain(path);
+        }
       }),
   );
 
