@@ -863,27 +863,36 @@ the schema does with it. These are the places where it cannot, and what happens 
   `Schema.encodeKeys` nor a derivation builds, a wrapper given at such a name refuses, and a nested
   Option below it keeps the schema's own reading and can be sent as `{}`
   ([#381](https://github.com/viell-dev/slop-effect-schema-http/issues/381)). Below such a
-  suspension, a union's members are paired with the decoded union's in their own places. A member
-  that is `Schema.toEncoded` of a decoded member pairs with it at the same place, counting either
-  all members or only those that can take an object, as a native `Option` is. So
-  `Schema.toCodecJson`, which moves members that encode `BigInt`, `Symbol` and `UniqueSymbol` first
-  and writes them as kinds that take no object, keeps the pairs. Other members pair by place only
-  where nothing shows another order, and that move shows one, since it changes the kinds in place.
-  Nothing below a codec member out of its place is followed, so a `None` that its wire side reads
-  there is sent as `{}` ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)).
-  That covers a hand-written wire union that lists `Schema.toEncoded` of the decoded members in
-  another order. It also covers, in a union with a member that encodes `BigInt` or `Symbol`, a codec
-  member that `Schema.toCodecJson` builds again, as it does one holding a `Number`, a `Date` or a
-  suspension, and, where it moves such a member first, a codec member listed after one it writes as
-  a string, such as a `Date`. A hand-written wire union of new members of the same kinds, listed in
-  another order, is paired wrongly: an `Option` that its `Any` member reads refuses, and a `None`
-  that its codec's wire member reads can be sent as `{}`
+  suspension, a union's members are paired with the decoded union's where the schemas show that both
+  sides read a value with them. A member that is `Schema.toEncoded` of a decoded member pairs with
+  it at the same place. Listed elsewhere, it pairs only where the wire union lists before it the
+  `Schema.toEncoded` of each member that the decoded union lists before its partner and that can
+  take an object, as a native `Option` is, since each of those has then refused the value. So
+  `Schema.toCodecJson`, which moves members that encode `BigInt`, `Symbol` and `UniqueSymbol` first,
+  kinds that take no object, keeps the pairs. Other members pair by place only where nothing shows
+  another order, and that move shows one, since it changes the kinds in place. At its own place, a
+  member pairs even where the wire union lists another member first. So an `Option` that the codec's
+  wire member passes on, as `Any` does, refuses there although the decoded union reads it with a
+  plain member that keeps it
+  ([#410](https://github.com/viell-dev/slop-effect-schema-http/issues/410)). Nothing below a codec
+  member that pairs with nothing is followed, so a `None` that its wire side reads there is sent as
+  `{}` ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)). That covers a
+  hand-written wire union that lists `Schema.toEncoded` of the codec without first listing that of
+  each member the decoded union lists before it. It also covers two derived forms in a union with a
+  member that encodes `BigInt` or `Symbol`. One is a codec member that `Schema.toCodecJson` builds
+  again, as it does one holding a `Number`, a `Date` or a suspension. The other, where it moves such
+  a member first, is a codec member listed after a member that can take an object on the decoded
+  side but whose wire side the derivation does not keep: it derives to a kind that takes no object,
+  as a `Date` becomes a string and a `TimeZoneOffset` a number, or it is built again, as a
+  `Duration` or a struct holding a `Number` is. A hand-written wire union of new members of the same
+  kinds, listed in another order, is paired wrongly: an `Option` that its `Any` member reads
+  refuses, and a `None` that its codec's wire member reads can be sent as `{}`
   ([#397](https://github.com/viell-dev/slop-effect-schema-http/issues/397)). Listing a hand-written
-  wire union's members in the decoded union's order avoids both. A hand-written rename whose wire
-  struct holds every decoded field's own wire side, each at a name its mapping gives another field,
-  cannot be told from `Schema.encodeKeys` with the mapping those places show, and is read as that. A
-  wrapper given where it writes an Option codec is then read as the other field's value and can be
-  sent as `{}`, with or without suspensions
+  wire union's members in the decoded union's order avoids these three. A hand-written rename whose
+  wire struct holds every decoded field's own wire side, each at a name its mapping gives another
+  field, cannot be told from `Schema.encodeKeys` with the mapping those places show, and is read as
+  that. A wrapper given where it writes an Option codec is then read as the other field's value and
+  can be sent as `{}`, with or without suspensions
   ([#390](https://github.com/viell-dev/slop-effect-schema-http/issues/390)). A field written by
   another transformation, including one below a suspension it writes, keeps the schema's own reading
   ([#321](https://github.com/viell-dev/slop-effect-schema-http/issues/321)). A recovery's value is
