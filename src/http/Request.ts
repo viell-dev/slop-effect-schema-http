@@ -1584,7 +1584,7 @@ const fieldProblems = (
  */
 export const compile = Effect.fnUntraced(function* <I, E, R>(
   self: Request<I, E, R>,
-  input: I,
+  input: NoInfer<I>,
 ): Effect.fn.Return<Compiled, E | InvalidRequest, R> {
   const encoding = yield* UrlEncoding.UrlEncoding;
   const initial = yield* Effect.try({
@@ -1620,6 +1620,6 @@ export const compile = Effect.fnUntraced(function* <I, E, R>(
  */
 export const materialize = <I, E, R>(
   self: Request<I, E, R>,
-  input: I,
+  input: NoInfer<I>,
 ): Effect.Effect<HttpClientRequest.HttpClientRequest, E | InvalidRequest, R> =>
   Effect.map(compile(self, input), (compiled) => compiled.request);
