@@ -6,6 +6,7 @@ import {
   SchemaAST,
   SchemaGetter,
   SchemaIssue,
+  SchemaParser,
   SchemaTransformation,
 } from "effect";
 import { HttpBody, UrlParams } from "effect/http";
@@ -3985,8 +3986,8 @@ describe("a caller's field under a union", () => {
             Schema.Union([mapped, short], oneOf),
           ])
             expect(yield* refusedBody(union, inMap)).toContain('["inner"]');
-          // A class is followed into its fields as the instance holds them, so one that holds a None
-          // where a codec could take a Some is still tried.
+          // A class's link counts as any declaration's does, so one whose fields hold a codec that
+          // could take such a Some is not tried, even holding a None.
           class Holding extends Schema.Class<Holding>("Holding")({
             n: text,
             inner: Schema.OptionFromNullOr(limitFilter),
@@ -3994,24 +3995,25 @@ describe("a caller's field under a union", () => {
           }) {}
           for (const options of [undefined, oneOf])
             expect(
-              yield* sentBody(Schema.Union([short, Holding], options), {
+              yield* refusedBody(Schema.Union([short, Holding], options), {
                 n: "n",
                 inner: Option.none(),
                 b: "b",
               }),
-            ).toBe('{"n":"n","inner":null,"b":"b"}');
+            ).toContain('["inner"]');
         }),
     );
 
     // https://github.com/viell-dev/slop-effect-schema-http/issues/378
     it.effect(
-      "follows a link with the value only where the link shows that it hands the value on",
+      "counts a declaration's links and parser whatever its annotations, and a codec's own links unless Effect's getters unwrap it",
       () =>
         Effect.gen(function* () {
-          // A class's annotations stay where its link is replaced, and a declaration can carry the
-          // same ones, so only a link whose encoder passes the value through is followed with it.
-          // An Option codec's own links are followed only where Effect's own getters unwrap it;
-          // another codec's link can build a Some from text, or from a None.
+          // A class's annotations stay where its link is replaced, a declaration can carry the same
+          // ones, and a declaration's parser can change the value before a link that passes it
+          // through, so no declaration's link is followed with the value. An Option codec's own
+          // links are followed only where Effect's own getters unwrap it; another codec's link can
+          // build a Some from text, or from a None.
           const raw = { owner: "a", limit: "l" };
           const target = Schema.Struct({ n: text, inner: refusesLimitL });
           class Entry extends Schema.Class<Entry>("Entry")({
@@ -4068,9 +4070,33 @@ describe("a caller's field under a union", () => {
             ),
           );
           const textInSome = Schema.Struct({ n: text, inner: fromText });
+          // A declaration whose parser wraps `inner` in a Some through its type parameter, before a
+          // link that passes the result through to the codec's struct.
+          const wraps = Schema.Any.pipe(
+            Schema.encodeTo(
+              Schema.Any,
+              SchemaTransformation.transform({
+                decode: (wrapped) => wrapped,
+                encode: (plainValue) => ({
+                  ...plainValue,
+                  inner: Option.some(plainValue.inner),
+                }),
+              }),
+            ),
+          );
+          const parsed = Schema.declareConstructor<
+            typeof plain.Type,
+            typeof target.Type
+          >()(
+            [wraps],
+            ([parameter]) =>
+              (input, _ast, options) =>
+                SchemaParser.decodeUnknownEffect(parameter)(input, options),
+          ).pipe(Schema.encodeTo(target, SchemaTransformation.passthrough()));
           const members: ReadonlyArray<readonly [Schema.Top, unknown]> = [
             [projected, raw],
             [annotated, raw],
+            [parsed, raw],
             [textInSome, Option.some("a|l")],
             [textInSome, Option.none()],
           ];
