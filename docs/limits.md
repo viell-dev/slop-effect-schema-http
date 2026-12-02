@@ -260,12 +260,13 @@ The entries below give the details.
   whole query or header group, `Schema.Struct({})` keeps a `URLSearchParams`, `Headers` or `Map`,
   and the group writer sends its entries.
 - **A form link leaves out what it cannot write.** `Schema.fromFormData` writes text, files and
-  blobs, and `Schema.fromURLSearchParams` only text. Any other field, such as a number, a boolean,
-  `null` or a `Redacted`, is sent as no entry, with no error; Effect documents its bracket-path
-  flattener as lossy. Give such fields a text codec, such as `Schema.NumberFromString`.
-  `Schema.toCodecStringTree` adds one to each field whose type has a text encoding, in a form
-  without files. It leaves a field such as `Schema.Any` as it is, and writes a `Schema.File` as text
-  entries ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)).
+  blobs, and `Schema.fromURLSearchParams` only text. Any other leaf, a value that is not a list or
+  a record, such as a number, a boolean, `null` or a `Redacted`, is sent as no entry, with no
+  error; Effect documents its bracket-path flattener as lossy. Give such fields a text codec, such
+  as `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one to each field whose type has a
+  text encoding, in a form without files. It leaves a field such as `Schema.Any` as it is, and
+  writes a `Schema.File` as text entries
+  ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)).
   Effect's flattener follows every position of an array and the enumerable own fields of any other
   object. A value that leads back to itself along those makes the encoding die with a `RangeError`,
   a defect rather than a failure, when the inner schema hands that part on as it is, as
@@ -351,8 +352,11 @@ and says what to fix. When both forms give the same message, such as for a key t
 nothing else, the error holds it once. Otherwise the error's `issue` is a `Composite` whose `issues`
 hold the application form's issue and then the wire form's. One form can also fail with a
 `Composite` of its own, such as under `{ errors: "all" }` with two fields wrong, so the tag does not
-show which case it is. To test one form, run Effect's call for it on the value, such as
-`Schema.decodeUnknownExit(schema)(value)` for the wire form.
+show which case it is. To test one form, run Effect's call for it with the same parse options:
+`schema.makeEffect(value, { parseOptions })` for the application form, and
+`Schema.decodeUnknownEffect(schema)(value, parseOptions)` for the wire form. Pass the options even
+when none are set: the library's default is `{ onExcessProperty: "error" }`, while Effect's own
+ignores a key the schema does not state, so a value the request refuses can decode without them.
 
 The library adds no value the caller gave to its own messages. A message a schema's author wrote is
 shown as written: a check whose message quotes the value it refuses, such as
