@@ -19,9 +19,10 @@ breaking change with a checked migration.
   `{ limit: 5, page_size: "5" }` for a `limit` field renamed `page_size`, under the strict default.
   A constructor default fills only the application form, so a wire-form value that leaves out such a
   field is `Missing key` when the wire form requires it. A struct whose fields are all optional
-  reads a built-in that has none of them, such as a `Date`, a prepared `FormData` or a prepared
-  `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused it. Under
-  `Schema.Struct({})`, such a prepared form goes out empty, where 0.20.1 sent its entries.
+  reads a built-in that has none of them and no enumerable field of its own, such as a `Date`, a
+  prepared `FormData` or a prepared `URLSearchParams`, and sends what the struct writes, such as
+  `{}` or an empty form, where 0.20.1 refused it. Under `Schema.Struct({})`, such a prepared form
+  goes out empty, where 0.20.1 sent its entries.
 - **Breaking:** remove the records the withdrawn checking kept from the low-level extension types:
   `Request.Shape`, `Request.Taken`, `Declaration.queryShapes`, `Declaration.headerShapes`,
   `Declaration.conflicts`, `Draft.declaredQuery`, `Draft.takenQuery`, `Draft.takenHeaders` and
