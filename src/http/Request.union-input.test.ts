@@ -3,6 +3,7 @@ import {
   Effect,
   Option,
   Schema,
+  SchemaAST,
   SchemaGetter,
   SchemaIssue,
   SchemaTransformation,
@@ -3999,6 +4000,96 @@ describe("a caller's field under a union", () => {
                 b: "b",
               }),
             ).toBe('{"n":"n","inner":null,"b":"b"}');
+        }),
+    );
+
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+    it.effect(
+      "follows a link with the value only where the link shows that it hands the value on",
+      () =>
+        Effect.gen(function* () {
+          // A class's annotations stay where its link is replaced, and a declaration can carry the
+          // same ones, so only a link whose encoder passes the value through is followed with it.
+          // An Option codec's own links are followed only where Effect's own getters unwrap it;
+          // another codec's link can build a Some from text, or from a None.
+          const raw = { owner: "a", limit: "l" };
+          const target = Schema.Struct({ n: text, inner: refusesLimitL });
+          class Entry extends Schema.Class<Entry>("Entry")({
+            n: text,
+            inner: limitFilter,
+          }) {}
+          const projected = Schema.toType(Entry).pipe(
+            Schema.encodeTo(
+              target,
+              SchemaTransformation.transform({
+                decode: (wrapped) =>
+                  new Entry({
+                    n: wrapped.n,
+                    inner: Option.getOrThrow(wrapped.inner),
+                  }),
+                encode: (entry) => ({
+                  n: entry.n,
+                  inner: Option.some(entry.inner),
+                }),
+              }),
+            ),
+          );
+          const plain = Schema.Struct({ n: text, inner: limitFilter });
+          const annotated = Schema.declare(
+            (input): input is typeof plain.Type =>
+              typeof input === "object" && input !== null && "inner" in input,
+          )
+            .annotate({
+              "~constructor": () => ({
+                isConstructed: () => true,
+                link: new SchemaAST.Link(
+                  plain.ast,
+                  SchemaTransformation.passthrough(),
+                ),
+              }),
+            })
+            .pipe(Schema.encodeTo(target, wrapsInSome));
+          const fromText = Schema.Option(text).pipe(
+            Schema.encodeTo(
+              Schema.Struct({ x: refusesLimitL }),
+              SchemaTransformation.transform<
+                Option.Option<string>,
+                { readonly x: Option.Option<typeof limitFilter.Type> }
+              >({
+                decode: () => Option.some("a|l"),
+                encode: (joined) => {
+                  const [owner = "", limit = ""] = Option.getOrElse(
+                    joined,
+                    () => "a|l",
+                  ).split("|");
+                  return { x: Option.some({ owner, limit }) };
+                },
+              }),
+            ),
+          );
+          const textInSome = Schema.Struct({ n: text, inner: fromText });
+          const members: ReadonlyArray<readonly [Schema.Top, unknown]> = [
+            [projected, raw],
+            [annotated, raw],
+            [textInSome, Option.some("a|l")],
+            [textInSome, Option.none()],
+          ];
+          const short = Schema.Struct({ n: text });
+          for (const [member, inner] of members)
+            for (const options of [undefined, oneOf])
+              for (const union of [
+                Schema.Union([short, member], options),
+                Schema.Union([member, short], options),
+              ]) {
+                const value = { n: "n", inner };
+                expect(yield* refusedBody(union, value)).toContain('["inner"]');
+                expect(yield* refusedQuery(union, value)).toContain(
+                  '["q"]["inner"]',
+                );
+                expect(yield* refusedHeader(union, value)).toContain(
+                  '["q"]["inner"]',
+                );
+              }
         }),
     );
 

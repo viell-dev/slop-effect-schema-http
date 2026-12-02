@@ -12,6 +12,7 @@ import {
   classFields,
   isOptionDeclaration,
   takesNoObject,
+  unwrappedPayloadSource,
   writtenOptionSource,
 } from "./excess.js";
 import { isPlainData, statesPrototypeName } from "./plain.js";
@@ -1026,11 +1027,13 @@ const statesKeys = (
  * member does not state is sent nowhere and nothing reports it. A union cannot tell which of these
  * holds at a place, so any such `Some` counts.
  *
- * The value is followed through the schema as declared, and through an Effect class into the struct
- * of its fields, which is built from the instance as it is. Effect writes a schema's own encoding
+ * The value is followed through the schema as declared, through a declaration's first link where
+ * the link hands the value on unchanged, as a class's does to the struct of its fields, and into an
+ * Option codec's payload where Effect's own getters unwrap it. Effect writes a schema's own encoding
  * links after the parts inside it, and a link's transformation can build any value, so what reaches
- * a link's target is not the value followed here: a target from which any schema could take such a
- * `Some` counts, whatever the value, as does a declaration's type parameter, such as a `Map`'s.
+ * any other link's target is not the value followed here: a target from which any schema could take
+ * such a `Some` counts, whatever the value, even a `None`, as does a declaration's type parameter,
+ * such as a `Map`'s.
  */
 const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
   const active = new Map<object, Set<SchemaAST.AST>>();
@@ -1067,17 +1070,32 @@ const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
           })
         );
       case "Declaration": {
-        const { typeParameters } = ast;
+        const { encoding, typeParameters } = ast;
         if (!isOptionDeclaration(ast)) {
-          const fields = effectClassFields(ast);
-          return fields === undefined
-            ? !typeParameters.some(holdsObjectSome)
-            : visit(fields, item);
+          // A class's struct of fields is also its type parameter, and is followed with the value.
+          const fields = handedOnFields(ast);
+          return (
+            !typeParameters.some(
+              (parameter) => parameter !== fields && holdsObjectSome(parameter),
+            ) &&
+            (fields === undefined || visit(fields, item))
+          );
         }
-        if (!Option.isOption(item) || Option.isNone(item)) return true;
+        if (!Option.isOption(item)) return true;
+        const source = unwrappedPayloadSource(ast);
+        // Another codec's links can build any value, from a None too.
+        if (source === undefined)
+          return (
+            (Option.isNone(item) || !someHoldsObject(item)) &&
+            !(encoding ?? []).some(({ to }) => holdsObjectSome(to))
+          );
+        if (Option.isNone(item)) return true;
         const payload = Object.getOwnPropertyDescriptor(item, "value");
         return (
-          payload !== undefined && "value" in payload && !isKeyed(payload.value)
+          payload !== undefined &&
+          "value" in payload &&
+          !isKeyed(payload.value) &&
+          visit(source, payload.value)
         );
       }
       default:
@@ -1090,28 +1108,38 @@ const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
 /** The key the walk notes the schemas a value that is not an object reached under. */
 const scalar = {};
 
+/** Whether a Some holds an object or list, or a payload that cannot be read as its own data. */
+const someHoldsObject = (some: Option.Some<unknown>): boolean => {
+  const payload = Object.getOwnPropertyDescriptor(some, "value");
+  return (
+    payload === undefined || !("value" in payload) || isKeyed(payload.value)
+  );
+};
+
 /**
  * Whether no encoding link of a schema leads to one that could take a `Some` holding an object or
- * list. An Option codec's own link is written as its value says, and an Effect class's first link
- * is followed with the instance's fields.
+ * list. An Option declaration's own links are judged with its value, and a declaration's first link
+ * that {@link handedOnFields} shows hands the value on unchanged is followed with it.
  */
 const linksClear = (ast: SchemaAST.AST): boolean => {
   if (ast.encoding === undefined || isOptionDeclaration(ast)) return true;
   const links =
-    effectClassFields(ast) === undefined ? ast.encoding : ast.encoding.slice(1);
+    handedOnFields(ast) === undefined ? ast.encoding : ast.encoding.slice(1);
   return !links.some(({ to }) => holdsObjectSome(to));
 };
 
 /**
- * The struct of an Effect class's fields, such as a `Schema.Class`'s, which its first encoding link
- * builds from the instance's own fields. Effect marks such a class with the `~constructor`
- * annotation it reads its constructor from. Another declaration whose link leads to a struct may
- * build its values any way, so it gets none.
+ * The struct a declaration's first encoding link hands its value to unchanged, as a `Schema.Class`
+ * hands its instance to the struct of its fields: a transformation whose encoder passes the value
+ * through. What the link does is the evidence; a class's annotations are kept where its link is
+ * replaced, as by `Schema.toType` and a new encoding, so they are not.
  */
-const effectClassFields = (ast: SchemaAST.AST): SchemaAST.AST | undefined =>
-  typeof ast.annotations?.["~constructor"] === "function"
+const handedOnFields = (ast: SchemaAST.AST): SchemaAST.AST | undefined => {
+  const first = ast.encoding?.[0]?.transformation;
+  return first?._tag === "Transformation" && first.encode._tag === "Passthrough"
     ? classFields(ast)
     : undefined;
+};
 
 /** What {@link holdsObjectSome} found for a schema, kept once known. */
 const objectSomes = new WeakMap<SchemaAST.AST, boolean>();

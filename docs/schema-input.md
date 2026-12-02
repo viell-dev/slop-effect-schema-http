@@ -267,12 +267,16 @@ nothing else at that place reads the `Some` another way. A union cannot tell whi
 writes the value without these attempts; a `None`, or a `Some` of a value with no fields, does not
 stop them. Nor is a member tried this way where an encoding link of its own, or of a part of it,
 leads to a schema that could take such a `Some`, whatever the value holds: Effect writes a link
-after the parts inside it, and the link's transformation can build any value. An Effect class, such
-as a `Schema.Class`, is followed into its fields as its instance holds them, and a renamed struct's
-link leads only to its fields' encoded sides. Inside text the caller gave as text, where everything
-the caller gave is plain data, every key the text holds is the caller's, so the union writes what it
-writes with the check passing strictly, though Effect's own write drops the field. Where that write
-fails too, preparation writes what the fields' own readings give and refuses what they lose.
+after the parts inside it, and the link's transformation can build any value. Only a link whose
+encoder hands the value on unchanged is followed with it, as a `Schema.Class`'s does with its
+instance, but not a class projected with `Schema.toType` and given another encoding. An Option
+codec's own link is followed with its value only where Effect's own getters unwrap it, as the
+built-in codecs' do; another codec's link counts as any link does, even for a `None`, since it can
+build a `Some` from text or from nothing. A renamed struct's link leads only to its fields' encoded
+sides. Inside text the caller gave as text, where everything the caller gave is plain data, every
+key the text holds is the caller's, so the union writes what it writes with the check passing
+strictly, though Effect's own write drops the field. Where that write fails too, preparation writes
+what the fields' own readings give and refuses what they lose.
 
 A strict read takes a class instance by its class, but a loose read takes the first member that
 fits, and a struct fits any object. Where the loose read's struct would strip the instance, the
