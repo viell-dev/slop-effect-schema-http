@@ -16,8 +16,9 @@ breaking change with a checked migration.
   forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
   type, each whole, so a mixed object literal is a compile error. A constructor default fills only
   the application form, so a wire-form value that leaves out such a field is `Missing key`. A struct
-  whose fields are all optional reads a built-in, such as a `Date` or a prepared `FormData`, by its
-  own fields and sends `{}` or an empty form, where 0.20.1 refused it.
+  whose fields are all optional reads a built-in, such as a `Date`, a prepared `FormData` or a
+  prepared `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused
+  it. Under `Schema.Struct({})`, such a prepared form goes out empty, where 0.20.1 sent its entries.
 - **Breaking:** remove the records the withdrawn checking kept from the low-level extension types:
   `Request.Shape`, `Request.Taken`, `Declaration.queryShapes`, `Declaration.headerShapes`,
   `Declaration.conflicts`, `Draft.declaredQuery`, `Draft.takenQuery`, `Draft.takenHeaders` and
@@ -43,23 +44,26 @@ breaking change with a checked migration.
 - **Breaking:** write `Body.jsonSchema` bodies with Effect's `HttpBody.json`, as Effect's own
   `HttpBody.jsonSchema` does. A value the schema's JSON codec hands on unconverted, as `Schema.Any`
   does, is written as `JSON.stringify` writes it: `NaN` as `null`, a `Map` as `{}`, a function left
-  out. 0.20.1 refused these with an `HttpBodyError` naming the position, and `Body.json` composed
-  with `Body.encodeSchema` still does. A `bigint` fails with Effect's `HttpBodyError`, its `cause`
-  holding the `TypeError`. Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as
-  a `Map` or a `Date` is written as `{}`, where 0.20.1 refused it.
+  out, and a function or a symbol given as the whole value as an empty body. 0.20.1 refused these
+  with an `HttpBodyError` naming the position, and `Body.json` composed with `Body.encodeSchema`
+  still does. A `bigint` fails with Effect's `HttpBodyError`, its `cause` holding the `TypeError`.
+  Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as a `Map` or a `Date` is
+  written as `{}`, where 0.20.1 refused it.
 - **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
   own links. A field that is neither text nor a file, such as a number, a boolean, `null` or a
   `Redacted`, is left out with no error, as Effect writes it. 0.20.1 refused it with an
-  `HttpBodyError` naming the field. Encode such fields to text with `Schema.toCodecStringTree`. The
-  direct `Body.formData` and `Body.urlEncoded` encoders keep their checks.
+  `HttpBodyError` naming the field. Encode such fields to text with `Schema.toCodecStringTree`. A
+  cyclic value makes the encoding die with Effect's `RangeError`, where 0.20.1 failed with an
+  `HttpBodyError`. The direct `Body.formData` and `Body.urlEncoded` encoders keep their checks.
 - Document the Effect behaviour the library does not correct in
   [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
   each case with its issue, and report the ones that look like defects in Effect:
   [Effect#11341](https://github.com/Effect-TS/effect/issues/11341),
   [Effect#11342](https://github.com/Effect-TS/effect/issues/11342),
   [Effect#11343](https://github.com/Effect-TS/effect/issues/11343),
-  [Effect#11346](https://github.com/Effect-TS/effect/issues/11346) and
-  [Effect#11348](https://github.com/Effect-TS/effect/issues/11348).
+  [Effect#11346](https://github.com/Effect-TS/effect/issues/11346),
+  [Effect#11348](https://github.com/Effect-TS/effect/issues/11348) and
+  [Effect#11349](https://github.com/Effect-TS/effect/issues/11349).
 - Mark the release articles for 0.2 to 0.20 as historical. Their examples move to
   `examples/archive/`, keep that release's behaviour and no longer run against the current version.
 - Read response cookies by name in the metadata test, so the suite passes on Effect 4.2.0, whose

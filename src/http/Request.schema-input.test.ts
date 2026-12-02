@@ -691,6 +691,93 @@ describe("a container goes to Effect as it is", () => {
       );
 });
 
+// The call's input and its `path` hold values as a struct holds its fields, so a value is found
+// where Effect finds a struct's field, own or inherited.
+describe("a value is found where Effect finds a struct's field", () => {
+  /** What plain Effect writes for a value of `contract`, under the strict default. */
+  const plainWrites = <S extends Schema.Codec<unknown, unknown>>(
+    contract: S,
+    value: unknown,
+  ) =>
+    Effect.flatMap(
+      Effect.mapError(
+        contract.makeEffect(value, { parseOptions: strict }),
+        (issue) => new Schema.SchemaError(issue),
+      ),
+      (made) => Schema.encodeEffect(contract)(made, strict),
+    );
+
+  const inherited: ReadonlyArray<readonly [string, () => object]> = [
+    ["an inherited field", () => Object.create({ id: 7 })],
+    [
+      "an inherited getter that is not enumerable",
+      () =>
+        Object.create(
+          Object.defineProperty({}, "id", { get: () => 7, enumerable: false }),
+        ),
+    ],
+  ];
+  for (const [name, make] of inherited)
+    it.effect(`reads a path value from ${name}`, () =>
+      Effect.gen(function* () {
+        const written = yield* plainWrites(
+          Schema.Struct({ id: Schema.FiniteFromString }) as Schema.Codec<
+            unknown,
+            unknown
+          >,
+          make(),
+        );
+        expect(written).toEqual({ id: "7" });
+        const url = yield* urlOf(
+          Request.get("").pipe(
+            Request.path`/x/${Request.pathValue("id", Schema.FiniteFromString)}`,
+          ),
+          { path: make() } as never,
+        );
+        expect(url).toBe("/x/7");
+      }),
+    );
+
+  const withDefault = Schema.String.pipe(
+    Schema.withConstructorDefault(Effect.succeed("default")),
+  );
+  it.effect("reads a query group the input inherits", () =>
+    Effect.gen(function* () {
+      const Filter = Schema.Struct({ k: withDefault });
+      const input = Object.create({ query: { k: "provided" } });
+      expect(
+        yield* plainWrites(
+          Filter as Schema.Codec<unknown, unknown>,
+          input.query,
+        ),
+      ).toEqual({ k: "provided" });
+      const url = yield* urlOf(
+        Request.get("/x").pipe(Request.query(Filter)),
+        input,
+      );
+      expect(url).toBe("/x?k=provided");
+    }),
+  );
+
+  it.effect("reads a header group the input inherits", () =>
+    Effect.gen(function* () {
+      const Tenant = Schema.Struct({ "x-tenant": withDefault });
+      const input = Object.create({ headers: { "x-tenant": "provided" } });
+      expect(
+        yield* plainWrites(
+          Tenant as Schema.Codec<unknown, unknown>,
+          input.headers,
+        ),
+      ).toEqual({ "x-tenant": "provided" });
+      const compiled = yield* compile(
+        Request.get("/x").pipe(Request.headers(Tenant)),
+        input,
+      );
+      expect(compiled.headerLines).toEqual([["x-tenant", "provided"]]);
+    }),
+  );
+});
+
 describe("schema failures", () => {
   it.effect("name the field before anything is sent", () =>
     Effect.gen(function* () {

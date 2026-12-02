@@ -139,6 +139,46 @@ describe("writer protection for open schemas", () => {
       expect(
         textOf(yield* Body.jsonSchema(open).encode({ v: NaN, extra: "kept" })),
       ).toBe('{"v":null,"extra":"kept"}');
+      // JSON.stringify writes no text for these, so the body is empty, as the limits page says.
+      for (const v of [() => 1, Symbol("v")]) {
+        yield* writesAsEffect(Schema.Any, v);
+        expect(textOf(yield* Body.jsonSchema(Schema.Any).encode(v))).toBe("");
+      }
+    }),
+  );
+
+  // https://github.com/Effect-TS/effect/issues/11349
+  it.effect("ends a cyclic value under a form link as Effect's link does", () =>
+    Effect.gen(function* () {
+      const cycle: { next?: unknown } = {};
+      cycle.next = cycle;
+      const links = [
+        [multipart, Schema.fromFormData(open)],
+        [
+          Body.urlEncoded.pipe(
+            Body.encodeSchema(Schema.fromURLSearchParams(open)),
+          ),
+          Schema.fromURLSearchParams(open),
+        ],
+      ] as const;
+      for (const [encoder, schema] of links) {
+        const expected = yield* Effect.exit(
+          Effect.map(
+            Schema.encodeUnknownEffect(schema)(cycle, {
+              onExcessProperty: "error",
+            }),
+            () => HttpBody.empty,
+          ),
+        );
+        const actual = yield* Effect.exit(
+          encoder.encode(cycle as never) as Effect.Effect<
+            HttpBody.HttpBody,
+            unknown
+          >,
+        );
+        expect(Exit.isFailure(expected)).toBe(true);
+        expect(outcome(actual)).toEqual(outcome(expected));
+      }
     }),
   );
 

@@ -750,9 +750,12 @@ type GroupInput<K extends "query" | "headers", A> =
 /** The input a group binding replaces: the request's own, without that group's property. */
 type Rebound<I, K extends SchemaGroup, A> = Unbound<I, K> & GroupInput<K, A>;
 
-/** A group's value in the call's input: `{}` when the input leaves the group out. */
+/**
+ * A group's value in the call's input, own or inherited, as a body or a rendered path is read:
+ * `{}` when the input leaves the group out.
+ */
 const groupInput = (input: unknown, group: SchemaGroup): unknown =>
-  typeof input === "object" && input !== null && Object.hasOwn(input, group)
+  typeof input === "object" && input !== null && group in input
     ? (input as Record<SchemaGroup, unknown>)[group]
     : {};
 
@@ -1045,13 +1048,18 @@ const isPathScalar = (value: unknown): value is PathScalar =>
   ["string", "number", "bigint", "boolean"].includes(typeof value);
 
 /**
- * The one field a path value reads from a `path` that holds others, so its schema sees only that
- * field and names it in an error. Anything that is not an object holds no field.
+ * Take the one field a path value reads from a `path` that holds others, so its schema sees only
+ * that field and names it in an error. Effect finds the field, as it finds a struct's field: own
+ * or inherited, by the rule of the installed version. A `path` Effect reads no field from gives
+ * none.
  */
-const picked = (path: unknown, name: string): object =>
-  Predicate.isObjectKeyword(path) && Object.hasOwn(path, name)
-    ? { [name]: (path as Record<string, unknown>)[name] }
-    : {};
+const fieldOf = (name: string) => {
+  const find = Schema.decodeUnknownOption(
+    Schema.Struct({ [name]: Schema.optionalKey(Schema.Unknown) }),
+  );
+  return (path: unknown): object =>
+    Option.getOrElse(find(path, { onExcessProperty: "ignore" }), () => ({}));
+};
 
 /**
  * Read one value from a `{ path }` input and write it as text.
@@ -1064,9 +1072,10 @@ const picked = (path: unknown, name: string): object =>
 const pathValueEncoder = ({ name, schema }: PathValue) => {
   const contract = Schema.Struct({ [name]: schema });
   const encode = Inputs.encoder(contract, contract);
+  const field = fieldOf(name);
   return (path: never, options: SchemaAST.ParseOptions) =>
     Effect.flatMap(
-      encode(picked(path, name) as never, options),
+      encode(field(path) as never, options),
       ({ [name]: value }) =>
         isPathScalar(value)
           ? Effect.succeed(String(value))
