@@ -83,16 +83,16 @@ are not all text.
 
 For a multipart form, put Effect's form link in front of `Body.formData`, as
 `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's links write what
-the inner schema encodes: a list as repeated names and a nested record as bracket names, and an
-empty list or record as no entries. A form link's wire form is the prepared `FormData` or
-`URLSearchParams` itself, so give the inner schema's application value or a prepared form, not a
-record of its encoded fields.
+the inner schema encodes: a list of values as repeated names, a list of records by index, as
+`items[0][name]`, a nested record as bracket names, and an empty list or record as no entries. A
+form link's wire form is the prepared `FormData` or `URLSearchParams` itself, so give the inner
+schema's application value or a prepared form, not a record of its encoded fields.
 
 ::: warning A form link leaves out what it cannot write
 `Schema.fromFormData` writes text, files and blobs. `Schema.fromURLSearchParams` writes only text,
-so it leaves out a file too. Any other value, such as a number, a boolean, `null` or a `Redacted`,
-is left out with no error. Give each such field a text codec in the schema, such as
-`Schema.NumberFromString`.
+so it leaves out a file too. Any other leaf, a value that is not a list or a record, such as a
+number, a boolean, `null` or a `Redacted`, is left out with no error. Give each such field a text
+codec in the schema, such as `Schema.NumberFromString`.
 
 `Schema.toCodecStringTree(fields)` adds one to every field whose type has a text encoding, such as
 `Schema.Number` or `Schema.Boolean`, which suits a form without files. It leaves a field such as

@@ -107,11 +107,14 @@ instead. A `SchemaError`, `HttpBodyError` or `Request.InvalidRequest` fails befo
 | `{ ack: 5 }`, or any other value                       | `Struct({ ack: Schema.Void })`         | `{"ack":null}`                                                                                   |
 | `{ a: "x", b: 1 }`                                     | `Union([Struct({ a: String }), Void])` | `null`: the struct refuses `b`, and `Schema.Void` takes the value                                |
 
-TypeScript catches some of these first. `Request.Input` refuses a mixed value and list items in two
-forms. An object literal written in place at `execute` also fails the excess-property check for a
-key the schema does not state. A value passed in a variable can compile, as `change` does, and so
-can any value given to `Request.compile` or `Request.materialize`, which take their input type from
-it. The [Body guide](./modules/body.md#optional-fields-and-numbers) explains optional fields and
+TypeScript checks that a value fits one form: `Request.Input` refuses a value whose fields are split
+between the forms, such as `{ limit: 5, count: "3" }`, and list items in two forms. Checking keys is
+preparation's work. A value that fits one form compiles beside a key the other form states, such as
+`{ limit: 5, page_size: "5", count: 3 }`, and preparation refuses that key. TypeScript's
+excess-property check also refuses a key neither form states, but only in an object literal written
+in place at an operation's `execute` method. A value passed in a variable, as `change` is, and input
+given to `Operation.execute`, `Request.compile` or `Request.materialize` compile with such a key.
+The [Body guide](./modules/body.md#optional-fields-and-numbers) explains optional fields and
 numbers.
 
 ## Constructor defaults {#constructor-default-validation}

@@ -14,7 +14,8 @@ breaking change with a checked migration.
   another union member. The kept-or-refused rules that 0.6 to 0.20 built are withdrawn, with their
   refusals and messages; a value that fits neither form fails with Effect's own messages for both
   forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
-  type, each whole, so a mixed object literal is a compile error. A constructor default fills only
+  type, each whole, so a value whose fields are split between the forms is a compile error; a field
+  given under both its names compiles and is refused when prepared. A constructor default fills only
   the application form, so a wire-form value that leaves out such a field is `Missing key`. A struct
   whose fields are all optional reads a built-in, such as a `Date`, a prepared `FormData` or a
   prepared `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused
@@ -53,19 +54,19 @@ breaking change with a checked migration.
   as `{}`, where 0.20.1 refused it.
 - **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
   own links. `Schema.fromFormData` writes text, files and blobs, and `Schema.fromURLSearchParams`
-  only text. Any other field, such as a number, a boolean, `null` or a `Redacted`, is left out with
-  no error, as Effect writes it. 0.20.1 refused it with an `HttpBodyError` naming the field. Give
-  such fields a text codec, such as `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one
-  to each field whose type has a text encoding, in a form without files; it leaves a field such as
-  `Schema.Any` as it is and writes a `Schema.File` as text entries
-  ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). A value that leads back to
-  itself through an array's positions or another object's enumerable own fields makes the encoding
-  die with Effect's `RangeError` when the inner schema hands that part on, as `Schema.Struct({})`
-  and `Schema.ObjectKeyword` do, where 0.20.1 failed with an `HttpBodyError`. The direct
-  `Body.formData` and `Body.urlEncoded` encoders keep their checks. A form link's wire form is the
-  prepared `FormData` or `URLSearchParams`, so a record of the inner schema's encoded fields, such
-  as `{ count: "1" }` for a `Schema.FiniteFromString` field, fits neither form and is refused, where
-  0.20.1 sent it; give the application value or a prepared form.
+  only text. Any other leaf, a value that is not a list or a record, such as a number, a boolean,
+  `null` or a `Redacted`, is left out with no error, as Effect writes it. 0.20.1 refused it with an
+  `HttpBodyError` naming the field. Give such fields a text codec, such as
+  `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one to each field whose type has a text
+  encoding, in a form without files; it leaves a field such as `Schema.Any` as it is and writes a
+  `Schema.File` as text entries ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)).
+  A value that leads back to itself through an array's positions or another object's enumerable own
+  fields makes the encoding die with Effect's `RangeError` when the inner schema hands that part on,
+  as `Schema.Struct({})` and `Schema.ObjectKeyword` do, where 0.20.1 failed with an `HttpBodyError`.
+  The direct `Body.formData` and `Body.urlEncoded` encoders keep their checks. A form link's wire
+  form is the prepared `FormData` or `URLSearchParams`, so a record of the inner schema's encoded
+  fields, such as `{ count: "1" }` for a `Schema.FiniteFromString` field, fits neither form and is
+  refused, where 0.20.1 sent it; give the application value or a prepared form.
 - Document the Effect behaviour the library does not correct in
   [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
   each case with its issue, and report the ones that look like defects in Effect:
