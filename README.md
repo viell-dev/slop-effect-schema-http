@@ -51,7 +51,8 @@ in-memory example you can run without a server or credentials.
 A path value, query, header group or body that has a schema takes one whole value, in the schema's
 application form or its wire form. The library passes it through the schema once and sends what the
 schema writes. **A key the schema does not state is an error before anything is sent**, which
-differs from Effect's own default of leaving the key out. Provide `Request.ParseOptions` to choose
+differs from Effect's own default of leaving the key out. A path template reads each value from its
+own field of `path`, so other keys there are not read. Provide `Request.ParseOptions` to choose
 Effect's options instead, such as `{ onExcessProperty: "ignore" }`. Everything else is Effect's own
 reading;
 [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct)

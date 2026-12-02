@@ -102,17 +102,21 @@ const decoded = Request.compile(sendCounted, {
   body: { label: "1" } as never,
 });
 
-// A decoding default fills the wire form too: {"label":"1","count":"7"}.
-const DecodingDefault = Schema.Struct({
+// With both defaults, either form fills the field: {"label":"1","count":"7"}.
+const BothDefaults = Schema.Struct({
   label: Schema.FiniteFromString,
   count: Schema.FiniteFromString.pipe(
     Schema.withDecodingDefault(Effect.succeed("7")),
+    Schema.withConstructorDefault(Effect.succeed(7)),
   ),
 });
-const decodedWithDefault = Request.compile(
-  Request.post("/counts").pipe(Request.body(Body.jsonSchema(DecodingDefault))),
-  { body: { label: "1" } },
+const sendBoth = Request.post("/counts").pipe(
+  Request.body(Body.jsonSchema(BothDefaults)),
 );
+const decodedWithDefault = Request.compile(sendBoth, { body: { label: "1" } });
+const constructedWithDefault = Request.compile(sendBoth, {
+  body: { label: 1 },
+});
 // #endregion constructor-default
 assert.equal(
   jsonText(await Effect.runPromise(constructed)),
@@ -121,6 +125,10 @@ assert.equal(
 assert.match(await failure(decoded), /Missing key/);
 assert.equal(
   jsonText(await Effect.runPromise(decodedWithDefault)),
+  '{"label":"1","count":"7"}',
+);
+assert.equal(
+  jsonText(await Effect.runPromise(constructedWithDefault)),
   '{"label":"1","count":"7"}',
 );
 
