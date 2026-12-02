@@ -41,7 +41,7 @@ describe("a group holds raw values or one schema", () => {
         ]) {
           const error = yield* refusal(request, { query: { page: 2 } });
           expect(error.message).toBe(
-            'A schema states the query group, so it cannot also hold raw values: "sort". Supply them through the schema\'s input, or use Request.unbind("query") first.',
+            'A schema states the query group, so it cannot also hold raw values: "sort". State them in the schema, remove them with Request.removeQuery, or use Request.unbind("query") to send them without a schema.',
           );
         }
       }),

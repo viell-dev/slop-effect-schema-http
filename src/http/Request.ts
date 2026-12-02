@@ -1296,9 +1296,9 @@ export type Unbound<I, K extends Group> = K extends keyof I
  * @remarks
  * Takes `"path"`, `"query"`, `"headers"` or `"body"`, and affects only bindings before it. A
  * {@link query} or {@link headers} schema states its whole group, so use this before binding another
- * one, as above, or to turn the group back into raw values. It also clears a path or body binding. Raw declarations stay,
- * and go out once no schema states the group. A constructor path and query are declarations, so
- * they stay too. For `"path"`, the text of earlier {@link path} calls goes with their values, and
+ * one, as above, or to turn the group back into raw values. It also clears a path or body binding.
+ * Raw declarations stay, and go out once no schema states the group; a schema bound again refuses
+ * them until they are removed. A constructor path and query are declarations, so they stay too. For `"path"`, the text of earlier {@link path} calls goes with their values, and
  * {@link setPath} is what changes the constructor's path.
  *
  * Other steps stay as well. A {@link mapEffect} finds the removed property `undefined`, and where
@@ -1504,7 +1504,7 @@ const fieldProblems = (
         : []),
       ...(schemas > 0 && names.length > 0
         ? [
-            `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. Supply them through the schema's input, or use Request.unbind("${group}") first.`,
+            `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. State them in the schema, remove them with Request.${group === "query" ? "removeQuery" : "removeHeader"}, or use Request.unbind("${group}") to send them without a schema.`,
           ]
         : []),
     ];

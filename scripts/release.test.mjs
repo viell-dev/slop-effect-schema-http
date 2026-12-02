@@ -625,6 +625,18 @@ test("a release correction permits embedded examples but refuses software and pu
     assert.doesNotThrow(() =>
       verifyDocumentationCorrection("0.20.0", currentMigrationCorrection, git),
     );
+    git(["tag", "0.21.0"]);
+    mkdirSync(join(root, "examples/archive"), { recursive: true });
+    git(["mv", "examples/migration-0-20.ts", "examples/archive/"]);
+    for (const path of [
+      "examples/migration-0-21.ts",
+      "examples/schema-input.ts",
+    ])
+      writeFileSync(join(root, path), "// Corrected embedded example\n");
+    const archivedCorrection = commit();
+    assert.doesNotThrow(() =>
+      verifyDocumentationCorrection("0.21.0", archivedCorrection, git),
+    );
     writeFileSync(
       join(root, "examples/release-check.mjs"),
       "// Changed release asset\n",
@@ -640,7 +652,8 @@ test("a release correction permits embedded examples but refuses software and pu
       ".github/workflows/pages.yml",
       "examples/guides.mjs",
       "examples/not-embedded.ts",
-      "examples/migration-0-21.ts",
+      "examples/migration-0-22.ts",
+      "examples/archive/migration-0-21.ts",
       "docs/../package.json",
     ]) {
       assert.throws(

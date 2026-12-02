@@ -49,16 +49,16 @@ To reuse a combination, define it with `flow` and give it a name:
 
 <<< ../examples/recipes/api-vocabulary.ts#compose
 
-Where each call supplies the values, make the vocabulary typed. Schemas stack, so each one is its
-own reusable transform:
+Where each call supplies the values, make the vocabulary typed. A group takes one schema, so the
+vocabulary is a set of schema fields, composed when a request is defined:
 
 <<< ../examples/recipes/api-vocabulary.ts#typed
 
-Use a raw field for a default a variant may change, and a schema for what each call supplies. The
-two work together: under `Paging`, `paged(0, 25)` is a default, so the caller's `page` replaces it
-and `size` keeps it. A default has to fit the schema, so `sorted("price")` on `searchThings`
-compiles, and then fails with `Request.InvalidRequest` when the request is prepared. The Request
-guide explains [what a schema allows](./modules/request.md#a-schema-states-the-shape-of-its-group).
+A constructor default is the typed form of a raw default: the caller's `page` replaces it, and
+`size` keeps it. Raw values and a schema do not share a group, so `sorted("price")` on
+`searchThings` compiles, and then fails with `Request.InvalidRequest` when the request is prepared.
+A variant that needs other fields replaces the schema with `Request.unbind`. The Request guide
+explains [what a schema allows](./modules/request.md#a-schema-states-the-shape-of-its-group).
 
 ## Choose who owns a default
 
@@ -68,11 +68,10 @@ request must send it:
 <<< ../examples/recipes/definition-defaults.ts#required
 
 The caller can pass `{}`: the query group is optional because its schema accepts an empty input. The
-schema still writes `limit`, validates an override and refuses removal with
-`Request.removeQuery("limit")`. A raw default beside a required field would not make its input
-optional.
+schema still writes `limit` and validates an override. `Request.removeQuery("limit")` takes out raw
+values only, so it leaves `limit` in place, and a raw value beside the schema is refused.
 
-For a default a variant may remove, make the field optional and set its raw value separately:
+For a variant that may send no limit, replace the binding with an optional field:
 
 <<< ../examples/recipes/definition-defaults.ts#removable
 

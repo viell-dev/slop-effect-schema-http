@@ -24,11 +24,25 @@ const sendPage = json(Page);
 const sendChange = json(Schema.Union([Comment, Reschedule]));
 
 const change = { _tag: "Comment" as const, text: "x", due: "d" };
-const prepared = Request.compile(sendChange, { body: change });
-// JSON body: {"_tag":"Comment","text":"x"}; due is not a Comment field.
+// Refused: no member states due beside a Comment tag.
+const refused = Request.compile(sendChange, { body: change });
 // #endregion what-is-sent
 
-// What a compiled request carries, or the first line and path of its typed failure.
+// #region parse-options
+const lenient = { onExcessProperty: "ignore" } as const;
+
+// Effect's own default: {"_tag":"Comment","text":"x"}, with due left out.
+const stripped = Request.compile(sendChange, { body: change }).pipe(
+  Effect.provideService(Request.ParseOptions, lenient),
+);
+
+// Every issue, and still strict about keys the schema does not state.
+const everyIssue = Request.compile(sendPage, {
+  body: { limit: 5, count: "3" } as never,
+}).pipe(Effect.provideService(Request.ParseOptions, { errors: "all" }));
+// #endregion parse-options
+
+// What a compiled request carries, or the tag and message of its typed failure.
 const outcome = async (
   effect: Effect.Effect<Request.Compiled, unknown>,
 ): Promise<string> => {
@@ -43,73 +57,77 @@ const outcome = async (
   const { _tag, message } = error as { _tag: string; message: string };
   return `${_tag}: ${message.replace(/\n\s*/g, " ")}`;
 };
-const kept = "The schema cannot keep this field with the rest of the value";
-const bothNames =
-  'This field is given under both "limit" and "page_size"; give it under one name';
+const loose = <A, E>(effect: Effect.Effect<A, E>) =>
+  effect.pipe(Effect.provideService(Request.ParseOptions, lenient));
+// A compile error when written in place; a cast stands for a value from elsewhere.
+const page = (body: object) => Request.compile(sendPage, { body } as never);
 
 assert.equal(
-  await outcome(Request.compile(sendPage, { body: { limit: 5, count: "3" } })),
+  await outcome(page({ limit: 5, count: 3 })),
   '{"page_size":"5","count":"3"}',
 );
 assert.equal(
-  await outcome(
-    Request.compile(sendPage, {
-      // A compile error when written in place; a cast stands for a value from elsewhere.
-      body: { page_size: "5", count: 3 } as never,
-    }),
-  ),
-  'SchemaError: Missing key at ["limit"]',
+  await outcome(page({ page_size: "5", count: "3" })),
+  '{"page_size":"5","count":"3"}',
 );
 assert.equal(
-  await outcome(
-    Request.compile(sendPage, {
-      body: { limit: 5, page_size: "5", count: 3 },
-    }),
-  ),
-  `SchemaError: ${bothNames} at ["page_size"]`,
+  await outcome(page({ limit: 5, count: "3" })),
+  'SchemaError: Expected number at ["count"] Expected no excess property at ["limit"]',
 );
 assert.equal(
-  await outcome(
-    Request.compile(sendPage, { body: { page_size: "many", count: "3" } }),
-  ),
-  'SchemaError: Missing key at ["limit"]',
-);
-const OptionalPage = Schema.Struct({
-  limit: Schema.optionalKey(Schema.FiniteFromString),
-}).pipe(Schema.encodeKeys({ limit: "page_size" }));
-assert.equal(
-  await outcome(
-    Request.compile(json(OptionalPage), { body: { page_size: "many" } }),
-  ),
-  `SchemaError: ${kept} at ["page_size"]`,
+  await outcome(everyIssue),
+  'SchemaError: Expected number at ["count"] Expected no excess property at ["limit"] Missing key at ["page_size"]',
 );
 assert.equal(
-  await outcome(
-    Request.compile(json(Schema.Array(OptionalPage)), {
-      body: [{ limit: 5 }, { page_size: "6" }],
-    }),
-  ),
-  'SchemaError: The items of this field\'s list or record use different sides; give every item on one side at [1]["page_size"]',
+  await outcome(page({ limit: 5, page_size: "5", count: 3 })),
+  'SchemaError: Expected no excess property at ["page_size"] Expected no excess property at ["limit"]',
+);
+assert.equal(
+  await outcome(page({ page_size: "many", count: "3" })),
+  'SchemaError: Expected no excess property at ["page_size"] Expected a finite number at ["limit"]',
 );
 assert.equal(
   await outcome(
     Request.compile(json(Ids), { body: { ids: [5, "6"] } as never }),
   ),
-  'SchemaError: Expected number at ["ids"][1]',
+  'SchemaError: Expected number at ["ids"][1] Expected string at ["ids"][0]',
 );
 assert.equal(
   await outcome(Request.compile(json(Ids), { body: { ids: ["5", "6"] } })),
   '{"ids":["5","6"]}',
 );
-assert.equal(await outcome(prepared), '{"_tag":"Comment","text":"x"}');
-const titled = { title: "a", extra: 1 };
+assert.equal(
+  await outcome(refused),
+  'SchemaError: Expected no excess property at ["due"]',
+);
+assert.equal(await outcome(stripped), '{"_tag":"Comment","text":"x"}');
+const titled = json(Schema.Struct({ title: Schema.String }));
+const extra = { title: "a", extra: 1 };
+assert.equal(
+  await outcome(Request.compile(titled, { body: extra })),
+  'SchemaError: Expected no excess property at ["extra"]',
+);
+assert.equal(
+  await outcome(loose(Request.compile(titled, { body: extra }))),
+  '{"title":"a"}',
+);
+
+// A constructor default fills the application form only.
+const Defaulted = Schema.Struct({
+  a: Schema.FiniteFromString,
+  n: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(7)),
+  ),
+});
+assert.equal(
+  await outcome(Request.compile(json(Defaulted), { body: { a: 1 } })),
+  '{"a":"1","n":"7"}',
+);
 assert.equal(
   await outcome(
-    Request.compile(json(Schema.Struct({ title: Schema.String })), {
-      body: titled,
-    }),
+    Request.compile(json(Defaulted), { body: { a: "1" } as never }),
   ),
-  '{"title":"a"}',
+  'SchemaError: Expected number at ["a"] Missing key at ["n"]',
 );
 
 // undefined under each optional form
@@ -174,6 +192,21 @@ assert.equal(
 );
 assert.equal(
   await outcome(Request.compile(note(Schema.Any), { body: nan })),
+  '{"note":null}',
+);
+assert.equal(
+  await outcome(
+    Request.compile(
+      Request.post("https://api.example.test/things").pipe(
+        Request.body(
+          Body.json.pipe(
+            Body.encodeSchema(Schema.Struct({ note: Schema.Any })),
+          ),
+        ),
+      ),
+      { body: nan },
+    ),
+  ),
   'HttpBodyError: JSON body at $["note"] must be a finite number',
 );
 
@@ -181,7 +214,7 @@ assert.equal(
 const map = { note: new Map([["a", 1]]) } as never;
 assert.equal(
   await outcome(Request.compile(note(Schema.Any), { body: map })),
-  'HttpBodyError: JSON body at $["note"] cannot encode Map',
+  '{"note":{}}',
 );
 assert.equal(
   await outcome(
@@ -189,7 +222,7 @@ assert.equal(
       body: map,
     }),
   ),
-  'SchemaError: The schema cannot keep this Map as a record at ["note"]',
+  '{"note":{}}',
 );
 assert.equal(
   await outcome(Request.compile(note(Schema.Unknown), { body: map })),
@@ -201,14 +234,6 @@ class Point {
 const point = { note: new Point() } as never;
 assert.equal(
   await outcome(Request.compile(note(Schema.Any), { body: point })),
-  '{"note":{"x":1}}',
-);
-assert.equal(
-  await outcome(
-    Request.compile(note(Schema.Record(Schema.String, Schema.Unknown)), {
-      body: point,
-    }),
-  ),
   '{"note":{"x":1}}',
 );
 assert.equal(
@@ -236,22 +261,19 @@ assert.equal(
   'InvalidRequest: The header field "x-count" must have a string value',
 );
 
-// Void
+// Void takes any value, and a union can fall through to it.
 const ack = json(Schema.Struct({ ack: Schema.Void }));
-for (const value of [undefined, null, {}, []])
+for (const value of [undefined, null, 5, { a: 1 }])
   assert.equal(
     await outcome(Request.compile(ack, { body: { ack: value } as never })),
     '{"ack":null}',
   );
-for (const value of [5, new Date(0), new Map(), { a: 1 }])
-  assert.equal(
-    await outcome(Request.compile(ack, { body: { ack: value } as never })),
-    'SchemaError: Expected void at ["ack"]',
-  );
-const voidOrNamed = json(
-  Schema.Union([Schema.Void, Schema.Struct({ a: Schema.String })]),
+const namedOrVoid = json(
+  Schema.Union([Schema.Struct({ a: Schema.String }), Schema.Void]),
 );
 assert.equal(
-  await outcome(Request.compile(voidOrNamed, { body: { b: 1 } as never })),
+  await outcome(
+    Request.compile(namedOrVoid, { body: { a: "x", b: 1 } as never }),
+  ),
   "null",
 );

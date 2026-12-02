@@ -288,7 +288,7 @@ function snapshot(input: unknown): unknown {
   return output;
 }
 
-/** The JSON writer shared by `Body.json`, composed JSON encoders and `Body.jsonSchema`. */
+/** The JSON writer shared by `Body.json` and the encoders composed from it. */
 export const encode = (value: unknown) =>
   Effect.flatMap(
     checkedBody(() => snapshot(value)),

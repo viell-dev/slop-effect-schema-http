@@ -55,8 +55,8 @@ to accept the same input:
 The `&` combines the two required groups into one object. `path` and `body` are the library's
 binding names; `userId` is the name given to `Request.pathValue`, and `name` comes from your schema.
 `Schema.FiniteFromString` accepts a number here and encodes it to a string for the path. It also
-accepts that string, because [an input takes either side of its
-schema](./modules/request.md#a-schema-has-two-sides).
+accepts that string, because [an input takes either form of its schema,
+whole](./modules/request.md#a-schema-has-two-sides).
 
 The name you give a path value is the name at the call site, so a call shows which ID is which. For
 several path values, declare each one, place them in the template and call with
