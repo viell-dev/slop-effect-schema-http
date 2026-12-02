@@ -793,6 +793,40 @@ describe("a value is found where Effect finds a struct's field", () => {
       }),
     );
 
+  it.effect(
+    "stops at the first value that fails, before reading the next",
+    () =>
+      Effect.gen(function* () {
+        const sentinel = new Error("later getter");
+        let reads = 0;
+        const path = () => ({
+          a: "bad",
+          get b(): string {
+            reads += 1;
+            throw sentinel;
+          },
+        });
+        const plain = yield* Effect.exit(
+          Schema.decodeUnknownEffect(
+            Schema.Struct({ a: Schema.FiniteFromString, b: Schema.String }),
+          )(path(), strict),
+        );
+        expect(Exit.isFailure(plain) && Cause.hasDies(plain.cause)).toBe(false);
+        expect(reads).toBe(0);
+        const error = yield* Effect.flip(
+          urlOf(
+            Request.get("").pipe(
+              Request.path`/${Request.pathValue("a", Schema.FiniteFromString)}/${Request.pathValue("b")}`,
+            ) as Request.Request<unknown, unknown, never>,
+            { path: path() },
+          ),
+        );
+        expect(error).toBeInstanceOf(Schema.SchemaError);
+        expect(String(error)).toContain('["a"]');
+        expect(reads).toBe(0);
+      }),
+  );
+
   it.effect("reads a getter once for a name the template repeats", () =>
     Effect.gen(function* () {
       let reads = 0;
@@ -844,6 +878,19 @@ describe("a value is found where Effect finds a struct's field", () => {
       const url = yield* urlOf(
         Request.get("/x").pipe(Request.query(Filter)),
         input,
+      );
+      expect(url).toBe("/x?k=provided");
+    }),
+  );
+
+  // The call's input is the library's container, so a callable one holds its groups too.
+  it.effect("reads a group from a callable input", () =>
+    Effect.gen(function* () {
+      const url = yield* urlOf(
+        Request.get("/x").pipe(
+          Request.query(Schema.Struct({ k: withDefault })),
+        ),
+        Object.assign(() => undefined, { query: { k: "provided" } }) as never,
       );
       expect(url).toBe("/x?k=provided");
     }),

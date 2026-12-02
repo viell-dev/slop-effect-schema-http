@@ -1048,30 +1048,30 @@ const isPathScalar = (value: unknown): value is PathScalar =>
   ["string", "number", "bigint", "boolean"].includes(typeof value);
 
 /**
- * What a template found in its `path`: the fields Effect read from it, or the `path` itself when
- * Effect does not read it as an object.
+ * What a template found in its `path` for one name: the field's value, no field, or the `path`
+ * itself when Effect does not read it as an object.
  */
-type TemplateFields =
-  | { readonly fields: Readonly<Record<string, unknown>> }
+type TemplateField =
+  | { readonly value: unknown }
+  | { readonly missing: true }
   | { readonly refused: unknown };
 
 /**
- * Read a template's fields from `path` once, as Effect reads a struct's fields: own or inherited,
- * by the rule of the installed version, with each getter run once. A getter's defect stays a
- * defect, as in Effect.
+ * Read one field from `path` as Effect reads a struct's field: own or inherited, by the rule of the
+ * installed version. A getter's defect stays a defect, as in Effect.
  */
-const templateFields = (names: ReadonlyArray<string>) => {
+const fieldReader = (name: string) => {
   const read = Schema.decodeUnknownEffect(
-    Schema.Struct(
-      Object.fromEntries(
-        names.map((name) => [name, Schema.optionalKey(Schema.Unknown)]),
-      ),
-    ),
+    Schema.Struct({ [name]: Schema.optionalKey(Schema.Unknown) }),
   );
-  return (path: unknown): Effect.Effect<TemplateFields> =>
+  return (path: unknown): Effect.Effect<TemplateField> =>
     read(path, { onExcessProperty: "ignore" }).pipe(
-      Effect.map((fields): TemplateFields => ({ fields })),
-      Effect.orElseSucceed((): TemplateFields => ({ refused: path })),
+      Effect.map((found): TemplateField =>
+        Object.hasOwn(found, name)
+          ? { value: (found as Record<string, unknown>)[name] }
+          : { missing: true },
+      ),
+      Effect.orElseSucceed((): TemplateField => ({ refused: path })),
     );
 };
 
@@ -1080,15 +1080,15 @@ const templateFields = (names: ReadonlyArray<string>) => {
  * schema finds no other field and names this one in an error. A refused `path` is handed on as it
  * is, so the schema refuses it as plain Effect would.
  */
-const fieldInput = (found: TemplateFields, name: string): unknown => {
-  if ("refused" in found) return found.refused;
+const fieldInput = (field: TemplateField, name: string): unknown => {
+  if ("refused" in field) return field.refused;
   const input: Record<string, unknown> = Object.create(null);
-  if (Object.hasOwn(found.fields, name)) input[name] = found.fields[name];
+  if ("value" in field) input[name] = field.value;
   return input;
 };
 
 /**
- * Write one value of a template as text, from the fields the template found.
+ * Write one value of a template as text, from the field the template read for it.
  *
  * @remarks
  * The value goes through a struct of its one field, so an error names it. An optional key or
@@ -1098,9 +1098,9 @@ const fieldInput = (found: TemplateFields, name: string): unknown => {
 const pathValueEncoder = ({ name, schema }: PathValue) => {
   const contract = Schema.Struct({ [name]: schema });
   const encode = Inputs.encoder(contract, contract);
-  return (found: TemplateFields, options: SchemaAST.ParseOptions) =>
+  return (field: TemplateField, options: SchemaAST.ParseOptions) =>
     Effect.flatMap(
-      encode(fieldInput(found, name) as never, options),
+      encode(fieldInput(field, name) as never, options),
       ({ [name]: value }) =>
         isPathScalar(value)
           ? Effect.succeed(String(value))
@@ -1117,15 +1117,30 @@ const templatePath = (
   text: TemplateStringsArray,
   values: ReadonlyArray<PathValue>,
 ) => {
-  const read = templateFields(values.map(({ name }) => name));
-  const encoders = values.map(pathValueEncoder);
+  const readers = new Map(values.map(({ name }) => [name, fieldReader(name)]));
+  const encoders = values.map((value) => ({
+    name: value.name,
+    encode: pathValueEncoder(value),
+  }));
   return encoders.length === 0
     ? fixedPath(text.raw[0]!)
     : bindPath(
+        // Each field is read when its value is written, so the first failure stops the reading as
+        // in Effect, and a name the template repeats is read once.
         (input: never, options) =>
-          Effect.flatMap(read(input), (found) =>
-            Effect.forEach(encoders, (encode) => encode(found, options)),
-          ),
+          Effect.suspend(() => {
+            const read = new Map<string, TemplateField>();
+            return Effect.forEach(encoders, ({ name, encode }) =>
+              Effect.flatMap(
+                read.has(name)
+                  ? Effect.succeed(read.get(name)!)
+                  : Effect.tap(readers.get(name)!(input), (field) =>
+                      Effect.sync(() => read.set(name, field)),
+                    ),
+                (field) => encode(field, options),
+              ),
+            );
+          }),
         (encoded, encode) =>
           encoded.reduce(
             (added, value, index) =>
