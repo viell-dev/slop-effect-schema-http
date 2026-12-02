@@ -219,20 +219,21 @@ report.
   getter or a method.
 - **A struct reads an object only by the properties it states.** Effect reads each field of a struct
   as a property, own or inherited; from Effect 4.1.3, a field named after an `Object.prototype`
-  member, such as `toString`, must be the object's own. Excess-property checking looks only at
-  enumerable own keys. A `Date`, `Map`, `FormData`, `Response`, `Error` or other built-in keeps its
-  content in internal slots, so where a struct, a `Schema.Class` or a record reads it, it is sent as
-  the fields the schema states. That is `{}`, an empty query or an empty form when they are all
-  optional, or the constructor's defaults, such as a `TaggedStruct`'s tag. A field the built-in does
-  have is read too: a `URLSearchParams` or a `Map` with one entry, read by
-  `Struct({ size: optionalKey(Number) })`, is sent as `{ size: 1 }`, and the same struct with
-  `String` refuses it at `["size"]`. A `URLSearchParams`, `Headers` or `Map` given as a whole query
-  or header group to a struct that states fields sends only those fields, with no error. A native
-  `Option` is read the same way: a `None` has no own fields, so where the wire side reads a struct
-  whose fields are all optional it is sent as `{}`, even under the strict default, while the strict
-  default refuses a `Some`, whose `value` the struct does not state. Besides a stated field the
-  schema rejects, the strict default refuses a built-in only when it has enumerable own keys the
-  schema does not state ([#330](https://github.com/viell-dev/slop-effect-schema-http/issues/330),
+  member, such as `toString`, must be the object's own, as `__proto__` already had to be.
+  Excess-property checking looks only at enumerable own keys. A `Date`, `Map`, `FormData`,
+  `Response`, `Error` or other built-in keeps its content in internal slots, so where a struct, a
+  `Schema.Class` or a record reads it, it is sent as the fields the schema states. That is `{}`, an
+  empty query or an empty form when they are all optional, or the constructor's defaults, such as a
+  `TaggedStruct`'s tag. A field the built-in does have is read too: a `URLSearchParams` or a `Map`
+  with one entry, read by `Struct({ size: optionalKey(Number) })`, is sent as `{ size: 1 }`, and the
+  same struct with `String` refuses it at `["size"]`. A `URLSearchParams`, `Headers` or `Map` given
+  as a whole query or header group to a struct that states fields sends only those fields, with no
+  error. A native `Option` is read the same way: a `None` has no own fields, so where the wire side
+  reads a struct whose fields are all optional it is sent as `{}`, even under the strict default,
+  while the strict default refuses a `Some`, whose `value` the struct does not state. Besides a
+  stated field that is missing or that the schema rejects, the strict default refuses a built-in
+  only when it has enumerable own keys the schema does not state
+  ([#330](https://github.com/viell-dev/slop-effect-schema-http/issues/330),
   [#337](https://github.com/viell-dev/slop-effect-schema-http/issues/337),
   [#360](https://github.com/viell-dev/slop-effect-schema-http/issues/360),
   [#375](https://github.com/viell-dev/slop-effect-schema-http/issues/375),
@@ -248,12 +249,12 @@ report.
 - **A form link leaves out a field that is neither text nor a file.** Under `Schema.fromFormData` or
   `Schema.fromURLSearchParams`, a number, a boolean, `null` or a `Redacted` field is sent as no
   entry, with no error; Effect documents its bracket-path flattener as lossy. Encode such fields to
-  text first, as `Schema.toCodecStringTree` does. A value whose enumerable fields lead back to
-  itself makes the encoding die with a `RangeError`, a defect rather than a failure, when the inner
-  schema hands those fields on as they are, as `Schema.Struct({})`, `Schema.ObjectKeyword` and a
-  record of `Schema.Any` do ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A
-  schema that refuses the field, such as one that states it as text, fails first, and a cycle
-  through a non-enumerable field is not followed.
+  text first, as `Schema.toCodecStringTree` does. Effect's flattener follows every position of an
+  array and the enumerable own fields of any other object. A value that leads back to itself along
+  those makes the encoding die with a `RangeError`, a defect rather than a failure, when the inner
+  schema hands that part on as it is, as `Schema.Struct({})`, `Schema.ObjectKeyword` and a record of
+  `Schema.Any` do ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A schema that
+  refuses the field, such as one that states it as text, fails first.
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
   such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)).
