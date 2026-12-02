@@ -3948,13 +3948,16 @@ The remaining 0.20 cases exercise whole-schema JSON input and check method, targ
 
 ## Strict schema input and Effect diagnostics
 
-- **EXT-78a** Suspected Effect defect. With strict parsing, `makeEffect` ignores a non-enumerable
-  invalid `page_size` and constructs the default. Direct decoding sees the alias and rejects it.
-  The HTTP body matches the constructor-first result, `{"page_size":"25"}`. Making the alias
-  enumerable fails before dispatch. Status: defect.
-- **EXT-78b** Suspected Effect defect. Strict `makeEffect` constructs a class instance from only
-  the declared input fields, then strict JSON encoding rejects the instance's own field initializer
-  at `["reads"]`. The library returns the same encoding error before dispatch. Status: defect.
+- **EXT-78a** Effect's behaviour, by design. Effect's excess-property check skips non-enumerable
+  own properties ([Effect#8423](https://github.com/Effect-TS/effect/pull/8423)), so with strict
+  parsing `makeEffect` ignores a non-enumerable invalid `page_size` and constructs the default.
+  Direct decoding sees the alias and rejects it. The HTTP body matches the constructor-first
+  result, `{"page_size":"25"}`. Making the alias enumerable fails before dispatch. Status: tested.
+- **EXT-78b** Suspected Effect defect, reported as
+  [Effect#11348](https://github.com/Effect-TS/effect/issues/11348). Strict `makeEffect` constructs a
+  class instance from only the declared input fields, then strict JSON encoding rejects the
+  instance's own field initializer at `["reads"]`. The library returns the same encoding error
+  before dispatch. Status: defect.
 - **EXT-78c** Setting `Request.ParseOptions` without `onExcessProperty` leaves the strict default
   in place. Explicit `"ignore"` sends the JSON bytes written by the same Effect calls. Status: tested.
 - **EXT-78d** Suspected Effect defect already reported as
