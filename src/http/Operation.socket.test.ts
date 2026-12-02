@@ -600,61 +600,59 @@ describe("Operation over real loopback sockets", () => {
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/249
-  it.live(
-    "sends a field only an empty member keeps, as Effect writes it",
-    () =>
-      Effect.gen(function* () {
-        const received: Array<string> = [];
-        const { origin } = yield* listen((request, response) => {
-          const chunks: Array<Buffer> = [];
-          request.on("data", (chunk: Buffer) => chunks.push(chunk));
-          request.on("end", () => {
-            received.push(`${request.url} ${Buffer.concat(chunks)}`);
-            response.writeHead(204);
-            response.end();
-          });
+  it.live("sends a field only an empty member keeps, as Effect writes it", () =>
+    Effect.gen(function* () {
+      const received: Array<string> = [];
+      const { origin } = yield* listen((request, response) => {
+        const chunks: Array<Buffer> = [];
+        request.on("data", (chunk: Buffer) => chunks.push(chunk));
+        request.on("end", () => {
+          received.push(`${request.url} ${Buffer.concat(chunks)}`);
+          response.writeHead(204);
+          response.end();
         });
-        const Either = Schema.Union([
-          Schema.Struct({ a: Schema.String }),
-          Schema.Struct({}),
-        ]);
-        const kept = { a: "x", z: "1" };
-        yield* Operation.make(
-          Request.post(`${origin}/kept`).pipe(
-            Request.query(Either),
-            Request.body(Body.jsonSchema(Either)),
-          ),
-          Response.status(204, Body.empty),
-        )
-          .execute({ query: kept, body: kept })
-          .pipe(Effect.provide(FetchHttpClient.layer));
-        expect(received).toEqual(['/kept?a=x&z=1 {"a":"x","z":"1"}']);
-        // Strictly, only the empty member takes the extra field, and JSON writes its NaN as null,
-        // as Effect's own HttpBody.jsonSchema does with the same options.
-        const Counted = Schema.Union([
-          Schema.Struct({ v: Schema.NumberFromString }),
-          Schema.Struct({}),
-        ]);
-        const counted = { v: Number.NaN, extra: "keep" };
-        const expected = yield* HttpBody.jsonSchema(Counted, {
-          onExcessProperty: "error",
-        })(counted);
-        yield* Operation.make(
-          Request.post(`${origin}/written`).pipe(
-            Request.body(Body.jsonSchema(Counted)),
-          ),
-          Response.status(204, Body.empty),
-        )
-          .execute({ body: counted })
-          .pipe(Effect.provide(FetchHttpClient.layer));
-        expect(
-          expected._tag === "Uint8Array" &&
-            new TextDecoder().decode(expected.body),
-        ).toBe('{"v":null,"extra":"keep"}');
-        expect(received).toEqual([
-          '/kept?a=x&z=1 {"a":"x","z":"1"}',
-          '/written {"v":null,"extra":"keep"}',
-        ]);
-      }),
+      });
+      const Either = Schema.Union([
+        Schema.Struct({ a: Schema.String }),
+        Schema.Struct({}),
+      ]);
+      const kept = { a: "x", z: "1" };
+      yield* Operation.make(
+        Request.post(`${origin}/kept`).pipe(
+          Request.query(Either),
+          Request.body(Body.jsonSchema(Either)),
+        ),
+        Response.status(204, Body.empty),
+      )
+        .execute({ query: kept, body: kept })
+        .pipe(Effect.provide(FetchHttpClient.layer));
+      expect(received).toEqual(['/kept?a=x&z=1 {"a":"x","z":"1"}']);
+      // Strictly, only the empty member takes the extra field, and JSON writes its NaN as null,
+      // as Effect's own HttpBody.jsonSchema does with the same options.
+      const Counted = Schema.Union([
+        Schema.Struct({ v: Schema.NumberFromString }),
+        Schema.Struct({}),
+      ]);
+      const counted = { v: Number.NaN, extra: "keep" };
+      const expected = yield* HttpBody.jsonSchema(Counted, {
+        onExcessProperty: "error",
+      })(counted);
+      yield* Operation.make(
+        Request.post(`${origin}/written`).pipe(
+          Request.body(Body.jsonSchema(Counted)),
+        ),
+        Response.status(204, Body.empty),
+      )
+        .execute({ body: counted })
+        .pipe(Effect.provide(FetchHttpClient.layer));
+      expect(
+        expected._tag === "Uint8Array" &&
+          new TextDecoder().decode(expected.body),
+      ).toBe('{"v":null,"extra":"keep"}');
+      expect(received).toEqual([
+        '/kept?a=x&z=1 {"a":"x","z":"1"}',
+        '/written {"v":null,"extra":"keep"}',
+      ]);
+    }),
   );
 });

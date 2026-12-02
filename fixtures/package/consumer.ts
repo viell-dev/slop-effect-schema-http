@@ -48,13 +48,11 @@ export const compileInvalidEncodedFilters = () =>
 export const compileOmittedFilters = () =>
   Request.compile(filtered, { query: {} });
 
+// A group takes one schema, so replacing it goes through unbind, and the input type follows.
 const Cursor = Schema.Struct({ cursor: Schema.String });
-const paged = Request.get("https://api.test/paged").pipe(
-  Request.query(Schema.Union([Filters, Cursor])),
-  Request.query(Cursor),
-);
-export const compileStackedEncodedFilters = () =>
-  Request.compile(paged, { query: { page_size: "05", cursor: "next" } });
+const paged = filtered.pipe(Request.unbind("query"), Request.query(Cursor));
+export const compileReboundCursor = () =>
+  Request.compile(paged, { query: { cursor: "next" } });
 
 const Exchanged = Schema.Union([
   Schema.Struct({

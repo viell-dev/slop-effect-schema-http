@@ -21,7 +21,7 @@ import {
   compileNestedTuple,
   compileNestedWithServices,
   compileOmittedFilters,
-  compileStackedEncodedFilters,
+  compileReboundCursor,
   countFewNames,
   getItemId,
   nominalInput,
@@ -96,8 +96,8 @@ assert.equal(
   "https://api.test/filtered?page_size=25",
 );
 assert.equal(
-  (await Effect.runPromise(compileStackedEncodedFilters())).request.url,
-  "https://api.test/paged?page_size=5&cursor=next",
+  (await Effect.runPromise(compileReboundCursor())).request.url,
+  "https://api.test/filtered?cursor=next",
 );
 assert.equal(
   (await Effect.runPromise(compileExchangedFirst())).request.url,
@@ -353,194 +353,70 @@ assert.equal(
   "SchemaError",
 );
 
-// https://github.com/viell-dev/slop-effect-schema-http/issues/143#issuecomment-6735302019
-// A field given under both its names refuses.
-const arrayAliasSchema = Schema.Array(nestedDefaultInner);
-for (const kind of ["path", "body"]) {
-  let rendered;
-  const request =
-    kind === "path"
-      ? root.Request.get("/array-aliases").pipe(
-          root.Request.path(arrayAliasSchema, (value) => {
-            rendered = value;
-            return "/ok";
-          }),
-        )
-      : root.Request.post("/array-aliases").pipe(
-          root.Request.body(root.Body.jsonSchema(arrayAliasSchema)),
-        );
-  for (const input of [
-    [{ limit: 1, page_size: "02" }, { page_size: "25" }],
-    [{ limit: 1, page_size: "1" }],
-  ]) {
-    const error = await Effect.runPromise(
-      Effect.flip(root.Request.compile(request, { [kind]: input })),
-    );
-    assert.equal(error._tag, "SchemaError");
-    assert.match(error.message, /\[0\]\["page_size"\]/);
-  }
-  assert.equal(rendered, undefined);
-}
-
-// Array-key fixes preserve physical positions; accepted constructor profiles now refuse (#170).
-const rewrittenLeaf = { page_size: "05", stray: "ignored" };
-const metadataArray = [rewrittenLeaf];
-Object.defineProperty(metadataArray, "audit", { value: 7, enumerable: true });
-const sparseArray = [];
-sparseArray.length = 2;
-sparseArray[1] = rewrittenLeaf;
-const hiddenArray = [{ page_size: "07" }, rewrittenLeaf];
-Object.defineProperty(hiddenArray, "0", { enumerable: false });
-const inheritedArray = [];
-inheritedArray.length = 2;
-inheritedArray[1] = rewrittenLeaf;
-Object.setPrototypeOf(
-  inheritedArray,
-  Object.create(Array.prototype, {
-    0: { value: { page_size: "07" } },
-  }),
-);
-let arrayIteratorCalls = 0;
-const iteratorArray = [rewrittenLeaf];
-Object.defineProperty(iteratorArray, Symbol.iterator, {
-  enumerable: true,
-  value: function* () {
-    arrayIteratorCalls++;
-    yield { page_size: "99" };
-  },
-});
-const ordinarySymbol = Symbol("audit");
-const symbolArray = [rewrittenLeaf];
-Object.defineProperty(symbolArray, ordinarySymbol, {
+// The installed package gives a container to Effect as it is: it reads the application form, or
+// else the wire form, with strict options, and sends what the schema writes.
+const strict = { onExcessProperty: "error" };
+const effectReads = (schema, input) =>
+  Effect.catch(schema.makeEffect(input, { parseOptions: strict }), () =>
+    Schema.decodeUnknownEffect(schema)(input, strict),
+  );
+const Rows = Schema.Array(nestedDefaultInner);
+const sparseRows = [];
+sparseRows.length = 2;
+sparseRows[1] = { page_size: "05" };
+const symbolRows = [{ page_size: "05" }];
+Object.defineProperty(symbolRows, Symbol("audit"), {
   value: 7,
   enumerable: true,
 });
-const sparseInvalid = [];
-sparseInvalid.length = 2;
-sparseInvalid[1] = { page_size: "many", stray: "ignored" };
-const iteratorInvalid = [{ page_size: "many" }];
-iteratorInvalid[Symbol.iterator] = Array.prototype[Symbol.iterator];
-for (const [schema, input, expected] of [
-  [arrayAliasSchema, metadataArray, '[{"page_size":"5"}]'],
-  [
-    Schema.Array(Schema.optional(nestedDefaultInner)),
-    sparseArray,
-    '[null,{"page_size":"5"}]',
-  ],
-  [arrayAliasSchema, hiddenArray, '[{"page_size":"7"},{"page_size":"5"}]'],
-  [arrayAliasSchema, inheritedArray, '[{"page_size":"7"},{"page_size":"5"}]'],
-  [arrayAliasSchema, iteratorArray, '[{"page_size":"5"}]'],
-  [arrayAliasSchema, symbolArray, '[{"page_size":"5"}]'],
-  [
-    Schema.Array(Schema.optional(nestedDefaultInner)),
-    [{ page_size: "many" }],
-    undefined,
-  ],
-  [
-    Schema.Array(Schema.NullOr(nestedDefaultInner)),
-    [{ page_size: "many" }],
-    undefined,
-  ],
-  // Previously successful substitutions are now typed refusals before the path callback runs.
-  [Schema.Array(Schema.optional(nestedDefaultInner)), sparseInvalid, undefined],
-  [arrayAliasSchema, iteratorInvalid, undefined],
+for (const input of [
+  [{ limit: 5 }],
+  [{ page_size: "05" }],
+  [{}],
+  sparseRows,
+  symbolRows,
+  [{ limit: 1, page_size: "02" }],
+  [{ page_size: "05", stray: "x" }],
+  [{ page_size: "many" }],
 ])
   for (const kind of ["path", "body"]) {
     let rendered;
     const request =
       kind === "path"
-        ? root.Request.get("/array-keys").pipe(
-            root.Request.path(schema, (value) => {
+        ? root.Request.get("/rows").pipe(
+            root.Request.path(Rows, (value) => {
               rendered = value;
               return "/ok";
             }),
           )
-        : root.Request.post("/array-keys").pipe(
-            root.Request.body(root.Body.jsonSchema(schema)),
+        : root.Request.post("/rows").pipe(
+            root.Request.body(root.Body.jsonSchema(Rows)),
           );
-    const pending = root.Request.compile(request, { [kind]: input });
-    if (expected === undefined) {
-      const failure = await Effect.runPromise(Effect.flip(pending));
-      assert.ok(Schema.isSchemaError(failure));
+    const codec = kind === "path" ? Rows : Schema.toCodecJson(Rows);
+    const expected = await Effect.runPromise(
+      Effect.exit(
+        Effect.flatMap(effectReads(Rows, input), (value) =>
+          Schema.encodeEffect(codec)(value, strict),
+        ),
+      ),
+    );
+    const actual = await Effect.runPromise(
+      Effect.exit(root.Request.compile(request, { [kind]: input })),
+    );
+    assert.equal(actual._tag, expected._tag);
+    if (expected._tag === "Failure") {
       assert.equal(rendered, undefined);
       continue;
     }
-    const prepared = await Effect.runPromise(pending);
-    if (kind === "path") assert.equal(JSON.stringify(rendered), expected);
-    else {
-      assert.equal(prepared.request.body._tag, "Uint8Array");
+    if (kind === "path") assert.deepEqual(rendered, expected.value);
+    else
       assert.equal(
-        new globalThis.TextDecoder().decode(prepared.request.body.body),
-        expected,
+        new globalThis.TextDecoder().decode(actual.value.request.body.body),
+        JSON.stringify(expected.value),
       );
-    }
   }
-assert.equal(arrayIteratorCalls, 0);
-assert.equal(sparseArray.length, 2);
-assert.equal(Object.hasOwn(sparseArray, "0"), false);
-assert.equal(
-  Object.getOwnPropertyDescriptor(hiddenArray, "0").enumerable,
-  false,
-);
-assert.equal(
-  Object.getOwnPropertyDescriptor(symbolArray, ordinarySymbol).value,
-  7,
-);
-for (const kind of ["path", "body"]) {
-  const invalid = [{ page_size: "many" }];
-  Object.defineProperty(invalid, ordinarySymbol, {
-    value: 7,
-    enumerable: true,
-  });
-  const request =
-    kind === "path"
-      ? root.Request.get("/array-keys").pipe(
-          root.Request.path(arrayAliasSchema, () => "/unexpected"),
-        )
-      : root.Request.post("/array-keys").pipe(
-          root.Request.body(root.Body.jsonSchema(arrayAliasSchema)),
-        );
-  const failure = await Effect.runPromise(
-    Effect.flip(root.Request.compile(request, { [kind]: invalid })),
-  );
-  assert.ok(Schema.isSchemaError(failure));
-}
-
-// An alternative array view must not discover cells retained by an opaque union member.
-const opaqueCellSchema = Schema.Struct({ value: Schema.Number }).pipe(
-  Schema.encodeKeys({ value: "VALUE" }),
-);
-for (const opaque of [Schema.Unknown, Schema.declare(Array.isArray)]) {
-  const parent = Schema.Struct({
-    values: Schema.Union([opaque, Schema.Array(opaqueCellSchema)]),
-    count: Schema.FiniteFromString,
-    tag: Schema.optionalKey(Schema.String),
-  }).pipe(Schema.encodeKeys({ tag: "TAG" }));
-  for (const inherited of [false, true]) {
-    const cell = { VALUE: 5, additional: "retain" };
-    const values = [];
-    values.length = 1;
-    if (inherited)
-      Object.setPrototypeOf(
-        values,
-        Object.create(Array.prototype, { 0: { value: cell } }),
-      );
-    else Object.defineProperty(values, "0", { value: cell });
-    let rendered;
-    const request = root.Request.get("/opaque-array").pipe(
-      root.Request.path(parent, (encoded) => {
-        rendered = encoded.values;
-        return "/ok";
-      }),
-    );
-    await Effect.runPromise(
-      root.Request.compile(request, { path: { values, count: "05" } }),
-    );
-    assert.equal(rendered, values);
-    assert.equal(rendered[0], cell);
-    assert.equal(rendered[0].additional, "retain");
-  }
-}
+assert.equal(sparseRows.length, 2);
+assert.equal(Object.hasOwn(sparseRows, "0"), false);
 
 console.log(
   `Packed consumer passed: ${Object.keys(manifest.exports).length} exports, id ${id}.`,
