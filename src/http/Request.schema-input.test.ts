@@ -1,5 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
-import { Cause, Effect, Exit, Option, Schema, type SchemaAST } from "effect";
+import {
+  Cause,
+  Effect,
+  Exit,
+  Option,
+  Schema,
+  type SchemaAST,
+  SchemaIssue,
+  SchemaTransformation,
+} from "effect";
 import { compile, schemaFailure, urlOf } from "../../test/request.js";
 import { bodyText } from "../../test/support.js";
 import * as Body from "./Body.js";
@@ -79,6 +88,37 @@ describe("one strict pass through the schema", () => {
         expect((error as Schema.SchemaError).message).toBe(
           'Expected number\n  at ["age"]\nExpected a finite number\n  at ["age"]',
         );
+      }),
+  );
+
+  it.effect(
+    "keeps the encoding failure of a value it built, without a wire reading",
+    () =>
+      Effect.gen(function* () {
+        // Decoding upper-cases, so a wire reading of "abc" would encode; the built value does not.
+        const Upper = Schema.String.pipe(
+          Schema.decodeTo(
+            Schema.String,
+            SchemaTransformation.transformEffect({
+              decode: (text: string) => Effect.succeed(text.toUpperCase()),
+              encode: (text: string) =>
+                text === text.toUpperCase()
+                  ? Effect.succeed(text)
+                  : Effect.fail(
+                      new SchemaIssue.InvalidValue(
+                        { message: "must be upper case" },
+                        text,
+                      ),
+                    ),
+            }),
+          ),
+        );
+        const error = yield* Effect.flip(sent(Upper, "abc"));
+        expect(error).toBeInstanceOf(Schema.SchemaError);
+        expect((error as Schema.SchemaError).message).toBe(
+          "must be upper case",
+        );
+        expect(yield* sent(Upper, "ABC")).toBe('"ABC"');
       }),
   );
 
@@ -353,6 +393,79 @@ describe("never worse than plain Effect", () => {
         expect(url).toBe(`/x?${expected}`);
       }),
     );
+  const headerCases: ReadonlyArray<readonly [string, Schema.Top, unknown]> = [
+    [
+      "header struct",
+      Schema.Struct({ "x-page": Schema.FiniteFromString }),
+      { "x-page": 2 },
+    ],
+    [
+      "header renamed",
+      Schema.Struct({ tenant: Schema.String }).pipe(
+        Schema.encodeKeys({ tenant: "X-Tenant" }),
+      ),
+      { tenant: "a" },
+    ],
+    [
+      "header optional",
+      Schema.Struct({
+        a: Schema.optionalKey(Schema.String),
+        b: Schema.String,
+      }),
+      { b: "x" },
+    ],
+  ];
+  for (const [name, schema, input] of headerCases)
+    it.effect(name, () =>
+      Effect.gen(function* () {
+        const written = yield* effectWrites(schema, input);
+        const compiled = yield* compile(
+          Request.get("/x").pipe(Request.headers(schema as never)) as never,
+          { headers: input } as never,
+        ) as Effect.Effect<Request.Compiled, unknown>;
+        expect(compiled.headerLines).toEqual(
+          Object.entries(written as Record<string, string>),
+        );
+      }),
+    );
+
+  const pathCases: ReadonlyArray<readonly [string, Schema.Top, unknown]> = [
+    ["path number", Schema.FiniteFromString, 7],
+    ["path text with reserved characters", Schema.String, "a b/c?d#e"],
+    ["path brand", Schema.String.pipe(Schema.brand("Id")), "x%y"],
+  ];
+  const escapes: ReadonlyArray<readonly [string, (text: string) => string]> = [
+    ["the default escape", UrlEncoding.defaults.path],
+    [
+      "a configured escape",
+      (text) =>
+        encodeURIComponent(text).replace(/%[0-9A-F]{2}/g, (escape) =>
+          escape.toLowerCase(),
+        ),
+    ],
+  ];
+  for (const [name, schema, input] of pathCases)
+    for (const [escaping, escape] of escapes)
+      it.effect(`${name}, after ${escaping}`, () =>
+        Effect.gen(function* () {
+          const written = (yield* effectWrites(
+            Schema.Struct({ id: schema }),
+            { id: input },
+          )) as { readonly id: string };
+          const url = yield* urlOf(
+            Request.get("").pipe(
+              Request.path`/x/${Request.pathValue("id", schema as never)}`,
+            ) as never,
+            { path: { id: input } } as never,
+          ).pipe(
+            Effect.provideService(UrlEncoding.UrlEncoding, {
+              ...UrlEncoding.defaults,
+              path: escape,
+            }),
+          ) as Effect.Effect<string, unknown>;
+          expect(url).toBe(`/x/${escape(String(written.id))}`);
+        }),
+      );
 });
 
 describe("a container goes to Effect as it is", () => {

@@ -1,6 +1,7 @@
 import { runInNewContext } from "node:vm";
 import { describe, expect, expectTypeOf, it, vi } from "@effect/vitest";
 import {
+  Cause,
   Chunk,
   DateTime,
   Effect,
@@ -67,9 +68,40 @@ const jsonRefusal = (
     expect(error.message).toContain(message);
   });
 
+/** What a run gives: the text written, or the kind of failure that stopped it. */
+const outcome = (exit: Exit.Exit<HttpBody.HttpBody, unknown>) => {
+  if (Exit.isSuccess(exit)) return { sent: textOf(exit.value) };
+  const error = Cause.squash(exit.cause);
+  if (HttpBody.isHttpBodyError(error))
+    return error.reason._tag === "SchemaError"
+      ? { schema: String(error.reason.issue) }
+      : { json: error.reason._tag };
+  if (Schema.isSchemaError(error)) return { schema: String(error.issue) };
+  return { defect: String(error) };
+};
+
+/**
+ * Check that `Body.jsonSchema` writes what Effect's own `HttpBody.jsonSchema` writes for an
+ * application value, with the strict options the library uses by default.
+ */
+const writesAsEffect = (schema: Schema.Top, value: unknown) =>
+  Effect.gen(function* () {
+    const expected = yield* Effect.exit(
+      HttpBody.jsonSchema(schema as never, { onExcessProperty: "error" })(
+        value as never,
+      ) as Effect.Effect<HttpBody.HttpBody, unknown>,
+    );
+    const actual = yield* Effect.exit(
+      Body.jsonSchema(schema).encode(value as never) as Effect.Effect<
+        HttpBody.HttpBody,
+        unknown
+      >,
+    );
+    expect(outcome(actual)).toEqual(outcome(expected));
+  });
+
 describe("writer protection for open schemas", () => {
   const open = Schema.Struct({});
-  const json = Body.jsonSchema(open);
   const composed = Body.json.pipe(Body.encodeSchema(open));
   const multipart = Body.formData.pipe(
     Body.encodeSchema(Schema.fromFormData(open)),
@@ -93,37 +125,54 @@ describe("writer protection for open schemas", () => {
   ] as const;
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/256
-  it.effect("refuses lossy positions in canonical and composed open JSON", () =>
+  it.effect("refuses lossy positions in composed open JSON", () =>
     Effect.gen(function* () {
-      for (const [v, message] of cases) {
-        yield* jsonRefusal(json.encode({ v }), message);
+      for (const [v, message] of cases)
         yield* jsonRefusal(composed.encode({ v }), message);
-      }
     }),
   );
 
-  it.effect("refuses a symbol field under all three open JSON readings", () =>
+  it.effect("leaves Body.jsonSchema's open positions to Effect's writer", () =>
+    Effect.gen(function* () {
+      for (const [v] of cases) yield* writesAsEffect(open, { v });
+      // JSON.stringify writes NaN as null; the limits page lists it.
+      expect(
+        textOf(yield* Body.jsonSchema(open).encode({ v: NaN, extra: "kept" })),
+      ).toBe('{"v":null,"extra":"kept"}');
+    }),
+  );
+
+  it.effect("refuses a symbol field in composed open JSON", () =>
+    Effect.gen(function* () {
+      yield* jsonRefusal(
+        composed.encode({ a: 1, [symbol]: "kept" }),
+        "$[Symbol(extra)] cannot encode a symbol field name",
+      );
+    }),
+  );
+
+  it.effect("leaves Body.jsonSchema's symbol fields to Effect", () =>
     Effect.gen(function* () {
       const input = { a: 1, [symbol]: "kept" };
-      for (const codec of [json, Body.jsonSchema(Schema.Unknown)]) {
-        yield* jsonRefusal(
-          codec.encode(input),
-          "$[Symbol(extra)] cannot encode a symbol field name",
-        );
-      }
-      const indexed = Body.jsonSchema(
+      for (const schema of [
+        open,
+        Schema.Unknown,
         Schema.Record(Schema.String, Schema.Unknown),
+        Schema.ObjectKeyword,
+        Schema.suspend(() => Schema.Record(Schema.String, Schema.Unknown)),
+      ])
+        yield* writesAsEffect(schema, input);
+      yield* writesAsEffect(Schema.ObjectKeyword, { a: { [symbol]: "kept" } });
+      yield* writesAsEffect(
+        Schema.Struct({ p: Schema.Array(Schema.ObjectKeyword) }),
+        { p: [{ a: "1", [symbol]: "kept" }] },
       );
-      const error = yield* Effect.flip(indexed.encode(input));
-      expect(error).toBeInstanceOf(Schema.SchemaError);
-      expect(error.message).toContain("[Symbol(extra)]");
-      const nested = Schema.Union([
-        Schema.Struct({ p: Schema.Struct({ v: Schema.Finite }) }),
-        Schema.Struct({ p: open }),
-      ]);
-      yield* jsonRefusal(
-        Body.jsonSchema(nested).encode({ p: { v: NaN, extra: "keep" } }),
-        '$["p"]["v"] must be a finite number',
+      yield* writesAsEffect(
+        Schema.Union([
+          Schema.Struct({ p: Schema.Struct({ v: Schema.Finite }) }),
+          Schema.Struct({ p: open }),
+        ]),
+        { p: { v: NaN, extra: "keep" } },
       );
     }),
   );
@@ -700,46 +749,6 @@ describe("writers keep or refuse what they cannot write", () => {
       );
       const absent = Object.assign([1], { extra: undefined });
       expect(textOf(yield* Body.json.encode(absent))).toBe("[1]");
-    }),
-  );
-
-  it.effect("refuses symbol fields Effect drops before the JSON writer", () =>
-    Effect.gen(function* () {
-      const keyword = Body.jsonSchema(Schema.ObjectKeyword);
-      const nested = Body.jsonSchema(
-        Schema.Struct({ p: Schema.Array(Schema.ObjectKeyword) }),
-      );
-      const indexed = Body.jsonSchema(
-        Schema.Record(Schema.String, Schema.FiniteFromString),
-      );
-      const suspended = Body.jsonSchema(
-        Schema.suspend(() => Schema.Record(Schema.String, Schema.Unknown)),
-      );
-      for (const [encode, path] of [
-        [keyword.encode({ a: "1", [symbol]: "kept" }), "at [Symbol(extra)]"],
-        [
-          nested.encode({ p: [{ a: "1", [symbol]: "kept" }] }),
-          'at ["p"][0][Symbol(extra)]',
-        ],
-        [
-          indexed.encode({ a: "1", [symbol]: "kept" } as never),
-          "at [Symbol(extra)]",
-        ],
-        [
-          indexed.encode({ a: 1, [symbol]: "kept" } as never),
-          "at [Symbol(extra)]",
-        ],
-        [suspended.encode({ a: 1, [symbol]: "kept" }), "at [Symbol(extra)]"],
-      ] as const) {
-        const error = yield* Effect.flip(encode);
-        expect(error).toBeInstanceOf(Schema.SchemaError);
-        expect(error.message).toContain(path);
-      }
-      // A nested value keeps its identity through the ObjectKeyword codec, so the writer sees it.
-      yield* jsonRefusal(
-        keyword.encode({ a: { [symbol]: "kept" } }),
-        '$["a"][Symbol(extra)] cannot encode a symbol field name',
-      );
     }),
   );
 
