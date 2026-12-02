@@ -567,5 +567,5 @@ carries no record of which fields a schema took; 0.21 removed it with `Request.T
 `Request.Shape` ([What's in 0.21](../release-notes/0.21.md#extension-types)).
 
 See the [request contract](../design.md#requests) for exact guarantees and the [source
-signatures](https://github.com/viell-dev/slop-effect-schema-http/blob/0.20.1/src/http/Request.ts)
+signatures](https://github.com/viell-dev/slop-effect-schema-http/blob/0.21.0/src/http/Request.ts)
 for all types and overloads.
