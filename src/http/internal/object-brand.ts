@@ -76,18 +76,6 @@ const viewName = (value: ArrayBufferView): string =>
   (Reflect.apply(typedArrayName, value, []) as string | undefined) ??
   "DataView";
 
-const blobSize =
-  typeof Blob === "undefined"
-    ? undefined
-    : Object.getOwnPropertyDescriptor(Blob.prototype, "size")?.get;
-
-/** Whether a value is a platform `Blob`, including a `File`, from any realm. */
-export const isBlob = (value: unknown): value is Blob =>
-  typeof value === "object" &&
-  value !== null &&
-  blobSize !== undefined &&
-  hasBrand(blobSize, value);
-
 /** Whether a value is a `Uint8Array`, including a Node `Buffer` or one from another realm. */
 export const isBytes = (value: unknown): value is Uint8Array =>
   ArrayBuffer.isView(value) &&

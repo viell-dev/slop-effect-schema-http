@@ -413,8 +413,12 @@ export const encodeSchema = <S extends Schema.Top>(contract: S) => {
  * ```
  *
  * @remarks
- * Uses `Schema.toCodecJson` to obtain the schema's canonical JSON codec. Encoding failures occur
- * before dispatch; an operation wraps response decoding failures in `Response.DecodeError`.
+ * Uses `Schema.toCodecJson` to obtain the schema's canonical JSON codec and writes its output with
+ * `HttpBody.json`, as Effect's own `HttpBody.jsonSchema` does. The codec decides what a value
+ * becomes; where it hands a value on unchanged, as `Schema.Unknown` or `Schema.Any` does, the text
+ * is what `JSON.stringify` writes, and its failure is `HttpBodyError`. Use {@link json} with
+ * {@link encodeSchema} for the checks {@link json} makes. Encoding failures occur before dispatch;
+ * an operation wraps response decoding failures in `Response.DecodeError`.
  *
  * Encoding takes one whole value in the schema's application form or its wire form, as
  * `Request.Input` describes, passes it through the schema once with `Request.ParseOptions`, and
@@ -440,7 +444,7 @@ export const jsonSchema = <S extends Schema.Top>(
         Effect.flatMap(InputOptions.current, (options) =>
           encode(value, options),
         ),
-        json.encode,
+        (written) => HttpBody.json(written),
       ),
     decode: json.pipe(schema(codec)).decode,
     mediaType: json.mediaType,
