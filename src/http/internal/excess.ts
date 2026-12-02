@@ -1889,8 +1889,13 @@ const codecsIn = (root: Ast): FoundCodecs => {
       ast.elements.forEach(visit);
       ast.rest.forEach(visit);
     } else if (ast._tag === "Union") ast.types.forEach(visit);
-    // Resolving it here could run a schema's thunk the comparison never reaches.
-    else if (ast._tag === "Suspend") suspended.set(SchemaAST.toType(ast), ast);
+    // Resolving it here could run a schema's thunk the comparison never reaches. A suspension
+    // already on its decoded side never replaces the one it is the decoded side of.
+    else if (ast._tag === "Suspend") {
+      const decoded = SchemaAST.toType(ast);
+      if (decoded !== ast || !suspended.has(decoded))
+        suspended.set(decoded, ast);
+    }
     for (const { to } of ast.encoding ?? []) visit(to);
   };
   visit(root);

@@ -1619,7 +1619,7 @@ const readerForCodec = <S extends Schema.Top, A, R>(
   // A custom writer is the caller's own. Only the schema's own writer can note its members.
   const recordingAst =
     custom === undefined || strictWriter !== write
-      ? recordingWriter(guarded)
+      ? recordingWriter(guarded, contract.ast)
       : undefined;
   const recordingWrite =
     recordingAst &&

@@ -668,6 +668,112 @@ const noting = (
   );
 };
 
+/**
+ * A union that tries its members as Effect's union does, but keeps the whole value where a member
+ * can.
+ *
+ * @remarks
+ * The members are pre-selected and ordered as Effect selects them, and each is tried at most once,
+ * with the write's own options, in that order, as Effect tries them. A member that states every key
+ * the value holds writes it as soon as it succeeds, which is Effect's own result where its first
+ * success is such a member. Where an earlier member's write would leave a key out, it is kept aside
+ * and only the members after it that state every key are tried; the first of those that writes
+ * replaces it, or else it stands, as Effect's own write. A one-of union is tried exactly as Effect
+ * tries it. Nothing is tried twice, so no member's steps run more often than Effect runs them where
+ * its write keeps the whole value. The union's checks, encoding and context stay with it.
+ */
+const preferring = (
+  original: SchemaAST.Union,
+  members: ReadonlyArray<SchemaAST.AST>,
+  encoding: SchemaAST.Encoding | undefined,
+): SchemaAST.AST => {
+  const flipped = original.types.map(SchemaAST.flip);
+  const asParsed = new SchemaAST.Union(
+    flipped,
+    original.options,
+    original.annotations,
+    original.encodingChecks,
+    undefined,
+    original.context,
+    original.checks,
+  );
+  let select: ((input: unknown) => ReadonlyArray<number>) | undefined;
+  const encoders = members.map((member) => parser("encode", member));
+  const decode = parser(
+    "decode",
+    new SchemaAST.Union(
+      members,
+      original.options,
+      original.annotations,
+      undefined,
+      undefined,
+      original.context,
+    ),
+  );
+  const oneOf = original.options?.mode === "oneOf";
+  return new SchemaAST.Declaration(
+    [],
+    () => (input, _self, options) => decode()(input, options),
+    original.annotations,
+    original.checks,
+    encoding,
+    original.context,
+    original.encodingChecks,
+    () => (input, _self, options) => {
+      const order = (select ??= candidates(flipped))(input);
+      const issues: Array<SchemaIssue.Issue> = [];
+      const successes: Array<SchemaAST.AST> = [];
+      /** The first write, kept aside where it leaves a key out. */
+      let aside: { readonly output: unknown } | undefined;
+      const holds = (index: number) =>
+        statesEveryKey(original.types[index]!, input);
+      const attempt = (
+        position: number,
+      ): Effect.Effect<unknown, SchemaIssue.Issue> => {
+        if (position === order.length)
+          return aside === undefined
+            ? Effect.fail(
+                new SchemaIssue.AnyOf(asParsed, issues, input, options),
+              )
+            : Effect.succeed(aside.output);
+        const index = order[position]!;
+        if (!oneOf && aside !== undefined && !holds(index))
+          return attempt(position + 1);
+        return Effect.matchEffect(encoders[index]!()(input, options), {
+          onFailure: (issue) => {
+            issues.push(issue);
+            return attempt(position + 1);
+          },
+          onSuccess: (output) => {
+            if (oneOf) {
+              successes.push(flipped[index]!);
+              if (aside !== undefined)
+                return Effect.fail(
+                  new SchemaIssue.OneOf(asParsed, successes, input, options),
+                );
+              aside = { output };
+              return attempt(position + 1);
+            }
+            if (holds(index)) return Effect.succeed(output);
+            aside ??= { output };
+            return attempt(position + 1);
+          },
+        });
+      };
+      return attempt(0);
+    },
+  );
+};
+
+/**
+ * Whether a union member's write can leave its key out, as `OptionFromOptionalKey`'s does for a
+ * `None`. A suspension is not resolved to find out.
+ */
+const mayOmit = (ast: SchemaAST.AST): boolean =>
+  ast._tag === "Union"
+    ? ast.types.some(mayOmit)
+    : SchemaAST.isOptional(SchemaAST.toEncoded(ast));
+
 function mapSame<A>(
   items: readonly [A, ...A[]],
   map: (item: A, index: number) => A,
@@ -694,14 +800,30 @@ function mapSame<A>(
  * both sides, whatever its encoder does with it. A transformation or middleware on a union itself
  * makes Effect choose again on a transformed copy. That choice is noted against the copy and
  * remains the schema's own.
+ *
+ * Effect parses a `Some`'s payload against the codec's decoded payload before the codec's encoder
+ * runs, so a union there would take its first fit and hand the encoder only part of what the read
+ * kept. That side runs no encoder, so its unions note their members there. On a wire side the
+ * writer did not reach before, inside a codec it follows only through its decoded payload or in a
+ * union of such codecs and scalars, a union is tried as Effect tries it, each member at most once
+ * ({@link preferring}), so no encoder there runs more often than Effect runs it where its write
+ * keeps the whole value. `contract`, the schema `root` was made from, if any, finds a codec nested
+ * in a decoded payload below a suspension the JSON codec rebuilt.
  */
-export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
+export const recordingWriter = (
+  root: SchemaAST.AST,
+  contract: SchemaAST.AST = root,
+): SchemaAST.AST => {
   type Visit = (ast: SchemaAST.AST, source?: SchemaAST.AST) => SchemaAST.AST;
-  /**
-   * A walk of the schema, or of a payload. Inside a codec's decoded payload, `within` finds the
-   * codecs nested there by identity, because that payload holds none of its own.
-   */
-  const walker = (inPayload: boolean, within?: DecodedCodecs): Visit => {
+  /** Where a walk is: a wire side, a codec's decoded payload, or a wire side Effect wrote alone. */
+  interface Walk {
+    readonly inPayload: boolean;
+    /** In a codec's decoded payload, the codecs nested there, found by identity. */
+    readonly within?: DecodedCodecs | undefined;
+    /** On a wire side the writer did not reach before, unions are tried as Effect tries them. */
+    readonly prefer?: boolean;
+  }
+  const walker = (walk: Walk): Visit => {
     const cache = new WeakMap<SchemaAST.AST, SchemaAST.AST>();
     const projections = new WeakMap<
       SchemaAST.AST,
@@ -711,7 +833,7 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
       if (source === ast) {
         const cached = cache.get(ast);
         if (cached !== undefined) return cached;
-        const result = rewrite(ast, source, visit, inPayload, within);
+        const result = rewrite(ast, source, visit, walk);
         cache.set(ast, result);
         return result;
       }
@@ -722,7 +844,7 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
       }
       const cached = projected.get(ast);
       if (cached !== undefined) return cached;
-      const result = rewrite(ast, source, visit, inPayload, within);
+      const result = rewrite(ast, source, visit, walk);
       projected.set(ast, result);
       return result;
     };
@@ -735,20 +857,26 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
     ast: SchemaAST.AST,
     source: SchemaAST.AST,
     visit: Visit,
-    inPayload: boolean,
-    within: DecodedCodecs | undefined,
+    walk: Walk,
   ): SchemaAST.AST => {
-    // A synthetic strict attempt would change which member Effect writes inside a tagged Option.
-    // An Option the writer follows into its payload is not opaque.
-    if (
-      inPayload &&
-      source._tag === "Union" &&
-      choosesOpaqueOption(
-        source,
-        (type) => payloadWalk(type, type, visit, within) !== undefined,
+    const { inPayload, within, prefer = false } = walk;
+    if (!prefer && inPayload && source._tag === "Union") {
+      // A synthetic strict attempt would change which member Effect writes inside a tagged
+      // Option. On a decoded side, which runs no encoder, an Option the writer follows into its
+      // payload is not opaque. On a wire side only one whose payload is found there is, as
+      // before; a union of the others and scalars is tried as Effect tries it, so their encoders
+      // run no more often than Effect runs them.
+      const wire = within === undefined && source === ast;
+      if (
+        choosesOpaqueOption(
+          source,
+          (type) =>
+            writtenOptionSource(type) !== undefined ||
+            (!wire && payloadWalk(type, type, visit, within) !== undefined),
+        )
       )
-    )
-      return ast;
+        return wire ? visitWire(ast) : ast;
+    }
     if (ast._tag === "Suspend") {
       // Follow a suspended schema only when it is written, so a recursive one stays finite.
       let target: SchemaAST.AST | undefined;
@@ -774,10 +902,21 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
       follow === undefined
     )
       return ast;
+    // A codec followed before keeps its noted wire side. A wire side the writer did not reach
+    // before is tried as Effect tries it.
+    const linkWalk =
+      follow === undefined
+        ? visit
+        : !prefer &&
+            within === undefined &&
+            source._tag === "Declaration" &&
+            writtenOptionSource(source) !== undefined
+          ? visitPayload
+          : visitWire;
     const encoding =
       ast.encoding &&
       mapSame(ast.encoding, (link) => {
-        const target = (follow === undefined ? visit : visitPayload)(link.to);
+        const target = linkWalk(link.to);
         return target === link.to
           ? link
           : new SchemaAST.Link(target, link.transformation);
@@ -866,28 +1005,19 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
             ast.encodingChecks,
           );
     }
-    return ast._tag === "Union"
-      ? noting(
-          ast,
-          ast.types.map((member, index) =>
-            visit(
-              member,
-              source._tag === "Union" ? source.types[index] : undefined,
-            ),
-          ),
-          encoding,
-        )
-      : ast;
+    if (ast._tag !== "Union") return ast;
+    // A member that can leave its key out passes that up only through Effect's own union, which a
+    // declaration in its place cannot do, so where Effect alone wrote such a union it still does.
+    if (prefer && ast.types.some(mayOmit)) return ast;
+    const members = ast.types.map((member, index) =>
+      visit(member, source._tag === "Union" ? source.types[index] : undefined),
+    );
+    return (prefer ? preferring : noting)(ast, members, encoding);
   };
   /**
    * How to walk the payload of the codec at a place, or undefined where there is none to follow.
    *
    * @remarks
-   * Effect parses a Some's payload against the codec's decoded payload before its encoder runs, so
-   * a union there takes its first fit before the encoder sees the value. Every codec that reads a
-   * payload is followed there, so such a union can keep the whole value as anywhere else, and its
-   * encoder then runs on what the read kept, as often as it ran before.
-   *
    * A codec whose payload is found on the wire is walked with that payload as the provenance of
    * its nested codecs. Any other, such as one with an effectful encoder, more than one
    * transformation, or a payload the JSON codec rebuilds, is walked through its decoded payload
@@ -905,24 +1035,26 @@ export const recordingWriter = (root: SchemaAST.AST): SchemaAST.AST => {
     const payload = writtenOptionSource(source);
     if (payload !== undefined)
       return (parameter) => visitPayload(parameter, payload);
-    if (readsOptionPayload(source) && source.typeParameters.length === 1) {
-      let decoded = decodedWalks.get(source);
-      if (decoded === undefined)
-        decodedWalks.set(
-          source,
-          (decoded = walker(true, decodedCodecs([source]))),
-        );
-      return decoded;
-    }
+    if (readsOptionPayload(source) && source.typeParameters.length === 1)
+      return visitDecoded();
     return source === ast &&
       isOptionDeclaration(ast) &&
       within?.has(ast) === true
       ? visit
       : undefined;
   };
-  const decodedWalks = new WeakMap<SchemaAST.AST, Visit>();
-  const visitPayload = walker(true);
-  return walker(false)(root);
+  // One walk serves every decoded payload: it runs no encoder, and a decoded node reads the same
+  // under any codec. Its codecs are found in the contract the schema was made from, where a
+  // suspension's decoded side is Schema.toType of the suspension itself, and in the schema.
+  let decoded: Visit | undefined;
+  const visitDecoded = () =>
+    (decoded ??= walker({
+      inPayload: true,
+      within: decodedCodecs(contract === root ? [root] : [contract, root]),
+    }));
+  const visitPayload = walker({ inPayload: true });
+  const visitWire = walker({ inPayload: true, prefer: true });
+  return walker({ inPayload: false })(root);
 };
 
 /** Any object or list, whose keys can be read. */

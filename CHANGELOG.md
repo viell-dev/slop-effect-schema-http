@@ -371,17 +371,20 @@
   `transformOptional`/`transformOptionalEffect` pair or followed by a second transformation, and
   through one over a payload `Body.jsonSchema` rebuilds, such as one holding a `Number`, `Date`,
   `Schema.Unknown` or `Schema.Option` field, a codec that writes `undefined`, or a suspension. It
-  now keeps `limit`, as `OptionFromNullOr` does, also where such a codec sits in a union with a
-  scalar inside another `Some`. A codec whose own encoder refuses what the read kept, such as an
+  now keeps `limit`, as `OptionFromNullOr` does, also through a codec nested in that payload below a
+  suspension, and where such a codec sits in a union with a scalar inside another `Some`. A union on
+  the wire side the writer reaches only now is tried as Effect tries it, each member at most once,
+  so every encoder there runs as often as in 0.20.1 where Effect's own write kept the whole value; a
+  later member that states every key is tried only after an earlier member's write left one out. A
+  codec that can leave its key out, in a union with a scalar inside such a codec, still loses
+  `limit` there, as in 0.20.1. A codec whose own encoder refuses what the read kept, such as an
   effectful one that refuses a `Some` holding `limit: "l"`, sent the value without `limit` in
   0.20.1, even with no failing field beside it. It now fails naming the field, as
   `["inner"]["value"]["limit"]` for `Struct({ inner: codec })`, so such a request now fails with a
   `SchemaError`. Given that codec's encoded payload, the request was refused naming `limit`; it is
   now refused with the encoder's own message, or with `Expected Option` where the codec is the whole
-  value ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). The codec's
-  encoder runs as often as before, and a payload member's encoder or check as often as through a
-  codec the writer already followed. A payload member that cannot write the value at all still loses
-  `limit` through such a codec, as before
+  value ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). A payload member
+  that cannot write the value at all still loses `limit` through such a codec, as before
   ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)).
 
 ## 0.20.1 — 2026-11-28

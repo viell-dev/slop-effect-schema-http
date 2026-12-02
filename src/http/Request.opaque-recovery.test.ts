@@ -3148,6 +3148,341 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
       }),
   );
 
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "runs a codec's encoder in a union beside a scalar inside a Some as often as before, on every route",
+    () =>
+      Effect.gen(function* () {
+        // The encoder adds a key its wire struct does not state, so its strict write fails, and the
+        // trigger's union needs the strict read. 0.20.1 and main ran the encoder four times.
+        let calls = 0;
+        let budget = Number.POSITIVE_INFINITY;
+        const counted = Schema.NullOr(Wide).pipe(
+          Schema.decodeTo(
+            Schema.Option(Schema.toType(Wide)),
+            new SchemaTransformation.Transformation(
+              SchemaGetter.transform<
+                Option.Option<typeof Wide.Type>,
+                typeof Wide.Type | null
+              >(Option.fromNullOr),
+              SchemaGetter.transformEffect<
+                typeof Wide.Type | null,
+                Option.Option<typeof Wide.Type>
+              >((value) =>
+                Effect.suspend(() => {
+                  calls += 1;
+                  return calls > budget
+                    ? Effect.fail(
+                        new SchemaIssue.InvalidValue({
+                          message: "encoder budget exhausted",
+                        }),
+                      )
+                    : Effect.succeed(
+                        Option.isSome(value)
+                          ? ({ ...value.value, extra: "x" } as typeof Wide.Type)
+                          : null,
+                      );
+                }),
+              ),
+            ),
+          ),
+        );
+        const Contract = Schema.Struct({
+          outer: Schema.OptionFromNullOr(
+            Schema.Struct({ inner: Schema.Union([counted, Schema.Number]) }),
+          ),
+          trigger: Filter,
+        });
+        const trigger = { owner: "b", limit: "m" };
+        const value = {
+          outer: Option.some({ inner: Option.some(wide) }),
+          trigger,
+        } as never;
+        const asText = Contract.pipe(
+          Schema.encodeTo(
+            Schema.Record(Schema.String, Schema.String),
+            SchemaTransformation.transform<
+              typeof Contract.Encoded,
+              Readonly<Record<string, string>>
+            >({
+              decode: (fields) =>
+                Object.fromEntries(
+                  Object.entries(fields).map(([key, text]) => [
+                    key,
+                    JSON.parse(text) as unknown,
+                  ]),
+                ) as unknown as typeof Contract.Encoded,
+              encode: (fields) =>
+                Object.fromEntries(
+                  Object.entries(fields).map(([key, field]) => [
+                    key,
+                    JSON.stringify(field),
+                  ]),
+                ),
+            }),
+          ),
+        );
+        const base = Request.get("/x");
+        for (const limit of [Number.POSITIVE_INFINITY, 4]) {
+          budget = limit;
+          calls = 0;
+          expect(yield* json(Contract, value)).toEqual({
+            outer: { inner: wide },
+            trigger,
+          });
+          expect(calls).toBe(4);
+          calls = 0;
+          const query = yield* Request.compile(
+            base.pipe(Request.query(asText)),
+            { query: value },
+          );
+          expect(query.request.url).toContain(
+            encodeURIComponent(JSON.stringify({ inner: wide })),
+          );
+          expect(calls).toBe(4);
+          calls = 0;
+          const headers = yield* Request.compile(
+            base.pipe(Request.headers(asText)),
+            { headers: value },
+          );
+          expect(headers.request.headers["outer"]).toBe(
+            JSON.stringify({ inner: wide }),
+          );
+          expect(calls).toBe(4);
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "tries the members of a union on such a codec's wire side as often as before",
+    () =>
+      Effect.gen(function* () {
+        // The wider member's encoder adds a key its wire struct does not state. Through an
+        // effectful codec, 0.20.1 and main ran it three times and kept `limit`.
+        let runs = 0;
+        const Adding = Wide.pipe(
+          Schema.encodeTo(
+            Wide,
+            new SchemaTransformation.Transformation(
+              SchemaGetter.transform<typeof Wide.Type, typeof Wide.Type>(
+                (fields) => fields,
+              ),
+              SchemaGetter.transformEffect<typeof Wide.Type, typeof Wide.Type>(
+                (fields) =>
+                  Effect.sync(() => {
+                    runs += 1;
+                    return { ...fields, extra: "x" } as typeof Wide.Type;
+                  }),
+              ),
+            ),
+          ),
+        );
+        const held = effectful(Schema.Union([Adding, Owner]));
+        const rows = [
+          [Schema.Struct({ held }), {}],
+          [Schema.Struct({ held, s: Adds }), { s: { a: "a" } }],
+        ] as const;
+        for (const [schema, beside] of rows) {
+          runs = 0;
+          expect(
+            yield* json(schema, {
+              held: Option.some(wide),
+              ...beside,
+            } as never),
+          ).toEqual({ held: wide, ...beside });
+          expect(runs).toBe(3);
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "keeps what the read kept through a codec nested below a suspension in such a codec's payload",
+    () =>
+      Effect.gen(function* () {
+        // The JSON codec rebuilds the suspension, so the nested codec is found from the contract.
+        for (const inner of [effectful, Schema.OptionFromNullOr]) {
+          const Payload = Schema.Struct({ inner: inner(Filter) });
+          for (const payload of [Payload, Schema.suspend(() => Payload)])
+            expect(
+              yield* json(
+                Schema.Struct({ outer: effectful(payload), s: Adds }),
+                {
+                  outer: Option.some({ inner: Option.some(wide) }),
+                  s: { a: "a" },
+                } as never,
+              ),
+            ).toEqual({ outer: { inner: wide }, s: { a: "a" } });
+        }
+        const Row: Codec = Schema.suspend((): Codec =>
+          Schema.Struct({
+            inner: effectful(Filter),
+            next: Schema.optionalKey(effectful(Row)),
+          }),
+        );
+        for (const depth of [0, 1, 3]) {
+          let given: object = { inner: Option.some(wide) };
+          let sent: object = { inner: wide };
+          for (let level = 0; level < depth; level++) {
+            given = { inner: Option.some(wide), next: Option.some(given) };
+            sent = { inner: wide, next: sent };
+          }
+          expect(
+            yield* json(Schema.Struct({ outer: effectful(Row), s: Adds }), {
+              outer: Option.some(given),
+              s: { a: "a" },
+            } as never),
+          ).toEqual({ outer: sent, s: { a: "a" } });
+        }
+      }),
+  );
+
+  /** Option codecs whose write can leave their key out. */
+  const omittingCodecs: ReadonlyArray<(payload: Codec) => Codec> = [
+    optionalKey,
+    Schema.OptionFromOptionalKey,
+  ];
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "leaves a union to Effect where a member that can leave its key out passes that up",
+    () =>
+      Effect.gen(function* () {
+        for (const codec of omittingCodecs)
+          for (const outer of [effectful, fromNull])
+            expect(
+              yield* json(
+                Schema.Struct({
+                  outer: outer(
+                    Schema.Struct({
+                      inner: Schema.optionalKey(
+                        Schema.Union([codec(Filter), Schema.Number]),
+                      ),
+                    }),
+                  ),
+                  s: Adds,
+                }),
+                {
+                  outer: Option.some({ inner: Option.none() }),
+                  s: { a: "a" },
+                } as never,
+              ),
+            ).toEqual({ outer: {}, s: { a: "a" } });
+      }),
+  );
+
+  /** A codec that can leave its key out, beside a scalar, inside a codec followed only now. */
+  const omittingBesideScalar = (codec: (payload: Codec) => Codec) =>
+    Schema.Struct({
+      outer: effectful(
+        Schema.Struct({ inner: Schema.Union([codec(Filter), Schema.Number]) }),
+      ),
+      s: Adds,
+    });
+  const someInOuter = {
+    outer: Option.some({ inner: Option.some(wide) }),
+    s: { a: "a" },
+  } as never;
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "currently loses what the read kept through a codec that can leave its key out beside a scalar inside such a codec",
+    () =>
+      Effect.gen(function* () {
+        // Effect writes that union, so that a None can leave the key out, and takes the first
+        // payload member that fits inside the codec.
+        for (const codec of omittingCodecs)
+          expect(yield* json(omittingBesideScalar(codec), someInOuter)).toEqual(
+            { outer: { inner: owner }, s: { a: "a" } },
+          );
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect.fails(
+    "keeps or refuses what the read kept through a codec that can leave its key out beside a scalar inside such a codec",
+    () =>
+      Effect.gen(function* () {
+        for (const codec of omittingCodecs)
+          yield* Effect.match(json(omittingBesideScalar(codec), someInOuter), {
+            onSuccess: (body) =>
+              expect(body).toEqual({ outer: { inner: wide }, s: { a: "a" } }),
+            onFailure: (failure) =>
+              expect(failure.message).toContain(
+                '["outer"]["value"]["inner"]["value"]["limit"]',
+              ),
+          });
+      }),
+  );
+
+  /** An optional union field holding a codec that can leave its key out, beside a failing write. */
+  const omittingUnion = Schema.Struct({
+    inner: Schema.optionalKey(
+      Schema.Union([Schema.OptionFromOptionalKey(Filter), Schema.Number]),
+    ),
+    s: Adds,
+  });
+  const omittedNone = { inner: Option.none(), s: { a: "a" } } as never;
+  /** The same with a suspended member, in a union reached only through an effectful codec. */
+  const suspendedOmitting = Schema.Struct({
+    outer: effectful(
+      Schema.Struct({
+        inner: Schema.optionalKey(
+          Schema.Union([
+            Schema.suspend((): Codec => optionalKey(Filter)),
+            Schema.Number,
+          ]),
+        ),
+      }),
+    ),
+    s: Adds,
+  });
+  const suspendedNone = {
+    outer: Option.some({ inner: Option.none() }),
+    s: { a: "a" },
+  } as never;
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/415
+  it.effect(
+    "currently refuses a None a union member leaves out beside a field whose strict write fails",
+    () =>
+      Effect.gen(function* () {
+        const failure = yield* Effect.flip(json(omittingUnion, omittedNone));
+        expect(failure.message).toContain(
+          'Expected a valid value\n  at ["inner"]',
+        );
+        // The writer does not resolve a suspension to find a member that can leave its key out.
+        const suspended = yield* Effect.flip(
+          json(suspendedOmitting, suspendedNone),
+        );
+        expect(suspended.message).toContain(
+          'Expected a valid value\n  at ["outer"]["inner"]',
+        );
+        // Without the failing field it sends.
+        expect(
+          yield* json(Schema.Struct({ inner: omittingUnion.fields.inner }), {
+            inner: Option.none(),
+          } as never),
+        ).toEqual({});
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/415
+  it.effect.fails(
+    "leaves out a None a union member leaves out beside a field whose strict write fails",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* json(omittingUnion, omittedNone)).toEqual({
+          s: { a: "a" },
+        });
+        expect(yield* json(suspendedOmitting, suspendedNone)).toEqual({
+          outer: {},
+          s: { a: "a" },
+        });
+      }),
+  );
+
   // https://github.com/viell-dev/slop-effect-schema-http/issues/411
   const RefusingLimit = Schema.String.pipe(
     Schema.encodeTo(
