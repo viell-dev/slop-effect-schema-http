@@ -1,6 +1,6 @@
 # Change history
 
-## Unreleased
+## 0.21.0 — 2026-12-02
 
 [What's in 0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21) gives each
 breaking change with a checked migration.

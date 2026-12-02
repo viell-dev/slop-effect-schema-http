@@ -1,6 +1,6 @@
 # Release history
 
-The current release is [0.20.1](./0.20.md). [Versions](../versions.md) covers installation and
+The current release is [0.21.0](./0.21.md). [Versions](../versions.md) covers installation and
 updates. Use [Schema-backed input](../schema-input.md) and [Schema-backed
 groups](../schema-groups.md) for today's rules and active limits; the articles below explain changes
 between releases.

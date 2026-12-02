@@ -65,17 +65,15 @@ In an existing Node.js 24 or 26 ESM project with Effect `^4.0.7`, add the librar
 npm install viell-effect-schema-http
 ```
 
-`0.20.1` is the current release. The same package is available as a checksummed [GitHub release
-tarball](https://github.com/viell-dev/slop-effect-schema-http/releases/tag/0.20.1). This compatible
-patch sends a `Schema.Error` or `Schema.TaggedError` body again in most schemas, as `0.19` did,
-prepares a recursive struct with a renamed key without its time doubling at each level, and names
-some refusals more precisely. Read [What's in
-0.20](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.20) for the checked
-example. Updating from `0.19` still includes 0.20.0's breaking changes: `Option` values now keep or
-refuse what they are given too. A payload keeps the fields its schema states, a native `Option`
-where its encoded payload belongs is no longer sent as `{}`, some built-ins a struct would rebuild
-now refuse, though others are still sent as `{}`, and a fieldless value several `oneOf` members read
-refuses as ambiguous.
+`0.21.0` is the current release. The same package is available as a checksummed [GitHub release
+tarball](https://github.com/viell-dev/slop-effect-schema-http/releases/tag/0.21.0). This is a
+breaking release. Read [What's in
+0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21) before updating from
+`0.20`: a schema-backed path value, query or header group, or body is one whole value, in the
+schema's application form or its wire form. The library passes it through the schema once and sends
+what the schema writes. `Request.ParseOptions` sets Effect's parse options, which by default refuse
+a key the schema does not state. A query or header group takes one schema or raw values, and the
+kept-or-refused checks that 0.6 to 0.20 added are withdrawn.
 
 TypeScript declarations and editor documentation are included. The supported environments are Node
 24 or 26 on Windows/Linux and browser Fetch in Chromium. See [compatibility and
@@ -94,9 +92,9 @@ versions and provider boundaries.
   Operation, Policy, Interaction, UrlEncoding and Transport, from basic use to advanced behavior.
 - [Limits and recovery](https://viell-dev.github.io/slop-effect-schema-http/limits): compatibility,
   where the library's promise stops, failure stages and bug reporting.
-- [What's in 0.20](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.20): the
-  compatible 0.20.1 fixes, Option payloads and wrappers kept or refused, built-ins, `oneOf`
-  ambiguity, migration and limits.
+- [What's in 0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21): one
+  strict pass through the schema, parse options, one schema per group, Effect's own body writers,
+  migration and limits.
 - [Release history](https://viell-dev.github.io/slop-effect-schema-http/release-notes/): earlier
   articles and a comparison of the related schema-input repairs.
 - [Versions](https://viell-dev.github.io/slop-effect-schema-http/versions): updates and
