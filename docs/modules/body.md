@@ -82,20 +82,24 @@ malformed pair fail with `HttpBodyError` naming the field. This route suits a sc
 are not all text.
 
 For a multipart form, put Effect's form link in front of `Body.formData`, as
-`Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's link writes
-text, files and blobs, including repeated values and nested fields using bracket paths, and an empty
-list or plain object writes no entries. A form link's wire form is the prepared `FormData` or
+`Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's links write what
+the inner schema encodes: a list as repeated names and a nested record as bracket names, and an
+empty list or record as no entries. A form link's wire form is the prepared `FormData` or
 `URLSearchParams` itself, so give the inner schema's application value or a prepared form, not a
 record of its encoded fields.
 
-::: warning A form link leaves out what is not text
-Effect's form links, `Schema.fromFormData` and `Schema.fromURLSearchParams`, leave out a field that
-is neither text nor a file, such as a number, a boolean, `null` or a `Redacted`, with no error.
-Encode such fields to text in the schema. For a form without files,
-`Schema.fromFormData(Schema.toCodecStringTree(fields))` encodes every field. It also writes a
-`Schema.File` as text entries, so a form with files needs a text codec on each such field instead,
-such as `Schema.NumberFromString`
-([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). A URL-encoded form can use
+::: warning A form link leaves out what it cannot write
+`Schema.fromFormData` writes text, files and blobs. `Schema.fromURLSearchParams` writes only text,
+so it leaves out a file too. Any other value, such as a number, a boolean, `null` or a `Redacted`,
+is left out with no error. Give each such field a text codec in the schema, such as
+`Schema.NumberFromString`.
+
+`Schema.toCodecStringTree(fields)` adds one to every field whose type has a text encoding, such as
+`Schema.Number` or `Schema.Boolean`, which suits a form without files. It leaves a field such as
+`Schema.Any` as it is, so a number there is still left out. It writes a `Schema.File` as text
+entries that cannot be read back from a real file part
+([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)), and fails when the schema is
+built for a declaration such as `Schema.instanceOf(File)`. A URL-encoded form can instead use
 `Body.urlEncoded` with the schema, as above.
 :::
 

@@ -22,7 +22,6 @@ const createPerson = Request.post("/people").pipe(
 );
 const withTypo = { name: "Ada", age: 36, nmae: "Ada" };
 
-// A value held in a variable compiles; the same object literal written in place would not.
 // Refused before dispatch: SchemaError naming ["nmae"].
 const strict = Request.compile(createPerson, { body: withTypo });
 

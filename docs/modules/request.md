@@ -36,10 +36,10 @@ with a different header leaves the original intact:
 Raw values like these suit a group that has no schema. A header schema on such a request states the
 whole group, so the shared headers become fields of that schema, with constructor defaults for the
 usual values; a raw header beside it is a `Request.InvalidRequest`, whichever comes first. To keep a
-shared transform such as `api`, take its header out in that request with `Request.removeHeader`: a
-removal is not a value, so it may sit beside the schema. That is what [a schema states the
-shape](#a-schema-states-the-shape-of-its-group) of its group means. Reusable transforms can grow
-into [a vocabulary for one API](../recipes.md#a-vocabulary-for-one-api).
+shared transform such as `withApiDefaults`, take its header out in that request with
+`Request.removeHeader`: a removal is not a value, so it may sit beside the schema. That is what [a
+schema states the shape](#a-schema-states-the-shape-of-its-group) of its group means. Reusable
+transforms can grow into [a vocabulary for one API](../recipes.md#a-vocabulary-for-one-api).
 
 ### Extend a base
 
