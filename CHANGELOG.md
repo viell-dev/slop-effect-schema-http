@@ -55,9 +55,9 @@ breaking change with a checked migration.
   as `{}`, where 0.20.1 refused it.
 - **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
   own links. `Schema.fromFormData` writes text, files and blobs, and `Schema.fromURLSearchParams`
-  only text. A number, a boolean or `null` is skipped with no error, and another object writes only
-  its enumerable own fields, so a plain `Date` or a `Redacted` writes nothing. 0.20.1 refused a
-  number, a boolean, `null`, a `Date` or a `Redacted` there with an `HttpBodyError` naming the
+  only text. A number, a boolean or `null` is left out with no error, and another object is written
+  only by its enumerable string-keyed fields, so a `Date` or a `Redacted` usually writes nothing.
+  0.20.1 refused a number, a boolean, `null` or a `Date` there with an `HttpBodyError` naming the
   field. Give such fields a text codec, such as `Schema.NumberFromString`.
   `Schema.toCodecStringTree` adds one to each field whose type has a text encoding, in a form
   without files; it leaves a field such as `Schema.Any` as it is and writes a `Schema.File` as text

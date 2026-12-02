@@ -260,20 +260,21 @@ The entries below give the details.
   whole query or header group, `Schema.Struct({})` keeps a `URLSearchParams`, `Headers` or `Map`,
   and the group writer sends its entries.
 - **A form link leaves out what it cannot write.** `Schema.fromFormData` writes text, files and
-  blobs, and `Schema.fromURLSearchParams` only text. A number, a boolean or `null` is skipped with
-  no error, and another object writes only its enumerable own fields, so a plain `Date` or a
-  `Redacted` writes nothing. Effect documents its bracket-path flattener as lossy. Give such fields
-  a text codec, such as `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one to each field
-  whose type has a text encoding, in a form without files. It leaves a field such as `Schema.Any` as
-  it is, and writes a `Schema.File` as text entries
-  ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). Effect's flattener follows
-  every position of an array and the enumerable own fields of any other object. A value that leads
-  back to itself along those makes the encoding die with a `RangeError`, a defect rather than a
-  failure, when the inner schema hands that part on as it is, as `Schema.Struct({})`,
-  `Schema.ObjectKeyword` and a record of `Schema.Any` do
-  ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A getter among those fields
-  that throws makes it die with the thrown error, as on 0.20.1. A schema that refuses the field,
-  such as one that states it as text, fails first.
+  blobs, and `Schema.fromURLSearchParams` only text. Effect's flattener reads the encoded value with
+  `Object.entries`. It writes each such value at its bracket path, such as `items[0][name]`, and a
+  list in a field whose items are all such values as repeated names. It follows any other list by
+  position and any other object by its enumerable string-keyed fields, so a `Date` or a `Redacted`
+  usually writes nothing. Everything else, such as a number, a boolean or `null`, is left out with
+  no error. Effect documents the flattener as lossy. Give such fields a text codec, such as
+  `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one to each field whose type has a text
+  encoding, in a form without files. It leaves a field such as `Schema.Any` as it is, and writes a
+  `Schema.File` as text entries ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)).
+  A value that leads back to itself along the paths the flattener follows makes the encoding die
+  with a `RangeError`, a defect rather than a failure, when the inner schema hands that part on as
+  it is, as `Schema.Struct({})`, `Schema.ObjectKeyword` and a record of `Schema.Any` do
+  ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A getter the flattener reads
+  that throws makes it die with the thrown error. A schema that refuses the field, such as one that
+  states it as text, fails first.
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
   such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)). Give the

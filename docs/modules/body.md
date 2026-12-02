@@ -90,11 +90,13 @@ so give the inner schema's application value or a prepared form, not a record of
 
 ::: warning A form link leaves out what it cannot write
 `Schema.fromFormData` writes text, files and blobs. `Schema.fromURLSearchParams` writes only text,
-so it leaves out a file too. A number, a boolean or `null` is skipped with no error, and another
-object writes only its enumerable own fields, so a plain `Date` or a `Redacted` writes nothing.
-Reading those fields can end the encoding: a value that leads back to itself, or a field that throws
-when read, makes it die ([Limits](../limits.md#effect-behaviour-the-library-does-not-correct)). Give
-each such field a text codec in the schema, such as `Schema.NumberFromString`.
+so it leaves out a file too. A number, a boolean or `null` is left out with no error, and another
+object is written only by its enumerable string-keyed fields, so a `Date` or a `Redacted` usually
+writes nothing. A value that leads back to itself, or a getter among those fields that throws, makes
+the encoding die when the schema passes it on as it is, as `Schema.Any` does.
+[Limits](../limits.md#effect-behaviour-the-library-does-not-correct) describes Effect's flattener in
+full. Give each field that is not text a text codec in the schema, such as
+`Schema.NumberFromString`.
 
 `Schema.toCodecStringTree(fields)` adds one to every field whose type has a text encoding, such as
 `Schema.Number` or `Schema.Boolean`, which suits a form without files. It leaves a field such as
