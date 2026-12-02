@@ -101,8 +101,9 @@ for (const [label, field] of [
       sends(Schema.Struct({ held: field }), { held }, '{"held":{"a":"keep"}}'),
     );
   }
-  // A struct reads an object only by its own fields, and a Date or a Map has none, so the
-  // all-optional struct reads `{}` and the request sends that, under the strict default too.
+  // A struct reads an object only by the properties it states, and a Date or a Map has none of
+  // them, so the all-optional struct reads `{}` and the request sends that, under the strict
+  // default too.
   // Library Limits: #337, #360, #375 and #399.
   it.live(
     `[EXT-65] ${label} sends a Date or a Map as the fields it states, which are none`,
