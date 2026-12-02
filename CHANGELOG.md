@@ -48,9 +48,9 @@ breaking change with a checked migration.
   does, is written as `JSON.stringify` writes it: `NaN` as `null`, a `Map` as `{}`, a function left
   out, and a function or a symbol given as the whole value as an empty body. 0.20.1 refused these
   with an `HttpBodyError` naming the position, and `Body.json` composed with `Body.encodeSchema`
-  still does. A `bigint` fails with Effect's `HttpBodyError`, its `cause` holding the `TypeError`.
-  Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as a `Map` or a `Date` is
-  written as `{}`, where 0.20.1 refused it.
+  still does. A `bigint` fails with Effect's `HttpBodyError`, with an empty message and its `cause`
+  holding the `TypeError`. Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as
+  a `Map` or a `Date` is written as `{}`, where 0.20.1 refused it.
 - **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
   own links. A field that is neither text nor a file, such as a number, a boolean, `null` or a
   `Redacted`, is left out with no error, as Effect writes it. 0.20.1 refused it with an

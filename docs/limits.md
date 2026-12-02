@@ -183,6 +183,18 @@ schema does not state**, where Effect's own default leaves the key out; choose
 library sends what Effect writes. Where it looks like a defect in Effect, the entry links the
 report.
 
+In practice:
+
+- Give plain data, whole, in one form, and leave out keys the schema does not state.
+- Order an untagged union's members from the most specific to the least, or give them a tag.
+- Encode form fields that are neither text nor files to text in the schema.
+- Give a struct plain data, not a `Date`, `Map`, prepared form or other built-in, and never a value
+  that refers back to itself.
+- Write a body with `Body.json` and `Body.encodeSchema` when values JSON cannot hold, such as `NaN`
+  or a `Map`, should be refused.
+
+The entries below give the details.
+
 - **A value that fits neither form** fails with both reasons, the application form's first, each at
   its own path. Only one is shown when the two read the same.
 - **Forms are not mixed field by field.** A value with one field in each form fits neither form and
@@ -208,7 +220,8 @@ report.
 - **A union's error names the members of the value's runtime type.** For a numeric string under
   `Schema.toCodecJson(Schema.Number)`, the message lists only the string literals
   ([Effect#11338](https://github.com/Effect-TS/effect/issues/11338),
-  [#156](https://github.com/viell-dev/slop-effect-schema-http/issues/156)).
+  [#156](https://github.com/viell-dev/slop-effect-schema-http/issues/156)). The path is right; read
+  the schema at that path for what it accepts.
 - **Strictness applies to encoding too.** An encoder that writes a key its wire side does not state
   is refused, and the refusal covers the whole value
   ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378),
@@ -260,7 +273,8 @@ report.
   field, such as one that states it as text, fails first.
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
-  such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)).
+  such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)). Give the
+  wire side a schema that checks what the server needs.
 - **Inside an `Option`, the constructor builds no class and fills no default.** Plain data for a
   `Schema.Class` in a `Some` is refused; pass the instance or the wire form
   ([Effect#11342](https://github.com/Effect-TS/effect/issues/11342),
@@ -294,7 +308,8 @@ report.
   ([#370](https://github.com/viell-dev/slop-effect-schema-http/issues/370)). A value nested more
   than about a thousand levels can overflow the stack, which is a defect rather than a
   `SchemaError`, and the strict default reaches that point sooner
-  ([#371](https://github.com/viell-dev/slop-effect-schema-http/issues/371)).
+  ([#371](https://github.com/viell-dev/slop-effect-schema-http/issues/371)). Bound the depth of
+  recursive input, and give a recursive union a tag.
 
 ## Identify the failure stage
 
@@ -320,10 +335,20 @@ write the path as `at ["meta"]["at"]`, after the message. Errors from the librar
 its field-pair checks write it as `$["meta"]["at"]`, inside the message, where `$` is the whole body
 or group. A query or header writer names its field in quotes, as `The query field "note"`.
 
-When a value fits neither form, the message holds the application form's reason and then the wire
-form's. With `limit` renamed to `page_size`, `{ page_size: 5 }` reads
-`Expected no excess property at ["page_size"]` as the application form and
-`Expected string at ["page_size"]` as the wire form, and the second says what to fix.
+When a value fits neither form, the message holds the application form's reasons and then the wire
+form's, with nothing between them. With `limit` renamed to `page_size`, `{ page_size: 5 }` prints:
+
+```text
+Expected no excess property
+  at ["page_size"]
+Expected string
+  at ["page_size"]
+```
+
+The first reason is the application form's, which has no `page_size`. The second is the wire form's,
+and says what to fix. Under `{ errors: "all" }` each form lists every issue, so a key that both
+forms refuse is named twice. For code that needs the two apart, the error's `issue` is a `Composite`
+whose `issues` hold the application form's issue first and the wire form's second.
 
 The library adds no value the caller gave to its own messages. A message a schema's author wrote is
 shown as written: a check whose message quotes the value it refuses, such as
@@ -333,6 +358,7 @@ shown as written: a check whose message quotes the value it refuses, such as
 | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `Expected no excess property`                                                             | A key the schema does not state, under the strict default                                                                                                                         | Leave the key out, add it to the schema, or choose `{ onExcessProperty: "ignore" }`                                          |
 | `Missing key`                                                                             | A required field left out of that form                                                                                                                                            | Give the field, or give the whole value in the other form                                                                    |
+| `Expected object`, with no path                                                           | A query or header group passed as `undefined` or `null`                                                                                                                           | Leave the key out; only an omitted group is read as `{}`                                                                     |
 | `Expected exactly one member to match`                                                    | Several `oneOf` members take the value                                                                                                                                            | Supply an unambiguous value, or use `anyOf` for first fit                                                                    |
 | `Expected JSON value`                                                                     | A value under `Schema.Unknown`, or a record of it, that is not already JSON, such as a `Date`                                                                                     | Convert it first, or use `Schema.Any` to let `JSON.stringify` write it                                                       |
 | `The query group has 2 schemas, and one schema states a group. …`, or the header form     | A second schema bound to a group                                                                                                                                                  | Compose their fields into one schema, or use `Request.unbind` before binding another                                         |

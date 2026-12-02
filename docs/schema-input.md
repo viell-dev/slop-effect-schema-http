@@ -117,8 +117,9 @@ guide](./modules/body.md#optional-fields-and-numbers) explains optional fields a
 A constructor default fills a field the application form leaves out. It does not apply to a
 wire-form value, which is decoded instead: under a struct whose `n` has a constructor default,
 `{ a: 1 }` sends `{"a":"1","n":"7"}`, while `{ a: "1" }` fails with `Missing key at ["n"]` as the
-wire form. Use a decoding default, such as `Schema.withDecodingDefault`, for that side. The value
-goes through the schema whole, so a default never replaces a field the caller gave.
+wire form. Use a decoding default, such as `Schema.withDecodingDefault`, for that side, and keep the
+constructor default beside it when callers use both forms. The value goes through the schema whole,
+so a default never replaces a field the caller gave.
 
 ## Unions
 

@@ -204,12 +204,13 @@ The `Body.json` column holds for `Body.json` alone and for a `Schema.Any` field 
 `Body.jsonSchema` writes with `JSON.stringify`, so a `Schema.Any` field converts values through
 their `toJSON`, such as a `Date` or an `Option`, and silently converts or leaves out what JSON
 cannot hold: `NaN` becomes `null`, a `Map` becomes `{}` and a function is left out. A bigint fails
-with Effect's `HttpBodyError`, whose `cause` holds the `TypeError`. To refuse such values instead,
-write the body with `Body.json` and `Body.encodeSchema`: its writer refuses them with
-`HttpBodyError` at their exact position, such as `$["meta"]["tags"]`. Use `Schema.Unknown` when the
-value must already be JSON: it refuses anything else with a `SchemaError` that names the field
-holding the open value, not the position inside it. A string-keyed record keeps an object's own
-fields, so it drops what is not in them, such as an `Option`'s tag or a `Map`'s entries.
+with Effect's `HttpBodyError`, whose message is empty and whose `cause` holds the `TypeError`. To
+refuse such values instead, write the body with `Body.json` and `Body.encodeSchema`: its writer
+refuses them with `HttpBodyError` at their exact position, such as `$["meta"]["tags"]`. Use
+`Schema.Unknown` when the value must already be JSON: it refuses anything else with a `SchemaError`
+that names the field holding the open value, not the position inside it. A string-keyed record keeps
+an object's own fields, so it drops what is not in them, such as an `Option`'s tag or a `Map`'s
+entries.
 
 ### Text, JSON, and finite-body limits
 

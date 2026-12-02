@@ -96,9 +96,9 @@ Expected output:
 Add a string field to both the response schema and the synthetic JSON response, then run the example
 again. The result includes the new field.
 
-Next, change the synthetic `id` to a string while leaving its schema as `Schema.Number`. The run
-fails with `DecodeError`: the response arrived but did not fit your contract. Restore the number to
-recover.
+Next, remove `name` from the synthetic JSON response while leaving it in the schema. The run fails
+with `DecodeError`: the response arrived but did not fit your contract, and its cause reads
+`Missing key` at `["name"]`. Restore the field to recover.
 
 Node's direct TypeScript execution strips types without checking them. For application type
 checking, enable TypeScript `strict` and an ESM-compatible module setup; keep your normal toolchain.
