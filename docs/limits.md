@@ -249,12 +249,15 @@ report.
 - **A form link leaves out a field that is neither text nor a file.** Under `Schema.fromFormData` or
   `Schema.fromURLSearchParams`, a number, a boolean, `null` or a `Redacted` field is sent as no
   entry, with no error; Effect documents its bracket-path flattener as lossy. Encode such fields to
-  text first, as `Schema.toCodecStringTree` does. Effect's flattener follows every position of an
-  array and the enumerable own fields of any other object. A value that leads back to itself along
-  those makes the encoding die with a `RangeError`, a defect rather than a failure, when the inner
-  schema hands that part on as it is, as `Schema.Struct({})`, `Schema.ObjectKeyword` and a record of
-  `Schema.Any` do ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A schema that
-  refuses the field, such as one that states it as text, fails first.
+  text first. `Schema.toCodecStringTree` does that for a form without files, but it writes a
+  `Schema.File` as text entries, so a form with files needs a text codec on each such field, such as
+  `Schema.NumberFromString` ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)).
+  Effect's flattener follows every position of an array and the enumerable own fields of any other
+  object. A value that leads back to itself along those makes the encoding die with a `RangeError`,
+  a defect rather than a failure, when the inner schema hands that part on as it is, as
+  `Schema.Struct({})`, `Schema.ObjectKeyword` and a record of `Schema.Any` do
+  ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A schema that refuses the
+  field, such as one that states it as text, fails first.
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
   such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)).

@@ -31,6 +31,9 @@ Use the codec that matches what the service sends or accepts:
 | `Body.urlEncoded`         | Effect `UrlParams`, or a record  | `application/x-www-form-urlencoded` |
 | `Body.empty`              | `void`                           | None                                |
 
+Each codec takes a schema through `Body.encodeSchema` and `Body.schema`; [Add a schema to
+text](#add-a-schema-to-text) and [Add a schema to a form](#add-a-schema-to-a-form) show how.
+
 `Body.urlEncoded` writes `UrlParams` from `effect/http`, a record of fields, field pairs or
 `URLSearchParams`, and reads `UrlParams`. `Body.empty` sends no body and discards incoming bytes. It
 is useful for responses whose body your application does not need, such as a successful deletion.
@@ -64,6 +67,39 @@ paths, even when the caller gave neither. Declare only the fields the server sho
 the result with Effect's `HttpBody.json`, as Effect's own `HttpBody.jsonSchema` does. Use the
 text/bytes combinators when your service needs another representation. Effect's [Schema
 guide](https://effect.website/docs/v4/schema/introduction) explains application and encoded types.
+
+### Add a schema to a form
+
+A form body takes a schema through `Body.encodeSchema` too. For a URL-encoded form, put the schema
+in front of `Body.urlEncoded`:
+
+<<< ../../examples/modules/body.ts#url-encoded
+
+`Body.urlEncoded` writes text, numbers, bigints and booleans, or redacted ones, as their text. A
+list writes repeated names and a nested record bracket names, as `UrlParams.fromInput` reads them. A
+value that reading would drop or write as something else, such as `null` or a `Date`, and a
+malformed pair fail with `HttpBodyError` naming the field. This route suits a schema whose fields
+are not all text.
+
+For a multipart form, put Effect's form link in front of `Body.formData`, as
+`Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's link writes
+text, files and blobs, including repeated values and nested fields using bracket paths, and an empty
+list or plain object writes no entries.
+
+::: warning A form link leaves out what is not text
+Effect's form links, `Schema.fromFormData` and `Schema.fromURLSearchParams`, leave out a field that
+is neither text nor a file, such as a number, a boolean, `null` or a `Redacted`, with no error.
+Encode such fields to text in the schema. For a form without files,
+`Schema.fromFormData(Schema.toCodecStringTree(fields))` encodes every field. It also writes a
+`Schema.File` as text entries, so a form with files needs a text codec on each such field instead,
+such as `Schema.NumberFromString`
+([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). A URL-encoded form can use
+`Body.urlEncoded` with the schema, as above.
+:::
+
+A prepared `FormData` can go directly to `Body.formData`, including one from another realm or
+implementation, such as the `undici` package used with its own `fetch`. Anything that is not a form
+fails with `HttpBodyError`.
 
 ### Map decoded values
 
@@ -218,25 +254,6 @@ schema can overflow the stack sooner while Effect reads the value, which is a de
 [Limits](../limits.md#effect-behaviour-the-library-does-not-correct). An empty incoming body is a
 decoding error. Choose `Body.jsonSchema` to validate the application shape, or `Body.empty` for a
 response with no useful body.
-
-Use `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` when a schema supplies the
-form entries. Effect's form link writes text, files and blobs, including repeated values and nested
-fields using bracket paths, and an empty list or plain object writes no entries. It leaves out a
-field that is neither text nor a file, such as a number, a boolean, `null` or a `Redacted`, with no
-error. Encode such fields to text in the schema, as
-`Schema.fromFormData(Schema.toCodecStringTree(fields))` does; `Schema.fromURLSearchParams` works the
-same way. A prepared `FormData` can go directly to `Body.formData`, including one from another realm
-or implementation, such as the `undici` package used with its own `fetch`. Anything that is not a
-form fails with `HttpBodyError`.
-
-A schema supplies a URL-encoded form the same way, through `Body.encodeSchema`:
-
-<<< ../../examples/modules/body.ts#url-encoded
-
-`Body.urlEncoded` writes text, numbers, bigints and booleans, or redacted ones, as their text. A
-list writes repeated names and a nested record bracket names, as `UrlParams.fromInput` reads them. A
-value that reading would drop or write as something else, such as `null` or a `Date`, and a
-malformed pair fail with `HttpBodyError` naming the field.
 
 `Body.text`, `Body.bytes` and `Body.empty` also fail with `HttpBodyError` when JavaScript or a
 schema such as `Schema.Any` passes them a value that is not a string, not a `Uint8Array`, or any
