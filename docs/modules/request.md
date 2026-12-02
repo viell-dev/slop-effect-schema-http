@@ -356,24 +356,24 @@ value's shape, and `Schema.String.check` with `Schema.isPattern` does the same f
 
 ### A schema has two sides
 
-A schema's application form is the value your application works with, which is what its
-constructor takes. Its wire form is the encoded value that goes on the wire. A schema-backed input
-takes one whole value in either form. The library passes it through the schema once, and the
-request carries what the schema writes:
+A schema's application form is the value your application works with, which is what its constructor
+takes. Its wire form is the encoded value that goes on the wire. A schema-backed input takes one
+whole value in either form. The library passes it through the schema once, and the request carries
+what the schema writes:
 
 <<< ../../examples/modules/request.ts#two-sides
 
 This applies to `Request.path`, `Request.query`, `Request.headers`, `Body.jsonSchema` and
 `Body.encodeSchema`. For this schema:
 
-| The caller gives                                      | Read as                       | The request carries                         |
-| ----------------------------------------------------- | ----------------------------- | ------------------------------------------- |
-| `{ from: date, limit: 5 }`                            | Application form              | `from=2026-11-07T12…&limit=5`               |
-| `{ from: "2026-11-07T12:00:00.000Z", limit: "5" }`    | Wire form, decoded first      | The same                                    |
-| `{ from: "2026-11-07T12:00:00.000Z", limit: "05" }`   | Wire form, decoded first      | `limit=5`, as the schema writes it          |
-| `{ from: "2026-11-07T12:00:00.000Z", limit: "many" }` | Neither                       | `SchemaError`, before dispatch              |
+| The caller gives                                      | Read as                       | The request carries                            |
+| ----------------------------------------------------- | ----------------------------- | ---------------------------------------------- |
+| `{ from: date, limit: 5 }`                            | Application form              | `from=2026-11-07T12…&limit=5`                  |
+| `{ from: "2026-11-07T12:00:00.000Z", limit: "5" }`    | Wire form, decoded first      | The same                                       |
+| `{ from: "2026-11-07T12:00:00.000Z", limit: "05" }`   | Wire form, decoded first      | `limit=5`, as the schema writes it             |
+| `{ from: "2026-11-07T12:00:00.000Z", limit: "many" }` | Neither                       | `SchemaError`, before dispatch                 |
 | `{ from: date, limit: "5" }`                          | Neither: the forms are mixed  | A compile error, and `SchemaError` at run time |
-| `{ from: date, limit: 5, page: 2 }`                   | Neither: `page` is not stated | `SchemaError` under the strict default      |
+| `{ from: date, limit: 5, page: 2 }`                   | Neither: `page` is not stated | `SchemaError` under the strict default         |
 
 A plain object works for a `Schema.Class`, and a field with a constructor default can be left out.
 Preparation reads the value as the application form with the schema's constructor, otherwise decodes
@@ -409,27 +409,27 @@ therefore encodes already encoded text again:
 A value takes its names and its values from one form. With `limit` written as `page_size` and both
 fields from `Schema.FiniteFromString`, in a JSON body:
 
-| The caller gives                         | The request carries, or the refusal's reasons                                     |
-| ---------------------------------------- | --------------------------------------------------------------------------------- |
-| `{ limit: 5, count: 3 }`                 | `{"page_size":"5","count":"3"}`                                                   |
-| `{ page_size: "5", count: "3" }`         | The same                                                                          |
-| `{ limit: 5, count: "3" }`               | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`   |
+| The caller gives                         | The request carries, or the refusal's reasons                                       |
+| ---------------------------------------- | ----------------------------------------------------------------------------------- |
+| `{ limit: 5, count: 3 }`                 | `{"page_size":"5","count":"3"}`                                                     |
+| `{ page_size: "5", count: "3" }`         | The same                                                                            |
+| `{ limit: 5, count: "3" }`               | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`     |
 | `{ page_size: "5", count: 3 }`           | `Expected no excess property at ["page_size"]`, then `Expected string at ["count"]` |
-| `{ limit: 5, page_size: "5", count: 3 }` | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`         |
+| `{ limit: 5, page_size: "5", count: 3 }` | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`           |
 
 Each form reports its first issue, unless the parse options set `errors: "all"`. When a renamed
-field's wire value fails to decode, Effect names the decoded key: `{ page_size: "many", count: "3" }`
-reports `Expected a finite number at ["limit"]` for the wire form
-([Effect#11343](https://github.com/Effect-TS/effect/issues/11343)).
+field's wire value fails to decode, Effect names the decoded key:
+`{ page_size: "many", count: "3" }` reports `Expected a finite number at ["limit"]` for the wire
+form ([Effect#11343](https://github.com/Effect-TS/effect/issues/11343)).
 
 #### Under a union
 
-Effect chooses a union's member: it tries the members in order, and the first that accepts the
-value writes the request. Under the strict default, a member that does not state one of the caller's
-keys refuses the value, so a later member that states it takes it instead. A member that takes
-anything, such as `Schema.Void`, takes what the others refuse. With
-`{ onExcessProperty: "ignore" }`, the first member that fits keeps only its own fields. Put the most
-specific member first, or bind the member you mean.
+Effect chooses a union's member: it tries the members in order, and the first that accepts the value
+writes the request. Under the strict default, a member that does not state one of the caller's keys
+refuses the value, so a later member that states it takes it instead. A member that takes anything,
+such as `Schema.Void`, takes what the others refuse. With `{ onExcessProperty: "ignore" }`, the
+first member that fits keeps only its own fields. Put the most specific member first, or bind the
+member you mean.
 
 ### A schema states the shape of its group
 
@@ -441,10 +441,10 @@ and the fields, never their values.
 
 <<< ../../examples/modules/request.ts#shape
 
-Build a group's schema from shared parts the way Effect composes schemas: spread a struct's
-`fields` into each struct that needs them, as `ListHeaders` does with `ApiHeaders`. A value most
-requests carry is a constructor default, as `limit` is here, which the caller may still replace. A
-record or `Schema.StructWithRest` states any name, and still checks each value.
+Build a group's schema from shared parts the way Effect composes schemas: spread a struct's `fields`
+into each struct that needs them, as `ListHeaders` does with `ApiHeaders`. A value most requests
+carry is a constructor default, as `limit` is here, which the caller may still replace. A record or
+`Schema.StructWithRest` states any name, and still checks each value.
 
 The check sees declarations, not native edits in `Request.mapEffect` or client middleware.
 
@@ -534,10 +534,9 @@ processing](./url-encoding.md#advanced-url-processing).
 
 A query written in the URL is [passed to the client as
 written](../limits.md#paths-and-other-requests-passed-on-as-written) until something edits that
-entry, so `?a=1;b=2` and `?q=a+b` keep their spelling. Beside a query schema it is refused, as
-any raw value is. `setQuery`,
-`appendQuery` and `removeQuery` address an entry by its decoded name, and leave the other entries as
-they are. See [constructor URLs](./url-encoding.md#constructor-urls).
+entry, so `?a=1;b=2` and `?q=a+b` keep their spelling. Beside a query schema it is refused, as any
+raw value is. `setQuery`, `appendQuery` and `removeQuery` address an entry by its decoded name, and
+leave the other entries as they are. See [constructor URLs](./url-encoding.md#constructor-urls).
 
 A fragment stays on the request. The compiled request holds it in `request.hash`, exactly as
 written, and the query goes before it. A constructor fragment survives `Request.path` and query

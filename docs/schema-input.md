@@ -13,12 +13,12 @@ where it surprises.
 
 ## Choose an input form
 
-| You have                         | What to supply                                    | Note                                                                         |
-| -------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------- |
-| Application values               | The constructor's input, whole                    | A plain object can construct a class; constructor defaults fill omissions    |
-| A complete wire value            | The schema's encoded type, whole                  | Decoded, then encoded again, so its spelling can change                      |
-| Fields in different forms        | Convert the value to one form first               | A mixed value fits neither form                                              |
-| Keys the schema does not state   | Leave them out, or choose Effect's default options | Refused under the [strict default](#parse-options)                          |
+| You have                       | What to supply                                     | Note                                                                      |
+| ------------------------------ | -------------------------------------------------- | ------------------------------------------------------------------------- |
+| Application values             | The constructor's input, whole                     | A plain object can construct a class; constructor defaults fill omissions |
+| A complete wire value          | The schema's encoded type, whole                   | Decoded, then encoded again, so its spelling can change                   |
+| Fields in different forms      | Convert the value to one form first                | A mixed value fits neither form                                           |
+| Keys the schema does not state | Leave them out, or choose Effect's default options | Refused under the [strict default](#parse-options)                        |
 
 For example, a finite-number query takes a number or its encoded text, but not both in one value:
 
@@ -28,11 +28,11 @@ For example, a finite-number query takes a number or its encoded text, but not b
 
 ## How a value is read
 
-The application form is what the schema's constructor takes, `S["~type.make.in"]` in Effect's
-types. The wire form is the schema's encoded type, `S["Encoded"]`. With `Body.jsonSchema`, that is
-the given schema's encoded type, not the JSON text: a `Schema.Date` field takes a `Date`, and the
-JSON carries ISO text. `Request.Input<S>` is the union of the two forms, each whole, or one of them
-when they are the same type.
+The application form is what the schema's constructor takes, `S["~type.make.in"]` in Effect's types.
+The wire form is the schema's encoded type, `S["Encoded"]`. With `Body.jsonSchema`, that is the
+given schema's encoded type, not the JSON text: a `Schema.Date` field takes a `Date`, and the JSON
+carries ISO text. `Request.Input<S>` is the union of the two forms, each whole, or one of them when
+they are the same type.
 
 ```text
 application value --> constructor --> encode --> wire
@@ -46,15 +46,13 @@ wire value ---------> decode -------> encode --> wire
    the result. A failure here is reported as it is; no other reading is tried.
 
 When both forms fit, the application form wins, so a text-to-text schema encodes already encoded
-text again; [When both sides share a
-type](./modules/request.md#when-both-sides-share-a-type) shows one. When neither fits, the
-`SchemaError` holds both reasons, the application form's first, each at its own path. When the two
-read the same, only one is shown.
+text again; [When both sides share a type](./modules/request.md#when-both-sides-share-a-type) shows
+one. When neither fits, the `SchemaError` holds both reasons, the application form's first, each at
+its own path. When the two read the same, only one is shown.
 
 Each step is Effect's own, and tests compare every group and body binding with the same calls made
-directly. The library adds checks only around the schema: [a group's
-shape](./schema-groups.md), and the writers that turn the encoded value into a URL, header lines or
-a body.
+directly. The library adds checks only around the schema: [a group's shape](./schema-groups.md), and
+the writers that turn the encoded value into a URL, header lines or a body.
 
 ## Parse options
 
@@ -66,8 +64,8 @@ leaves the key out. Provide other options around the compilation or the executio
 
 Options that leave out `onExcessProperty` stay strict, so `{ errors: "all" }` lists every issue and
 still refuses an unstated key. Choose `{ onExcessProperty: "ignore" }` for Effect's own reading, or
-`"preserve"` to keep unstated keys. The options apply to reading and encoding request input. They
-do not change how a response is decoded.
+`"preserve"` to keep unstated keys. The options apply to reading and encoding request input. They do
+not change how a response is decoded.
 
 Strictness applies to encoding too: an encoder that writes a key its wire side does not state is
 refused. Under the strict default, a union member that does not state one of the caller's keys
@@ -83,32 +81,32 @@ Each row gives a value, the schema it meets, and what the request carries or whi
 instead. A `SchemaError`, `HttpBodyError` or `Request.InvalidRequest` fails before dispatch.
 [Limits](./limits.md#read-a-refusal-message) explains each message and what to change.
 
-| The caller gives                                         | Under                                  | Result                                                                                           |
-| -------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `{ limit: 5, count: 3 }`, the application form           | `Page`                                 | `{"page_size":"5","count":"3"}`                                                                  |
-| `{ page_size: "5", count: "3" }`, the wire form          | `Page`                                 | The same                                                                                         |
-| `{ limit: 5, count: "3" }`, the forms mixed              | `Page`                                 | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`                  |
-| `{ limit: 5, page_size: "5", count: 3 }`, both names     | `Page`                                 | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`                        |
-| `{ page_size: "many", count: "3" }`                      | `Page`                                 | `Expected no excess property at ["page_size"]`, then `Expected a finite number at ["limit"]`     |
-| `{ ids: [5, "6"] }`, list items in different forms       | `Ids`                                  | `Expected number at ["ids"][1]`, then `Expected string at ["ids"][0]`                            |
-| `{ _tag: "Comment", text: "x", due: "d" }`               | `Union([Comment, Reschedule])`         | `Expected no excess property at ["due"]`; with `"ignore"`, `{"_tag":"Comment","text":"x"}`       |
-| `{ title: "a", extra: 1 }`                               | `Struct({ title: String })`            | `Expected no excess property at ["extra"]`; with `"ignore"`, `{"title":"a"}`                     |
-| `{ note: undefined }`                                    | `Schema.optional(String)`              | JSON `{"note":null}`; a query or header leaves the field out                                     |
-|                                                          | `Schema.optionalKey(String)`           | `Expected string at ["note"]`                                                                    |
-|                                                          | `Schema.UndefinedOr(String)`           | JSON `{"note":null}`                                                                             |
-|                                                          | `Schema.Any`, or `Body.json`           | `{}`                                                                                             |
-| `{ note: NaN }`                                          | `Schema.Number`                        | JSON `{"note":"NaN"}`; a query `?note=NaN`                                                       |
-|                                                          | `Schema.Finite`                        | `Expected a finite number at ["note"]`                                                           |
-|                                                          | `Schema.Any`                           | `{"note":null}`, as `JSON.stringify` writes it                                                   |
-|                                                          | `Schema.Any` under `Body.json`         | `HttpBodyError`: `JSON body at $["note"] must be a finite number`                                |
-| `{ note: new Map([["a", 1]]) }`                          | `Schema.Any`, or a string-keyed record | `{"note":{}}`                                                                                    |
-|                                                          | `Schema.Unknown`                       | `Expected JSON value at ["note"]`                                                                |
-| `{ note: new Point() }`, a class instance with a field   | `Schema.Any`                           | `{"note":{"x":1}}`                                                                               |
-|                                                          | `Schema.Unknown`                       | `Expected JSON value at ["note"]`                                                                |
-| `{ note: { x: 1 } }` in a query                          | `Schema.Any`                           | `InvalidRequest`: `The query field "note" must encode a scalar value or a list of scalar values` |
-| `{ "x-count": 5 }` in headers                            | `Schema.Any`                           | `InvalidRequest`: `The header field "x-count" must have a string value`                          |
-| `{ ack: 5 }`, or any other value                         | `Struct({ ack: Schema.Void })`         | `{"ack":null}`                                                                                   |
-| `{ a: "x", b: 1 }`                                       | `Union([Struct({ a: String }), Void])` | `null`: the struct refuses `b`, and `Schema.Void` takes the value                                |
+| The caller gives                                       | Under                                  | Result                                                                                           |
+| ------------------------------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `{ limit: 5, count: 3 }`, the application form         | `Page`                                 | `{"page_size":"5","count":"3"}`                                                                  |
+| `{ page_size: "5", count: "3" }`, the wire form        | `Page`                                 | The same                                                                                         |
+| `{ limit: 5, count: "3" }`, the forms mixed            | `Page`                                 | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`                  |
+| `{ limit: 5, page_size: "5", count: 3 }`, both names   | `Page`                                 | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`                        |
+| `{ page_size: "many", count: "3" }`                    | `Page`                                 | `Expected no excess property at ["page_size"]`, then `Expected a finite number at ["limit"]`     |
+| `{ ids: [5, "6"] }`, list items in different forms     | `Ids`                                  | `Expected number at ["ids"][1]`, then `Expected string at ["ids"][0]`                            |
+| `{ _tag: "Comment", text: "x", due: "d" }`             | `Union([Comment, Reschedule])`         | `Expected no excess property at ["due"]`; with `"ignore"`, `{"_tag":"Comment","text":"x"}`       |
+| `{ title: "a", extra: 1 }`                             | `Struct({ title: String })`            | `Expected no excess property at ["extra"]`; with `"ignore"`, `{"title":"a"}`                     |
+| `{ note: undefined }`                                  | `Schema.optional(String)`              | JSON `{"note":null}`; a query or header leaves the field out                                     |
+|                                                        | `Schema.optionalKey(String)`           | `Expected string at ["note"]`                                                                    |
+|                                                        | `Schema.UndefinedOr(String)`           | JSON `{"note":null}`                                                                             |
+|                                                        | `Schema.Any`, or `Body.json`           | `{}`                                                                                             |
+| `{ note: NaN }`                                        | `Schema.Number`                        | JSON `{"note":"NaN"}`; a query `?note=NaN`                                                       |
+|                                                        | `Schema.Finite`                        | `Expected a finite number at ["note"]`                                                           |
+|                                                        | `Schema.Any`                           | `{"note":null}`, as `JSON.stringify` writes it                                                   |
+|                                                        | `Schema.Any` under `Body.json`         | `HttpBodyError`: `JSON body at $["note"] must be a finite number`                                |
+| `{ note: new Map([["a", 1]]) }`                        | `Schema.Any`, or a string-keyed record | `{"note":{}}`                                                                                    |
+|                                                        | `Schema.Unknown`                       | `Expected JSON value at ["note"]`                                                                |
+| `{ note: new Point() }`, a class instance with a field | `Schema.Any`                           | `{"note":{"x":1}}`                                                                               |
+|                                                        | `Schema.Unknown`                       | `Expected JSON value at ["note"]`                                                                |
+| `{ note: { x: 1 } }` in a query                        | `Schema.Any`                           | `InvalidRequest`: `The query field "note" must encode a scalar value or a list of scalar values` |
+| `{ "x-count": 5 }` in headers                          | `Schema.Any`                           | `InvalidRequest`: `The header field "x-count" must have a string value`                          |
+| `{ ack: 5 }`, or any other value                       | `Struct({ ack: Schema.Void })`         | `{"ack":null}`                                                                                   |
+| `{ a: "x", b: 1 }`                                     | `Union([Struct({ a: String }), Void])` | `null`: the struct refuses `b`, and `Schema.Void` takes the value                                |
 
 TypeScript catches some of these first. `Request.Input` refuses a mixed value and list items in two
 forms. An object literal written in place also fails the excess-property check for a key the schema
@@ -129,13 +127,12 @@ goes through the schema whole, so a default never replaces a field the caller ga
 <a id="a-union-keeps-what-the-caller-gave"></a>
 <a id="a-key-no-member-states-is-stripped-as-a-struct-strips-it"></a>
 
-Effect chooses a union's member: it tries the members in order, and the first that accepts the
-value writes the request. Under the strict default, a member that does not state one of the caller's
-keys refuses the value, so a later member that states it takes it instead. A member that takes
-anything, such as `Schema.Void`, takes what the others refuse. With
-`{ onExcessProperty: "ignore" }`, the first member that fits keeps only its own fields, and a key no
-member states is left out, as a struct leaves it out. Put the most specific member first, or bind
-the member you mean.
+Effect chooses a union's member: it tries the members in order, and the first that accepts the value
+writes the request. Under the strict default, a member that does not state one of the caller's keys
+refuses the value, so a later member that states it takes it instead. A member that takes anything,
+such as `Schema.Void`, takes what the others refuse. With `{ onExcessProperty: "ignore" }`, the
+first member that fits keeps only its own fields, and a key no member states is left out, as a
+struct leaves it out. Put the most specific member first, or bind the member you mean.
 
 ## Limits and recovery {#active-limits-and-recovery}
 

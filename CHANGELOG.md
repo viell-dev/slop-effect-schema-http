@@ -2,369 +2,59 @@
 
 ## Unreleased
 
-- **Breaking:** inside a `Some` read through an unwrapping codec, give a payload of keys no member
-  states the result of `Some({})` beside a Void too
-  ([#310](https://github.com/viell-dev/slop-effect-schema-http/issues/310)). Under
-  `OptionFromNullOr(Union([Filter, Void], { mode: "oneOf" }))`, `Some({ extra: 1 })` sent `null`; it
-  now refuses as ambiguous, as `Some({})` does. Under `OptionFromNullOr(Union([Filter, Void]))` it
-  sent `null` and now sends `{}`, as `Some({})` and Effect's own encoding do. Such keys were already
-  left out beside members that state fields, but a Void member, which reads any payload, kept the
-  payload as given. Code that received `null` for these values now receives `{}` or a `SchemaError`.
-  A payload with a key a member states, set or not, is read as before: `Some({ limit: undefined })`
-  keeps 0.20.1's result ([#340](https://github.com/viell-dev/slop-effect-schema-http/issues/340)),
-  and `Some({ limit: 5, extra: 1 })` is still sent as `null`
-  ([#341](https://github.com/viell-dev/slop-effect-schema-http/issues/341)). Under the `anyOf` form,
-  beside a stray key in an opaque sibling, `Some({ extra: 1 })` still refuses where `Some({})` sends
-  `{}` ([#340](https://github.com/viell-dev/slop-effect-schema-http/issues/340)).
+[What's in 0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21) gives each
+breaking change with a checked migration.
 
-- **Breaking:** refuse a stated field that the relaxed read loses through an Option codec only the
-  writer follows ([#334](https://github.com/viell-dev/slop-effect-schema-http/issues/334)). That is
-  a hand-written codec whose encoder is a plain `SchemaTransformation.transform` writing a value in
-  the field's place, as one over `NullOr` or `UndefinedOr` does, a built-in one behind middleware,
-  or an explicit `Schema.toCodecJson` of a built-in codec where it rebuilds the payload, as it does
-  for a payload with a `Date` or `BigInt` field or a suspended payload. With
-  `Filter = Union([Struct({ owner }), Struct({ owner, limit })])` and a codec such as
-  `NullOr(P).pipe(decodeTo(Option(toType(P)), transform({ decode: Option.fromNullOr, encode: (o) => Option.getOrElse(o, () => null) })))`,
-  `Some({ owner, limit, stray })` under a same-tag union, a list of `Filter` or a `Filter` inside
-  another `Some` sent `limit` nowhere in 0.20.1. It now fails naming `limit`, as it already did
-  under `Filter` itself. A stray key in the codec's own `Some` is one trigger; whatever makes the
-  strict attempt fail does the same, such as a stray key only in a sibling `Schema.Option`, a
-  `limit` the wider member refuses, or a constructor-defaulted field the `Some` leaves out.
-  `OptionFromNullOr` refuses those three as well. Where the relaxed read keeps every stated field,
-  the request sends as before, and an encoder that writes fewer fields still writes what it writes.
-  Preparation cannot tell what these encoders write, so it leaves no key out of their `Some`: leave
-  unstated keys out, or use the built-in codec itself, without middleware or an explicit
-  `Schema.toCodecJson`, which `Body.jsonSchema` applies on its own. The built-in codec leaves a
-  stray key out and keeps `limit`. Under `Filter` itself the refusal also names the unstated key,
-  and refuses it even where nothing stated is lost
-  ([#346](https://github.com/viell-dev/slop-effect-schema-http/issues/346)).
-
-- **Breaking:** the same refusal reaches a hand-written Option codec whatever its encoder writes or
-  leaves out ([#364](https://github.com/viell-dev/slop-effect-schema-http/issues/364)), unless its
-  wire side hides the payload's union, as a codec that writes its payload as text does
-  ([#379](https://github.com/viell-dev/slop-effect-schema-http/issues/379)). With
-  `OptionalKey(P) = optional(P).pipe(decodeTo(Option(toType(P)), transformOptional({ decode: …, encode: (o) => Option.flatMap(o, (v) => v) })))`,
-  `Some({ owner, limit, stray })` under a same-tag union, a list of `Filter` or a `Filter` inside
-  another `Some` sent `limit` nowhere in 0.20.1, and so did a codec with an effectful encoder. They
-  now fail naming `limit`, as `Schema.OptionFromOptional` does. The read is compared, never what the
-  encoder writes, so this includes a codec that writes none of its payload, such as a flag that
-  writes `true` for a `Some`: beside a stray key, where the schema shows a choice such as a renamed
-  sibling, a `limit` its read lost is now refused, although the flag sent the same `true` with it on
-  0.20.1. Where the relaxed read keeps every stated field, the request sends as before.
-
-- **Breaking:** an Option codec nested in such a codec's payload, built-in or hand-written, is
-  compared too ([#347](https://github.com/viell-dev/slop-effect-schema-http/issues/347)). Inside
-  `HandWritten(Struct({ inner: OptionFromNullOr(Filter) }))`,
-  `Some({ inner: Some({ owner, limit, stray }) })`, or the same without `stray` beside a sibling
-  `Schema.Option` holding one, sent `limit` nowhere, and now fails naming
-  `["held"]["value"]["inner"]["value"]["limit"]`. The nested codec is found as `Schema.toType` of a
-  codec in the outer codec's own schema, so declare the outer decoded side from the same payload
-  schema. A `Schema.Option` nested there keeps Effect's own reading, and so does a codec's decoded
-  side given as a schema of its own, except beside that codec in the same payload, where the two are
-  one schema and both are compared. A renamed payload there is compared under its decoded names, so
-  a wire name given inside the nested `Some` is left out, as before.
-
-- A struct with renamed keys, such as one from `Schema.encodeKeys`, that holds a hand-written codec
-  that can omit its key is now checked as one holding `Schema.OptionFromOptional` is: the check
-  pairs its decoded and wire names and compares its fields, so the refusals above reach a codec it
-  holds ([#364](https://github.com/viell-dev/slop-effect-schema-http/issues/364)). With
-  `held: OptionalKey(P)` in `Struct({ held, n }).pipe(encodeKeys({ n: "wire_n" }))`,
-  `Some({ _tag: "A", owner, limit, stray })` under a same-tag union sent `limit` nowhere in 0.20.1
-  and now fails naming it. Preparation still leaves no stray key out below such a struct, as in
-  0.20.1: the strict read of the value without it could send what a Void takes as nothing, where the
-  relaxed read refuses it ([#392](https://github.com/viell-dev/slop-effect-schema-http/issues/392)).
-  So beside `other: OptionFromNullOr(Filter)` in that struct, `other: Some({ owner, limit, stray })`
-  is still refused at `["other"]["value"]["limit"]` and `["other"]["value"]["stray"]`, where with
-  `held: OptionFromOptional(P)` it sends `limit` and leaves the stray key out.
-
-- **Message change:** under its own renamed field, a hand-written codec that can omit its key
-  refuses an invalid `Some` as `OptionFromOptional` does, naming a field the `Some` holds where it
-  named the missing one with `Missing key`
-  ([#380](https://github.com/viell-dev/slop-effect-schema-http/issues/380)).
-
-- The loose writer now follows a hand-written codec that can omit its key into its payload, as it
-  follows one that writes a value. Where a field beside it fails its strict write, such a codec
-  keeps `limit` where 0.20.1 sent it nowhere or refused, if the writer finds the payload on the
-  wire. `Body.jsonSchema` applies the JSON codec first, which rebuilds a payload holding a `Number`,
-  `Date`, `BigInt`, `UndefinedOr`, `Schema.optional`, `Schema.Unknown` or `Schema.Option` field, a
-  codec that writes `undefined` or a suspension. Through such a payload, and through a codec with an
-  effectful encoder, a hand-written codec, whether it writes a value or can omit its key, can still
-  lose `limit` there with no error; the built-in codec keeps it
-  ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)). Through a followed
-  codec, a union member in the payload whose strict write fails runs its encoder as often as it does
-  through the other followed codecs and at a plain field: four times for one request, where it ran
-  three through a codec that can omit its key
-  ([#385](https://github.com/viell-dev/slop-effect-schema-http/issues/385)).
-
-- Inside a `Some` written loosely, as beside a field whose strict write fails, a hand-written codec
-  that leaves its key out, for a `None` or for a `Some` its encoder writes as nothing, was refused
-  naming its field. It now sends what the codec writes, as it does without that field and as
-  `Schema.OptionFromOptional` does
-  ([#386](https://github.com/viell-dev/slop-effect-schema-http/issues/386)). In a union payload,
-  that holds for a `Some` only where every member states the field: a member that does not, such as
-  `Struct({ n })` before `Struct({ n, inner })`, may have written the struct without running the
-  codec, so a `Some` the codec writes as nothing is still refused there, as on 0.20.1, while its
-  `None` sends ([#400](https://github.com/viell-dev/slop-effect-schema-http/issues/400)).
-
-- **Breaking:** refuse a native `Option` given on the encoded side below fields that an integer-like
-  `Schema.encodeKeys` rename cannot tell apart, where any of those fields holds an Option codec at
-  that position ([#328](https://github.com/viell-dev/slop-effect-schema-http/issues/328)). Two
-  fields with the same wire schema, such as `left: Box` and `right: Schema.toEncoded(Box)` renamed
-  to `"1"` and `"0"`, can each be the one written under either name. 0.20.0 refused a wrapper at
-  such a name, but with `Box = Struct({ held: OptionFromNullOr(P) })` a `None` given at `held` below
-  `"1"` was sent as `{"held":{}}`. Each field's schema is now followed below the name, so that
-  refuses, also through a list, tuple, record, union, nested rename, suspension or renamed class,
-  and below a suspended field, which 0.20.0 took as one it could not tell apart from the others
-  ([#361](https://github.com/viell-dev/slop-effect-schema-http/issues/361)). Where none of the
-  fields holds an Option codec at the position, an `Option` keeps the schema's own reading. Give the
-  field on its decoded side, as `left`, or its encoded payload.
-- **Breaking:** refuse a native `Option` in a suspended field of a renamed struct whose wire side
-  Effect builds again ([#344](https://github.com/viell-dev/slop-effect-schema-http/issues/344)), as
-  it does below a renamed ancestor and below the first level of a recursive renamed struct. With
-  `held: suspend(() => OptionFromNullOr(P))` in a struct renamed below a renamed ancestor, a `None`
-  given at `held` on the encoded side was sent as `{"held":{}}`. With
-  `Node = Struct({ held: OptionFromNullOr(P), kids: Array(suspend(() => Node)) })` renamed by
-  `encodeKeys({ held: "h" })`, a `None` at `h` two or more levels down, as in
-  `{ h: null, kids: [{ h: null, kids: [{ h: Option.none(), kids: [] }] }] }`, was sent as `"h":{}`,
-  with no ancestor rename. Both now refuse, as a `None` one level down already did. Give the field
-  on its decoded side or its encoded payload.
-
-  Inside a union in such a wire side, a member is followed where it is the decoded member's own wire
-  side at the same index, or, where Effect or `Schema.toCodecJson` builds it again, where it stands
-  in its place for the decoded union's only member that can take an object, as in
-  `next: optional(suspend(() => Node))`, whose `None` two or more levels down was sent as `{}` and
-  now refuses. A union reads a value with the first member that takes it on each side, and a
-  member's reading can rebuild the object it reads so that a member listed before it on the other
-  side takes the result, so no other member is followed. A `None` that a codec's wire member reads
-  is still sent as `{}` in a union that `Schema.toCodecJson` reorders, in a hand-written wire union
-  that lists the members in another order, and where a codec member without identity sits beside
-  another member that can take an object
-  ([#406](https://github.com/viell-dev/slop-effect-schema-http/issues/406)).
-- **Message change:** a `Some` given on the encoded side in those positions was refused already,
-  naming the caller's field, as in
-  `The schema cannot keep this field with the rest of the value at ["row"]["1"]`. It now reports the
-  first failure of the decoded reading, made with the request's own options, as a wrapper given at a
-  renamed key does ([#328](https://github.com/viell-dev/slop-effect-schema-http/issues/328),
-  [#344](https://github.com/viell-dev/slop-effect-schema-http/issues/344)). That failure can name
-  the decoded field, as in `Missing key at ["row"]["left"]`, or another field the reading reaches
-  first, such as `Missing key at ["n"]` where `n` is listed before `row`, or a field of the root for
-  a `Some` deep inside a recursive struct
-  ([#313](https://github.com/viell-dev/slop-effect-schema-http/issues/313)). Code that matches the
-  text of these refusals needs updating.
-- Pair each suspended field of a struct renamed to integer-like names with its own wire field
-  ([#361](https://github.com/viell-dev/slop-effect-schema-http/issues/361)). 0.20.0 took every
-  suspended field as one that could have been written under any such name. With
-  `left: suspend(() => Any)` and `right: suspend(() => OptionFromNullOr(P))` renamed to `"1"` and
-  `"0"`, `{ "1": Option.some(1), "0": null }` refused with `Expected no excess property at ["0"]`;
-  it now sends the `Option` as `Any` reads it, as 0.19.0 did. So does one `suspend(() => Any)` given
-  as both fields, or beside its own `Schema.toEncoded`. A key that only the other field's decoded
-  side states is left out, as beside a field that is not suspended, where 0.20.0 refused with
-  `The schema cannot keep this field with the rest of the value`. Preparing a recursive schema
-  through such fields took time exponential in the value's depth on 0.20.0, about 4 s at depth 20
-  for a tree with keys `"0"` and `"1"`; since 0.20.1's change for
-  [#355](https://github.com/viell-dev/slop-effect-schema-http/issues/355), it takes tens of
-  milliseconds there, as on 0.19.0. A wrapper where the field written there holds an Option codec
-  still refuses. A suspension that is no decoded field's wire side, as in a contract derived with
-  `Schema.toCodecJson` or a hand-written rename spelled as `Schema.encodeKeys` spells it, is paired
-  as on 0.20.0, so a wrapper at such a name refuses as it did. So is every suspension of a
-  hand-written rename whose wire struct holds the own wire suspensions of some decoded suspensions
-  but not of others, which neither `Schema.encodeKeys` nor a derivation builds.
-
-  Where the suspended field written at such a name is a plain struct, a native `Option` given there
-  now takes that struct's reading and can be sent as `{}`, as it is without the suspension. With
-  `held: suspend(() => OptionFromNullOr(P))` and `other: suspend(() => NullOr(P))` renamed to `"1"`
-  and `"0"`, `{ "1": null, "0": Option.some({ a: "a", b: "keep" }) }` refused on 0.20.0 with
-  `Missing key at ["held"]` and now sends `{"0":{},"1":null}`, as 0.19.0 did. That loss is
-  [#330](https://github.com/viell-dev/slop-effect-schema-http/issues/330)'s. A hand-written rename
-  whose wire struct holds each such field's own wire side at a name its mapping gives the other
-  field cannot be told from `Schema.encodeKeys` with that other mapping
-  ([#390](https://github.com/viell-dev/slop-effect-schema-http/issues/390)). There a wrapper given
-  where it writes the Option codec, which 0.20.0 refused, is now sent as `{}`, as it is without the
-  suspensions.
-- Keep the schema's own reading below a suspension that a custom transformation writes, as 0.19.0
-  did and as without the suspension
-  ([#344](https://github.com/viell-dev/slop-effect-schema-http/issues/344)). With
-  `Row = Struct({ held: OptionFromNullOr(P), n: String }).pipe(encodeKeys({ held: "h" }))`, a
-  transformation from `suspend(() => W)` to `suspend(() => D)` whose `D` holds
-  `rec: suspend(() => Row)` and whose `W` holds `rec: suspend(() => toEncoded(Row))` refused
-  `{ tag: "1", rec: { h: Option.none(), n: "x" } }` on 0.20.0. It now sends
-  `{"tag":"1","rec":{"h":{},"n":"x"}}`, as it does without the suspensions: the transformation's
-  callback alone decides which field it writes where, so a field it writes keeps the schema's own
-  reading, as the input reference states. A `Some` there still refuses, with
-  `The schema cannot keep this field with the rest of the value at ["rec"]["h"]` where 0.20.0 read
-  `Expected number at ["tag"]`.
-
-- **Breaking:** refuse a built-in that a struct rebuilds from its own fields wherever the struct
-  reads it, not only where the struct is read on its own
-  ([#330](https://github.com/viell-dev/slop-effect-schema-http/issues/330)). Beside a union anywhere
-  in the schema, in a union of structs, below a rename, through a suspension, with a constructor
-  default, under `Schema.TaggedStruct`, in a recursive schema, and as the payload of a `Some` given
-  to `OptionFromNullOr` or another unwrapping Option codec, `{ held: new Date(0) }` sent `{}` or the
-  struct's defaults, as on 0.19.0. It now fails with
-  `The schema cannot keep this Date as an object at ["held"]`, at the path the caller used, also for
-  a field given under its wire name, and under the wrapper's `value` inside a `Some`, as
-  `["held"]["value"]`, as every other refusal there names it. A `Map`, a `Set`, an `Option.none()`
-  and the other values the plain struct refuses are refused too, and so is a `URLSearchParams`,
-  `Map` or `Headers` given to a renamed query or header group. A struct that reads a field the value
-  holds without listing it, such as an `Error`'s `message`, now refuses beside or in a union as it
-  already did on its own. Where another schema at that place may take the value as its own, the
-  struct's reading is sent as on 0.20.1: a class whose own instance it is, in either member order,
-  and a declaration Effect tries before the struct, which writes it as it chooses, as Effect writes
-  the first member that accepts the value. That includes a declaration in a nested union, in
-  `Schema.NullOr`, behind `Schema.suspend` or in an earlier member of an enclosing union
-  ([#396](https://github.com/viell-dev/slop-effect-schema-http/issues/396) records where it would
-  write something else). Effect's built-in declarations, such as `Schema.Date` and `Schema.URL`, and
-  Effect's classes are asked whether they take the value, so a struct after one that does not, such
-  as `Schema.Date` given an `Error`, now refuses too. Any other declaration, such as one
-  `Schema.instanceOf` or `Schema.declare` makes, is taken to accept it, and there the struct's
-  reading is still sent ([#399](https://github.com/viell-dev/slop-effect-schema-http/issues/399)). A
-  record in such a `Some` now also refuses a built-in or a symbol field it would drop, as it already
-  did for a value given on the codec's encoded side. In a `Some`, a class's own instance is left to
-  the class wherever the class is at that place, as on 0.20.1, even where a struct or record before
-  it reads it: in the union, behind `Schema.suspend`, in `Schema.NullOr` or a nested union, or in
-  another member of an enclosing union at the same field. Class instances with fields, typed arrays,
-  an `Option.some`, a `Result` and plain objects are read by their own fields as before. A struct
-  that reads a name the value only inherits, such as a `URL`'s `href` or a `Map`'s `size`, still
-  sends it, a codec that reads the built-in itself writes it as on 0.20.1
-  ([#374](https://github.com/viell-dev/slop-effect-schema-http/issues/374) records where it does
-  not), and an empty struct keeps the value as given. Every request that 0.20.1 sent and that does
-  not refuse sends the same bytes. Convert the value to plain data first. `ObjectKeyword`'s JSON
-  codec below a rename, a field below an integer-like rename, a struct with a default in a union
-  beside a class, another codec, `Schema.Unknown` or `Schema.Void`, or in a field of a union member,
-  a `Schema.StructWithRest` with a default, and a union of tagged structs with a member behind
-  `Schema.suspend` can still send a built-in as `{}` or as the struct's defaults
-  ([#337](https://github.com/viell-dev/slop-effect-schema-http/issues/337)), and so can a
-  `Schema.Class` with fields
-  ([#375](https://github.com/viell-dev/slop-effect-schema-http/issues/375)).
-
-- The rebuild comparison reads a caller's value that is not plain data more often on the routes it
-  now covers: once per comparison, it reads the value's kind with `Object.prototype.toString`, which
-  runs a `Symbol.toStringTag` getter, and its `toJSON` where the value has no own enumerable field,
-  as the plain struct route already did. A value whose getter throws there now fails preparation
-  with a defect on those routes too. Where a struct would refuse a value preparation copied, the
-  comparison also asks each Effect class there whether the value is its own instance, and each of
-  Effect's built-in declarations before the struct whether it takes the value. In the payload of a
-  `Some` given on the decoded side, where a struct or record would refuse a value, the comparison
-  finds the schemas at its place from the payload's schema, reading the members' tags on the
-  caller's values on the way and resolving a suspension there, and asks each Effect class among
-  them. Each class asks once per value. These tests use `instanceof`, which runs a Proxy's
-  `getPrototypeOf` trap, and `Schema.Date`'s calls the value's `getTime`. The comparison no longer
-  resolves a `Schema.suspend` at a field the read left out, such as one only a union member the read
-  did not take states, where 0.20.1 ran its thunk.
-
-- **Fixed:** a union whose member holds a step that reads the parse options, such as a filter that
-  checks `onExcessProperty`, no longer refuses a value that member writes with the request's own
-  options ([#335](https://github.com/viell-dev/slop-effect-schema-http/issues/335)). With `keyed`, a
-  `Record(String, Number)` whose key filter refuses only under `onExcessProperty: "error"`,
-  `Union([keyed, Struct({ other: String })])` given `{ foo: 1 }` refused with that filter's
-  strict-only failure and `Missing key at ["other"]`; it now sends `{"foo":1}`, as Effect's own
-  write does, and so does the member as a struct's field, renamed or not, and the union in a field,
-  a list or a record. With `whole = Struct({ a, b })`, `b` checked that way, and
-  `narrow = Struct({ a })`, `Union([whole, narrow])` and, as the body or a query,
-  `Union([narrow, whole])` and either order under `oneOf` now send `{ a: "x", b: "y" }` as given, as
-  they do with the check passing strictly. Where `b`'s step reads the options only on its encoded
-  side, so that only the strict write fails, either order sends the value in a field or a list too.
-  Under `oneOf`, a value that Effect's own construction finds in two members can now send through
-  the one member that writes it with the request's options, where 0.20.1 refused it
-  ([#358](https://github.com/viell-dev/slop-effect-schema-http/issues/358)). Preparation writes a
-  value strictly first, and a member whose strict attempt failed for another reason than a key it
-  would strip was never tried with the request's options. Now, where the member written as Effect
-  writes drops a field the caller gave, a member that states every key the value holds is tried that
-  way in its place, and every such member is tried before the write fails. Under `oneOf` a member
-  that would drop a field does not count against it, as in the strict attempt. A field the written
-  value loses is still refused: where two or more members hold a `oneOf` value and another drops a
-  field, the field is refused with `Expected exactly one member to match`, as Effect's own write
-  refuses the value. Such a member never writes a constructor default under a name the caller gave
-  another field; that field is refused. A refusal takes its message from the request's own reading
-  where the step fails the strict read, but a step that fails only the strict write can still give
-  it that step's strict-only failure, as on 0.20.1. This follows what the caller gave, so a value
-  that is not plain data, such as a class instance, and what it holds are written as on 0.20.1 and
-  still refuse where they did. So is a union whose value cannot be matched with a place in the
-  caller's, as inside text the caller gave as text, wherever the caller's value holds something that
-  is not plain data, even beside the union, such as a `Date` field. Nor is a member tried that way
-  where its write would take a `Some` holding an object or list, through any Option codec: Effect
-  reads such a payload as it writes it and takes the first member that fits, and what that drops is
-  compared afterwards only where the codec has a source
-  ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)) and nothing else at that
-  place reads the `Some` another way
-  ([#312](https://github.com/viell-dev/slop-effect-schema-http/issues/312)). With
-  `Filter = Union([Struct({ owner }), Struct({ owner, limit })])`,
-  `Union([Struct({ n }), Struct({ n, inner: OptionFromNullOr(Filter), b })])`, `b` checked that way,
-  still refuses `{ n, inner: Some({ owner, limit }), b }`, as on 0.20.1, and now sends it with
-  `inner: None`. So does a member whose encoding link, or a field's, leads to a schema that could
-  take such a `Some`, whatever the value holds, since the link's transformation can build it: as
-  `Struct({ n, inner: Any }).pipe(encodeTo(Struct({ n, inner: codec }), passthrough()))` does, a
-  link that makes the `Some`, a declaration's link or type parameter, a class's included, whose
-  parser can change the value first, or a hand-written codec's own link, which can make one from
-  text or from a `None`. Where such a member comes first in an any-of union, a later member that
-  holds the value can write it instead, with its own encoding: with `Schema.Option(Filter)` behind a
-  link to another `Option` in the first and `OptionFromNullOr(Filter)` in the second, a `None` goes
-  out as `null`, not as the first member's tagged `None`, and Effect's own write takes the narrower
-  member. Below a parent, where the reading takes `narrow` first, for a value given under a wire
-  name, and under `oneOf` where the member that holds the value first fails its strict write in a
-  union below it, as in a recursive union whose list comes before such a step, the step still
-  refuses, as the input reference's limits describe.
-  `Request.query(Union([Struct({ a: keyed }), other]))` given `{ a: { foo: 1 } }` refused with a
-  `SchemaError`; the query writer now refuses its nested object with `InvalidRequest`.
-- **Breaking:** such a union now writes the value through the member that holds it in three places
-  where 0.20.1 wrote it through another member that dropped a field: beside a stacked query or
-  header schema that took the field, inside text the caller gave as text, and inside a `Some` where
-  the field dropped held a `None`
-  ([#335](https://github.com/viell-dev/slop-effect-schema-http/issues/335)). Each such request sends
-  what the same schemas send with the check passing strictly. With `{ a: "x", b: "y" }`, check a
-  server that reads:
-  - a field under the name only the dropping member wrote: `Request.query(Union([whole, renamed]))`,
-    with `renamed = Struct({ a }).pipe(encodeKeys({ a: "A" }))`, stacked with
-    `Request.query(Struct({ b }))` sent `?A=x&b=y` and now sends `?a=x&b=y`, as Effect's own write
-    does;
-  - a field the stacked schema writes under another name, which now goes out under both names:
-    `Union([whole, narrow])` stacked with `Struct({ b }).pipe(encodeKeys({ b: "B2" }))` sent
-    `?a=x&B2=y` and now sends `?a=x&b=y&B2=y`, in either binding order, so a server that refuses
-    unknown parameters refuses it;
-  - a field the stacked schema encodes itself, where that schema is bound first: as a [schema bound
-    later writes a field the two share in the earlier one's
-    place](https://viell-dev.github.io/slop-effect-schema-http/schema-groups#declarations-and-defaults),
-    the union's encoding now replaces the stacked schema's. With `Struct({ b })` writing `b` in
-    upper case, bound before `Union([whole, narrow])`, the query `?b=Y&a=x` is now `?a=x&b=y` and
-    the headers `b: Y`, `a: x` are now `a: x`, `b: y`. Bind the union first to keep the stacked
-    schema's encoding;
-  - the parameters or headers in order: bound after `Struct({ b })`, `Union([whole, narrow])` sent
-    `?b=y&a=x` and now sends `?a=x&b=y`;
-  - a field inside text, which now holds it: with `wholeW = Struct({ a, b })` and `b` checked only
-    on its encoded side, `Struct({ j: fromJsonString(Union([narrow, wholeW])) })` given
-    `{ j: '{"a":"x","b":"y"}' }` sent `{"j":"{\"a\":\"x\"}"}`, as Effect's own write does, and now
-    sends `{"j":"{\"a\":\"x\",\"b\":\"y\"}"}`, and so does the union at the root and in a query
-    parameter. Where the caller's value holds something that is not plain data, such as a `Date`
-    beside `j`, the request sends as on 0.20.1;
-  - a `None` inside a `Some`, which now goes out as the member that holds it writes it: under
-    `OptionFromNullOr(Union([Struct({ n, inner: OptionFromNullOr(Filter), b }), Struct({ n, b })]))`,
-    `Some({ n: "n", inner: None, b: "b" })` sent `{"n":"n","b":"b"}` and now sends
-    `{"n":"n","inner":null,"b":"b"}`.
-
-  Every request that sent still sends, where no step's result depends on how often or in what order
-  it runs. Where the member written drops a field the caller gave, or preparation cannot tell what
-  the caller gave there, the members holding the value are tried, and where no member writes, every
-  holding member is, so their steps run once more in each such loose write, and a union below them
-  is written again. That also happens on requests that send what they sent before: where the stacked
-  schema then takes the field, which is settled only after the union's write, and where the loose
-  write fails either way and another route writes the value. With
-  `Union([Struct({ title, code }), Struct({ title })])`, where `code`'s encoded side refuses `"x"`
-  and no step reads the options, stacked with `Struct({ code })`, `{ title: "a", code: "x" }` sends
-  `?title=a&code=x` as before and `title`'s encoder runs 6 times where it ran 4. The holding members
-  can now run before the member that writes, so a step whose result depends on how often or in what
-  order it runs can see another count: where `title` appends the number of its run, the request sent
-  `?title=a-4&code=x` and now sends `?title=a-5&code=x`, and where `title` refuses its fifth run,
-  the request now refuses. Where every other member the loose write could take would drop such a
-  field, the holding members are tried first, so no write is made only to be set aside and a
-  recursive union writes each level once: for
-  `Union([Struct({ v, kids }), Struct({ v, kids, x })])`, `kids` a list of the union and `x` written
-  through such a step, a 13-level chain holding `x` at every level runs `v`'s encoder 24,586 times,
-  where 0.20.1 ran it 49,146 times before refusing, as its strict attempts already double the work
-  with each level, and with `x` declared before `kids` it runs 28 times, where 0.20.1 ran it 54
-  times before refusing. Under `oneOf`, with `kids` first, the chain still refuses after 622,644
-  runs, as on 0.20.1 ([#370](https://github.com/viell-dev/slop-effect-schema-http/issues/370)). A
-  dropped field the reading made, such as a constructor default, is not the caller's, so it adds no
-  run and changes no bytes, and nor does a value that is not plain data.
+- **Breaking:** read schema-backed input in one strict pass through the schema
+  ([#418](https://github.com/viell-dev/slop-effect-schema-http/issues/418)). A path value, a query
+  or header group, or a body takes one whole value, in the schema's application form or its wire
+  form. The library reads it with the schema's `makeEffect`, otherwise `Schema.decodeUnknownEffect`,
+  encodes the result once, and sends what the schema writes. It no longer reads a value field by
+  field, merges it with raw values, compares what the schema writes with what was given, or recovers
+  another union member. The kept-or-refused rules that 0.6 to 0.20 built are withdrawn, with their
+  refusals and messages; a value that fits neither form fails with Effect's own messages for both
+  forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
+  type, each whole, so a mixed object literal is a compile error.
+- **Breaking:** refuse a key the schema does not state, by default. `Request.ParseOptions` holds the
+  Effect parse options for every schema-backed input, `{ onExcessProperty: "error" }` unless
+  provided otherwise, and options that leave out `onExcessProperty` stay strict. 0.20.1 left such a
+  key out, as Effect's own default does; provide `{ onExcessProperty: "ignore" }` for that.
+  Strictness applies to encoding too, so an encoder that writes a key its wire side does not state
+  is refused, and under a union a member that does not state a caller's key refuses the value, so a
+  later member can take it. A struct path renderer beside a template states the template's fields
+  too.
+- **Breaking:** give a query or header group one schema, or raw values. A second `Request.query` or
+  `Request.headers` for a group fails with `Request.InvalidRequest`, and so does a raw value in a
+  group a schema states, including query text in the constructor's URL such as `?wsdl`. 0.20.1
+  stacked the schemas and read raw values as defaults through them. Compose the fields into one
+  schema, use a constructor default, or replace the schema with `Request.unbind`, which keeps raw
+  values. A removal beside a schema is allowed and takes out raw values only, where 0.20.1 refused
+  the removal of a field the schema always writes.
+- **Breaking:** pass a query or header group to its schema as given. Only an omitted group is read
+  as `{}`; 0.20.1 also read an explicit `undefined` as `{}`.
+- **Breaking:** write `Body.jsonSchema` bodies with Effect's `HttpBody.json`, as Effect's own
+  `HttpBody.jsonSchema` does. A value the schema's JSON codec hands on unconverted, as `Schema.Any`
+  does, is written as `JSON.stringify` writes it: `NaN` as `null`, a `Map` as `{}`, a function left
+  out. 0.20.1 refused these with an `HttpBodyError` naming the position, and `Body.json` composed
+  with `Body.encodeSchema` still does. A `bigint` fails with Effect's `HttpBodyError`, its `cause`
+  holding the `TypeError`. Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as
+  a `Map` or a `Date` is written as `{}`, where 0.20.1 refused it.
+- Document the Effect behaviour the library does not correct in
+  [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
+  each case with its issue, and report the ones that look like defects in Effect:
+  [Effect#11341](https://github.com/Effect-TS/effect/issues/11341),
+  [Effect#11342](https://github.com/Effect-TS/effect/issues/11342) and
+  [Effect#11343](https://github.com/Effect-TS/effect/issues/11343).
+- Mark the release articles for 0.2 to 0.20 as historical. Their examples move to
+  `examples/archive/`, keep that release's behaviour and no longer run against the current version.
+- Read response cookies by name in the metadata test, so the suite passes on Effect 4.2.0, whose
+  `Cookies.cookies` is a list
+  ([#422](https://github.com/viell-dev/slop-effect-schema-http/pull/422)). The library passes
+  Effect's `Cookies` through unchanged.
+- Update the development dependency `cross-spawn` to 7.1.2 for
+  [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
+  ([#419](https://github.com/viell-dev/slop-effect-schema-http/pull/419)). The published package
+  does not depend on it.
 
 ## 0.20.1 — 2026-11-28
 

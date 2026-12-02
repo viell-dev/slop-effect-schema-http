@@ -5,6 +5,10 @@ updates. Use [Schema-backed input](../schema-input.md) and [Schema-backed
 groups](../schema-groups.md) for today's rules and active limits; the articles below explain changes
 between releases.
 
+The [0.21 release](./0.21.md) withdraws the schema-input rules that 0.6 to 0.20 built, described
+below, and reads schema-backed input in one strict pass through the schema. The articles for those
+releases describe what they did then.
+
 The [0.16 batch](./0.16.md) groups optional/nullable object alternatives, sparse own cells and exact
 native own iterators into one constructor-default extension. Compatible patch
 [0.16.1](./0.16.md#recover-validated-query-and-header-unions) retains parent validation during

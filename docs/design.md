@@ -135,9 +135,10 @@ For `Body.jsonSchema` the codec is `Schema.toCodecJson(schema)` and the write is
 **The library is never worse than plain Effect.** For every group and body binding, tests compare
 what a request carries, or the error it fails with, with the same calls made directly on the same
 value with the same options and codec. A difference is a defect in the library. Everything else
-Effect does with a value is Effect's behaviour: [Limits](./limits.md#effect-behaviour-the-library-does-not-correct)
-lists the surprising cases, and the ones that look like defects in Effect are reported upstream. The
-library does not work around them.
+Effect does with a value is Effect's behaviour:
+[Limits](./limits.md#effect-behaviour-the-library-does-not-correct) lists the surprising cases, and
+the ones that look like defects in Effect are reported upstream. The library does not work around
+them.
 
 The library's own checks sit outside the schema: the shape of a group, below, and the writers that
 turn an encoded value into a path segment, query entries, header lines or a body. A writer refuses
@@ -148,16 +149,16 @@ changes what the schema wrote.
 
 A query or header group has at most one schema, and a group a schema states holds no raw values. A
 second schema, or a raw value from a setter or the constructor's URL, fails with
-`Request.InvalidRequest` when the request is prepared, naming the fields and never their values.
-The check reads the finished declarations, so their order does not matter. Removals declare no
-value, and `Request.unbind` removes the schema while raw values stay. The [group
+`Request.InvalidRequest` when the request is prepared, naming the fields and never their values. The
+check reads the finished declarations, so their order does not matter. Removals declare no value,
+and `Request.unbind` removes the schema while raw values stay. The [group
 reference](./schema-groups.md) gives the rules and their limits.
 
 ### Bodies
 
-For typed JSON, `Body.jsonSchema` validates values in both directions. Use another codec
-when the service sends text, bytes or forms; the [Body guide](./modules/body.md) starts with these
-common choices.
+For typed JSON, `Body.jsonSchema` validates values in both directions. Use another codec when the
+service sends text, bytes or forms; the [Body guide](./modules/body.md) starts with these common
+choices.
 
 A body needs an encoder or a decoder, not necessarily a schema. `Body.json`, `Body.text`,
 `Body.bytes`, `Body.formData`, `Body.urlEncoded`, and `Body.empty` cover the finite representations,
@@ -180,14 +181,14 @@ prototype or tag property hides them. Without Node's `util.types`, as in a brows
 differ: a BigInt or symbol box whose prototype was changed and that has fields of its own is written
 as its fields, and an object with no fields that only inherits from a built-in's prototype, such as
 `Error.prototype`, is refused as that built-in. A `toJSON` result follows the same rules; an invalid
-`Date` writes `null`, as its own `toJSON` returns, where a query writes the text [`Invalid
-Date`](#a-query-value-can-be-a-date). A `toJSON` returning `undefined` omits an object field and is
-refused in an array. An undefined object field supplies nothing, and a top-level `undefined` yields
-an empty `application/json` body. The engine's `JSON.stringify` then writes the copy. It runs no
-caller code, and the copy adds no nesting limit of its own: whatever depth the engine's
-`JSON.stringify` writes, the writer writes with the same bytes. That limit depends on the engine and
-its stack. Node 24 on Windows stops at about 4,700 levels, while Node 26 on Linux writes over a
-million. Refusals and engine failures are `HttpBodyError` with the position. Exceptions from
+`Date` writes `null`, as its own `toJSON` returns, where a query writes the text
+[`Invalid Date`](#a-query-value-can-be-a-date). A `toJSON` returning `undefined` omits an object
+field and is refused in an array. An undefined object field supplies nothing, and a top-level
+`undefined` yields an empty `application/json` body. The engine's `JSON.stringify` then writes the
+copy. It runs no caller code, and the copy adds no nesting limit of its own: whatever depth the
+engine's `JSON.stringify` writes, the writer writes with the same bytes. That limit depends on the
+engine and its stack. Node 24 on Windows stops at about 4,700 levels, while Node 26 on Linux writes
+over a million. Refusals and engine failures are `HttpBodyError` with the position. Exceptions from
 getters, proxies and `toJSON` remain defects.
 
 The Effect form schema links are checked where they flatten the encoded tree into form entries. The
@@ -312,12 +313,12 @@ with no values, and it needs no input.
 
 Only a `PathValue` compiles in a template, declared by `Request.pathValue(name, schema?)`. A value
 arrives under its name in `{ path }`, as a string when it has no schema. Its input is `Input<S>`, so
-it takes [either form of its schema, whole](#a-schema-has-two-sides). What the schema writes is then always
-encoded with the active `UrlEncoding` path encoder. A plain string in a template is a compile error,
-and so are parentheses in place of the backticks and a schema that does not encode to one string,
-number, bigint or boolean. A schema can still get past that type: `Schema.Any` has no type to check,
-and `Schema.optionalKey` can leave the value out. A value that is not a scalar then fails with
-`Request.InvalidRequest` rather than writing `undefined` or `[object Object]`.
+it takes [either form of its schema, whole](#a-schema-has-two-sides). What the schema writes is then
+always encoded with the active `UrlEncoding` path encoder. A plain string in a template is a compile
+error, and so are parentheses in place of the backticks and a schema that does not encode to one
+string, number, bigint or boolean. A schema can still get past that type: `Schema.Any` has no type
+to check, and `Schema.optionalKey` can leave the value out. A value that is not a scalar then fails
+with `Request.InvalidRequest` rather than writing `undefined` or `[object Object]`.
 
 A **renderer** is for a shape that depends on the value: a value holding several segments, a whole
 URL, or a path that branches on a value. `Request.path(schema, render)` passes `render` the
@@ -335,9 +336,9 @@ path encoder stay `Request.InvalidRequest`.
 #### Values share one input
 
 Each `Request.path` adds to the `path` input, so a child states only its own part and the combined
-input is inferred. A template value reads only its own field of `path`. A renderer's schema reads the
-whole `path` value, so under the strict default a struct or class renderer beside a template states
-the template's fields too, and otherwise refuses them as excess keys.
+input is inferred. A template value reads only its own field of `path`. A renderer's schema reads
+the whole `path` value, so under the strict default a struct or class renderer beside a template
+states the template's fields too, and otherwise refuses them as excess keys.
 
 - **The same name with the same type is one value,** and every use receives it.
 - **The same name with incompatible types makes the input impossible to supply,** which shows as a
@@ -426,10 +427,10 @@ A value from `setQuery`, `appendQuery` or a schema goes through `UrlEncoding.que
 data and not written URL text. A custom `UrlEncoding.query` receives only the entries that are not
 kept as written, in order. Written text standing between them splits them into separate calls, so
 the query keeps its order. Written text is what the author wrote, so the library neither re-encodes
-nor validates it. [A schema states the shape](#a-schema-states-the-shape-of-its-group) of its
-group, so a written entry beside a query schema is refused, as any raw value is. A lone `?` and a
-written empty segment hold no entries, so a schema has nothing to say about them. They stay in
-place, and what a schema writes goes after them.
+nor validates it. [A schema states the shape](#a-schema-states-the-shape-of-its-group) of its group,
+so a written entry beside a query schema is refused, as any raw value is. A lone `?` and a written
+empty segment hold no entries, so a schema has nothing to say about them. They stay in place, and
+what a schema writes goes after them.
 
 A URL that cannot be rendered or encoded fails with `Request.InvalidRequest`.
 
@@ -754,9 +755,9 @@ case goes in that case's decoder with `Body.map`, and a replace takes it with th
 Failures and services are typed and kept separate. Input schema errors, `InvalidRequest`, a base URL
 Effect's failure, transport errors, `DecodeError`, `UnexpectedResponse`, `TimeoutError`, and the
 schedule's error are distinct members of the operation's error type. A request schema contributes
-its encoding and decoding services, because a wire-form input goes through the decoder, a base URL Effect contributes its own, and a response schema contributes its decoding
-services. A decoder's or client transform's `Scope` is provided by the attempt and does not reach
-the caller.
+its encoding and decoding services, because a wire-form input goes through the decoder, a base URL
+Effect contributes its own, and a response schema contributes its decoding services. A decoder's or
+client transform's `Scope` is provided by the attempt and does not reach the caller.
 
 ## Diagnostics
 
