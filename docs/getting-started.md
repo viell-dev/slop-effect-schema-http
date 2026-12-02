@@ -39,6 +39,13 @@ The input is `{ body: { name: string } }`. `Request.body` encodes the name as JS
 content type. The response contract expects HTTP 201 with a numeric `id` and string `name`; the
 service assigns the ID.
 
+::: warning Strict by default
+Input goes through its schema once, and a key the schema does not state fails before anything is
+sent: `{ name: "Ada", nmae: "Ada" }` is a `SchemaError` naming `["nmae"]`. Effect's own default
+leaves such a key out. [Schema-backed input](./schema-input.md#parse-options) shows how to choose
+Effect's options instead.
+:::
+
 The request and response schemas are separate. Your application supplies the fields needed to create
 a user and receives the fields needed to use the result.
 

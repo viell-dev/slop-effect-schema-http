@@ -312,17 +312,22 @@ const listSlots = Request.get("https://api.example.test/slots").pipe(
 );
 const noon = new Date("2026-11-07T12:00:00.000Z");
 
-const decodedSide = { query: { from: noon, limit: 5 } };
-const encodedSide = { query: { from: noon.toISOString(), limit: "5" } };
-const mixed = { query: { from: noon, limit: "5" } };
-// All three carry ?from=2026-11-07T12%3A00%3A00.000Z&limit=5
+const applicationForm = { query: { from: noon, limit: 5 } };
+const wireForm = { query: { from: noon.toISOString(), limit: "5" } };
+// Both carry ?from=2026-11-07T12%3A00%3A00.000Z&limit=5
+
+// One field in each form fits neither, so it is refused before dispatch.
+const mixed = Request.compile(listSlots, {
+  query: { from: noon, limit: "5" },
+} as never);
 // #endregion two-sides
-for (const input of [decodedSide, encodedSide, mixed]) {
+for (const input of [applicationForm, wireForm]) {
   assert.equal(
     (await Effect.runPromise(Request.compile(listSlots, input))).request.url,
     "https://api.example.test/slots?from=2026-11-07T12%3A00%3A00.000Z&limit=5",
   );
 }
+assert.equal((await Effect.runPromise(Effect.flip(mixed)))._tag, "SchemaError");
 
 // #region same-type
 const Token = Schema.Struct({ token: Schema.StringFromBase64 });
@@ -345,40 +350,38 @@ assert.equal(
 );
 
 // #region shape
-const ApiHeaders = { authorization: Schema.optional(Schema.String) };
-const Paging = Schema.Struct({
-  limit: Schema.optional(Schema.FiniteFromString),
+const ApiHeaders = Schema.Struct({ authorization: Schema.String });
+const ListHeaders = Schema.Struct({
+  ...ApiHeaders.fields,
+  "x-trace": Schema.String,
 });
-const Sorting = Schema.Struct({ sort: Schema.String });
+const ListQuery = Schema.Struct({
+  limit: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(25)),
+  ),
+  sort: Schema.String,
+});
 
 const listThings = Request.get("https://api.example.test/things").pipe(
-  Request.setHeader("authorization", "Bearer token"),
-  Request.setQuery("limit", "25"),
-  Request.headers(Schema.Struct({ ...ApiHeaders, "x-trace": Schema.String })),
-  Request.query(Paging),
-  Request.query(Sorting),
+  Request.headers(ListHeaders),
+  Request.query(ListQuery),
 );
-const listInput = { headers: { "x-trace": "t1" }, query: { sort: "name" } };
+const listInput = {
+  headers: { authorization: "Bearer token", "x-trace": "t1" },
+  query: { sort: "name" },
+};
 // ?limit=25&sort=name, with authorization and x-trace
 
-const firstFive = listThings.pipe(Request.setQuery("limit", "5")); // Allowed, and checked
-const noLimit = listThings.pipe(Request.removeQuery("limit")); // Allowed
-const stray = listThings.pipe(Request.setQuery("fields", "id")); // InvalidRequest: no schema allows it
+// InvalidRequest: a schema states the query group, so it holds no raw values.
+const stray = listThings.pipe(Request.setQuery("fields", "id"));
 // #endregion shape
-const urlOfList = async (request: typeof listThings) =>
-  (await Effect.runPromise(Request.compile(request, listInput))).request.url;
+const listed = await Effect.runPromise(Request.compile(listThings, listInput));
 assert.equal(
-  await urlOfList(listThings),
+  listed.request.url,
   "https://api.example.test/things?limit=25&sort=name",
 );
-assert.equal(
-  await urlOfList(firstFive),
-  "https://api.example.test/things?limit=5&sort=name",
-);
-assert.equal(
-  await urlOfList(noLimit),
-  "https://api.example.test/things?sort=name",
-);
+assert.equal(listed.request.headers.authorization, "Bearer token");
+assert.equal(listed.request.headers["x-trace"], "t1");
 assert.equal(
   (await Effect.runPromise(Effect.flip(Request.compile(stray, listInput))))
     ._tag,
@@ -388,21 +391,20 @@ assert.equal(
 // #region unbind
 const listByOwner = listThings.pipe(
   Request.unbind("query"),
-  Request.removeQuery("limit"),
-  Request.query(Schema.Struct({ owner: Schema.String })),
+  Request.query(Schema.Struct({ ...ListQuery.fields, owner: Schema.String })),
 );
-// Input: { headers: { "x-trace": "t1" }, query: { owner: "ada" } }; URL query: ?owner=ada
+// Query input: { sort: "name", owner: "ada" }; URL query: ?limit=25&sort=name&owner=ada
 // #endregion unbind
 assert.equal(
   (
     await Effect.runPromise(
       Request.compile(listByOwner, {
-        headers: { "x-trace": "t1" },
-        query: { owner: "ada" },
+        headers: listInput.headers,
+        query: { sort: "name", owner: "ada" },
       }),
     )
   ).request.url,
-  "https://api.example.test/things?owner=ada",
+  "https://api.example.test/things?limit=25&sort=name&owner=ada",
 );
 
 // #region fixed-value

@@ -144,15 +144,15 @@ const list = Request.get("/things").pipe(
 const prepared = Request.compile(list, {}); // URL: /things
 ```
 
-The binding reads an absent or `undefined` group as `{}` and still validates it. Constructor
-defaults run, and a refinement can still reject the empty object. `null` and other explicit values
-are validated as supplied. With `exactOptionalPropertyTypes`, passing `query: undefined` or
-`headers: undefined` explicitly still has to fit the schema's input.
+The binding reads an omitted group as `{}` and passes it through the schema, so constructor defaults
+run and a refinement can still reject the empty object. A group that is present goes to the schema
+as given, `undefined` and `null` included: `query: undefined` fits only a schema that accepts
+`undefined`. Without `exactOptionalPropertyTypes`, TypeScript lets an explicit `undefined` through
+where the group may be left out, and the schema then refuses it.
 
-A union permits omission when one member accepts `{}`; stacked schemas permit it only when each
-binding does. A raw default does not satisfy a required input field. `Request.mapInput` keeps the
-argument its function declares, and path and body bindings keep their input keys. An operation with
-only omittable groups takes `execute({})`; the input object is still required.
+A union permits omission when one member accepts `{}`. `Request.mapInput` keeps the argument its
+function declares, and path and body bindings keep their input keys. An operation with only
+omittable groups takes `execute({})`; the input object is still required.
 
 | Binding                          | Input property | What it produces                                     |
 | -------------------------------- | -------------- | ---------------------------------------------------- |
@@ -354,174 +354,118 @@ value's shape, and `Schema.String.check` with `Schema.isPattern` does the same f
 
 ### A schema has two sides
 
-A schema's decoded side is what your application works with, and its encoded side is what goes on
-the wire. A schema-backed input takes either side, and the request always carries what the schema
-writes. Under the decoded names, each field's value can be on either side:
+A schema's application form is the value your application works with, which is what its
+constructor takes. Its wire form is the encoded value that goes on the wire. A schema-backed input
+takes one whole value in either form. The library passes it through the schema once, and the
+request carries what the schema writes:
 
 <<< ../../examples/modules/request.ts#two-sides
 
 This applies to `Request.path`, `Request.query`, `Request.headers`, `Body.jsonSchema` and
 `Body.encodeSchema`. For this schema:
 
-| The caller gives                               | Read as                     | The request carries                |
-| ---------------------------------------------- | --------------------------- | ---------------------------------- |
-| `{ from: date, limit: 5 }`                     | Decoded                     | `from=2026-11-07T12…&limit=5`      |
-| `{ from: "2026-11-07T12:00:00Z", limit: "5" }` | Encoded, and decoded first  | The same                           |
-| `{ from: date, limit: "5" }`                   | Decoded names, values mixed | The same                           |
-| `{ from: date, limit: "05" }`                  | Decoded names, values mixed | `limit=5`, as the schema writes it |
-| `{ from: date, limit: "many" }`                | Neither                     | `SchemaError`, before dispatch     |
-| `{ from: date, limit: true }`                  | Neither                     | A compile error                    |
+| The caller gives                                      | Read as                       | The request carries                         |
+| ----------------------------------------------------- | ----------------------------- | ------------------------------------------- |
+| `{ from: date, limit: 5 }`                            | Application form              | `from=2026-11-07T12…&limit=5`               |
+| `{ from: "2026-11-07T12:00:00.000Z", limit: "5" }`    | Wire form, decoded first      | The same                                    |
+| `{ from: "2026-11-07T12:00:00.000Z", limit: "05" }`   | Wire form, decoded first      | `limit=5`, as the schema writes it          |
+| `{ from: "2026-11-07T12:00:00.000Z", limit: "many" }` | Neither                       | `SchemaError`, before dispatch              |
+| `{ from: date, limit: "5" }`                          | Neither: the forms are mixed  | A compile error, and `SchemaError` at run time |
+| `{ from: date, limit: 5, page: 2 }`                   | Neither: `page` is not stated | `SchemaError` under the strict default      |
 
-The decoded side is what the schema's constructor takes. A plain object works for a `Schema.Class`,
-and a field with a constructor default can be left out. Preparation tries the decoded side first,
-then the decoder as a whole, then, for an object that is not a list, the decoder field by field, and
-reports the decoded side's error if all fail. The type of such an input is `Request.Input<S>`.
-
-The type keeps whole constructor and encoded shapes, including nested aliases. Mixing by field is
-one level deep in the type. A helper that accepts `Request.Input` must handle both sides, or declare
-a decoded-only argument explicitly. The [input reference](../schema-input.md) owns the complete
-reading order, preservation rules and their limits.
+A plain object works for a `Schema.Class`, and a field with a constructor default can be left out.
+Preparation reads the value as the application form with the schema's constructor, otherwise decodes
+it as the wire form, then encodes the result. A value that fits neither form fails with both
+reasons, the application form's first. The type of such an input is `Request.Input<S>`: the
+constructor's input or the encoded type, each whole. A helper that accepts `Request.Input` must
+handle both forms, or declare one of them explicitly.
 
 #### What the library promises
 
-On plain data, visible caller fields are kept or the request is refused, and [a default never takes
-a supplied field's place](../schema-input.md#constructor-default-validation). A key the schema does
-not state is left out, and opaque contents retain their schema's own reading. The [active limits and
-recovery](../schema-input.md#active-limits-and-recovery) list what preparation cannot see, with the
-reason; use validated decoded input or bind a specific union member there.
+The library reads a value as plain Effect does: it calls the schema's `makeEffect`, otherwise
+`Schema.decodeUnknownEffect`, with the same options, and sends what encoding writes. Tests compare
+each group and body binding with those calls. It does not take a value apart, repair it, or compare
+what the schema writes with what was given. Its own refusals sit around the schema: [a group that
+has more than one schema or raw values beside one](#a-schema-states-the-shape-of-its-group), and the
+representation checks of writers such as `Body.json`.
+
+Effect's parse options are yours to choose, and **the default refuses a key the schema does not
+state**, where Effect's own default leaves the key out. [Parse
+options](../schema-input.md#parse-options) shows how to provide others. What Effect does with a
+value is Effect's behaviour; [Limits](../limits.md#effect-behaviour-the-library-does-not-correct)
+lists the cases that surprise, with their reports.
 
 #### When both sides share a type
 
-A value fitting the decoded side is read as decoded. A text-to-text schema therefore encodes already
-encoded text again; whole encoded group reading can change that interpretation.
+A value that fits the application form is read as the application form. A text-to-text schema
+therefore encodes already encoded text again:
 
 <<< ../../examples/modules/request.ts#same-type
 
 #### When the two sides state different names
 
-A value takes its names from one side. Renamed fields accept complete encoded shapes, and under the
-decoded names each value can still be on either side. Once a renamed field appears under its wire
-name, the whole object is read as encoded, so every field, with everything inside it, must then be
-encoded. With `limit` written as `page_size` and both fields from `Schema.FiniteFromString`:
+A value takes its names and its values from one form. With `limit` written as `page_size` and both
+fields from `Schema.FiniteFromString`, in a JSON body:
 
-| The caller gives                         | The request carries or fails with                                                                 |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `{ limit: 5, count: "3" }`               | `{"page_size":"5","count":"3"}`                                                                   |
-| `{ page_size: "5", count: "3" }`         | The same                                                                                          |
-| `{ page_size: "5", count: 3 }`           | `Missing key at ["limit"]`                                                                        |
-| `{ limit: 5, page_size: "5", count: 3 }` | `This field is given under both "limit" and "page_size"; give it under one name at ["page_size"]` |
+| The caller gives                         | The request carries, or the refusal's reasons                                     |
+| ---------------------------------------- | --------------------------------------------------------------------------------- |
+| `{ limit: 5, count: 3 }`                 | `{"page_size":"5","count":"3"}`                                                   |
+| `{ page_size: "5", count: "3" }`         | The same                                                                          |
+| `{ limit: 5, count: "3" }`               | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`   |
+| `{ page_size: "5", count: 3 }`           | `Expected no excess property at ["page_size"]`, then `Expected string at ["count"]` |
+| `{ limit: 5, page_size: "5", count: 3 }` | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`         |
 
-Supplying both names of one field refuses, even where the two agree. A value under a wire name that
-the encoded side refuses reports differently by field. With required fields,
-`{ page_size: "many", count: "3" }` fails with `Missing key at ["limit"]`, naming the decoded name
-the caller did not use: the value fits neither side, and the decoded side's error is reported. With
-an optional field, it fails with
-`The schema cannot keep this field with the rest of the value at ["page_size"]`. The items of a list
-share one side as well. The [input reference](../schema-input.md#what-will-be-sent) gives more
-cases, and [Preservation and selection](../schema-input.md#preservation-and-selection) explains
-strict reading.
+Each form reports its first issue, unless the parse options set `errors: "all"`. When a renamed
+field's wire value fails to decode, Effect names the decoded key: `{ page_size: "many", count: "3" }`
+reports `Expected a finite number at ["limit"]` for the wire form
+([Effect#11343](https://github.com/Effect-TS/effect/issues/11343)).
 
 #### Under a union
 
-A member that keeps all visible fields is preferred to one that strips a stated field. Unstated keys
-can still be stripped, and literal tags can rule members out. A union that cannot keep the fields
-together refuses the request. [Preservation and
-selection](../schema-input.md#preservation-and-selection) explains opaque boundaries and literal-tag
-rules.
+Effect chooses a union's member: it tries the members in order, and the first that accepts the
+value writes the request. Under the strict default, a member that does not state one of the caller's
+keys refuses the value, so a later member that states it takes it instead. A member that takes
+anything, such as `Schema.Void`, takes what the others refuse. With
+`{ onExcessProperty: "ignore" }`, the first member that fits keeps only its own fields. Put the most
+specific member first, or bind the member you mean.
 
 ### A schema states the shape of its group
 
-Once any schema is bound to query or headers, every declared field must be a name some schema
-allows. A raw value under an allowed name is a default: the schema validates it, and what the schema
-writes replaces it. A raw name outside the shape or a later edit of an always-written field fails
-with `Request.InvalidRequest` before dispatch.
+A query or header group has at most one schema, and once a schema states the group, every value in
+it comes through that schema's input. A second `Request.query` or `Request.headers` for the group,
+or a raw value in it from `Request.setQuery`, `Request.setHeader`, `Request.appendQuery` or the
+constructor's URL, fails with `Request.InvalidRequest` before dispatch. The message names the group
+and the fields, never their values.
 
 <<< ../../examples/modules/request.ts#shape
 
-A default and the caller's fields must fit together. For example, a shared `?page=1` under a union
-of `{ page, size? }` and `{ cursor }` refuses `{ cursor }`; remove `page` in a variant when using
-the cursor. Omission of an optional field retains its raw default.
+Build a group's schema from shared parts the way Effect composes schemas: spread a struct's
+`fields` into each struct that needs them, as `ListHeaders` does with `ApiHeaders`. A value most
+requests carry is a constructor default, as `limit` is here, which the caller may still replace. A
+record or `Schema.StructWithRest` states any name, and still checks each value.
 
-The [group reference](../schema-groups.md) owns the precise raw-edit, required-field, date-text
-conversion and generated-default rules. It also records limits where nonempty transformed groups can
-still replace a raw edit without refusal. Choose such values through input or `Request.mapInput`.
 The check sees declarations, not native edits in `Request.mapEffect` or client middleware.
-
-#### Stack schemas
-
-A second `Request.query` or `Request.headers` adds its fields, and together the schemas state the
-shape, so each can be a reusable transform. That also gives a variant its way to add to a typed
-group: stack a small schema, then set the value.
-
-```ts
-import { Schema } from "effect";
-import { Request } from "viell-effect-schema-http";
-
-const paged = Request.get("https://api.example.test/things").pipe(
-  Request.query(Schema.Struct({ page: Schema.FiniteFromString })),
-);
-const withFields = paged.pipe(
-  Request.query(Schema.Struct({ fields: Schema.optional(Schema.String) })),
-  Request.setQuery("fields", "id,name"),
-);
-// Input: { query: { page: 1 } }; URL query: ?page=1&fields=id%2Cname
-```
-
-Typing part of a raw group takes the same care. Binding a schema for `cursor` onto a request with a
-raw `?page=1&limit=25` is refused until a schema also allows `page` and `limit`, or they are
-removed.
-
-Where several schemas allow the same name, keep it in a shared constant rather than restating it.
-`ApiHeaders` above is one: a plain object of fields, not a schema, spread into each `Schema.Struct`
-that allows them. A record or `Schema.StructWithRest` allows any name, and still checks each value.
-Callers can then pass any name as well.
-
-An open schema, such as a record, sees every field of the input, so its value type has to accept the
-other schemas' fields.
-
-#### Recover a stacked union's choice
-
-A top-level anyOf union of closed struct members can recover when its initial selection would refuse
-fields another selection could keep with its siblings. Under `Union([{ b }, { a, c }])` stacked with
-`{ b }`, input `{ a, b, c }` can now use `{ a, c }` for the union and leave `b` with the binding
-that actually took it. See the [executable 0.6
-example](../release-notes/0.6.md#let-another-binding-hold-its-fields).
-
-Annotations, including titles and unfamiliar metadata, stay with the union. Since `0.6.2`, their
-presence alone no longer prevents recovery. The [annotated
-example](../release-notes/0.6.md#since-0-6-2-keep-annotations-during-union-recovery) uses the same
-stacked bindings.
-
-Only a normal group-level field refusal enters recovery. Each attempt retains the whole union and
-original full input, so decoded input still precedes whole and fieldwise decoding. A successful
-replacement must keep every original loss obligation covered and cannot withdraw a name already
-certified to an earlier check. Merely allowing a name is insufficient.
-
-These attempts can repeat defaults, checks and transformations, require their services, or fail.
-Calls whose fields were already kept follow their original path. Union-parent checks,
-context/defaults or encoding, member group transformations, open/iterable representation, nested
-losses and joint backtracking remain outside this bounded recovery. Bind the intended member or put
-it first when a definition needs a specific choice while retaining its other constraints.
 
 #### Start again with unbind
 
-`Request.unbind(group)` removes that group's earlier bindings, their input type and the shape they
-state. It takes `"path"`, `"query"`, `"headers"` or `"body"`. Replacing a binding is `unbind`
-followed by a new one:
+`Request.unbind(group)` removes that group's earlier binding, its input type and the shape it
+states. It takes `"path"`, `"query"`, `"headers"` or `"body"`. Replacing a binding, or adding to a
+typed group in a variant, is `unbind` followed by a new binding, here one built from the old
+schema's fields:
 
 <<< ../../examples/modules/request.ts#unbind
 
-Raw values stay, and go out unchecked until a new schema states a shape. After `Request.mapInput`,
-the binding is skipped, but the mapped input keeps whatever the mapping requires, and a request's
-error and service types keep what a removed binding added. For a path, see [Change a path in a
-variant](#change-a-path-in-a-variant).
+Raw values stay, and go out unchecked while no schema states the group; a schema bound afterwards
+refuses them, so remove them first. After `Request.mapInput`, the binding is skipped, but the mapped
+input keeps whatever the mapping requires, and a request's error and service types keep what a
+removed binding added. For a path, see [Change a path in a variant](#change-a-path-in-a-variant).
 
 #### Keep a value away from callers
 
-Allowing a name also offers it to callers: the `authorization` field above lets a caller replace the
-shared token. To keep a value out of the caller's hands, fix it with `Request.mapInput`, so the
-field never reaches the input type, or supply it in `transformClient` or a client layer, so it is
-not on the request description at all.
+A field a schema states is the caller's to give: the `authorization` field above, and the `limit`
+default, are offered to every caller. To keep a value out of the caller's hands, fix it with
+`Request.mapInput`, so the field never reaches the input type, or supply it in `transformClient` or
+a client layer, so it is not on the request description at all.
 
 `Request.mapInput` returns the request's whole input, and `Request.InputOf` names it:
 

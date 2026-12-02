@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+// #region imports
+import { Effect, Schema } from "effect";
+import { Body, Request } from "viell-effect-schema-http";
+// #endregion imports
+
+const jsonText = (compiled: Request.Compiled) => {
+  const body = compiled.request.body;
+  if (body._tag !== "Uint8Array") throw new Error("Expected JSON");
+  return new TextDecoder().decode(body.body);
+};
+const failure = async <E>(pending: Effect.Effect<Request.Compiled, E>) =>
+  String(await Effect.runPromise(Effect.flip(pending)));
+
+// #region strict
+const Person = Schema.Struct({
+  name: Schema.String,
+  age: Schema.FiniteFromString,
+});
+const createPerson = Request.post("/people").pipe(
+  Request.body(Body.jsonSchema(Person)),
+);
+const withTypo = { name: "Ada", age: 36, nmae: "Ada" };
+
+// Refused before dispatch: SchemaError naming ["nmae"].
+const strict = Request.compile(createPerson, { body: withTypo as never });
+
+// Effect's own default leaves the key out: {"name":"Ada","age":"36"}.
+const lenient = Request.compile(createPerson, {
+  body: withTypo as never,
+}).pipe(
+  Effect.provideService(Request.ParseOptions, { onExcessProperty: "ignore" }),
+);
+// #endregion strict
+assert.match(await failure(strict), /\["nmae"\]/);
+assert.equal(
+  jsonText(await Effect.runPromise(lenient)),
+  '{"name":"Ada","age":"36"}',
+);
+
+// #region forms
+// Either whole form works, and the schema writes the same body.
+const application = Request.compile(createPerson, {
+  body: { name: "Ada", age: 36 },
+});
+const wire = Request.compile(createPerson, {
+  body: { name: "Ada", age: "36" },
+});
+
+const Pair = Schema.Struct({
+  low: Schema.FiniteFromString,
+  high: Schema.FiniteFromString,
+});
+// One field in each form fits neither form, so it is refused.
+const mixed = Request.compile(
+  Request.post("/ranges").pipe(Request.body(Body.jsonSchema(Pair))),
+  { body: { low: 1, high: "2" } as never },
+);
+// #endregion forms
+for (const pending of [application, wire])
+  assert.equal(
+    jsonText(await Effect.runPromise(pending)),
+    '{"name":"Ada","age":"36"}',
+  );
+assert.match(await failure(mixed), /SchemaError/);
+
+// #region one-schema
+const Paging = Schema.Struct({ page: Schema.FiniteFromString });
+const Sorting = Schema.Struct({ sort: Schema.String });
+const listThings = Request.get("/things").pipe(Request.query(Paging));
+
+// Refused: a second schema for the same group is an InvalidRequest.
+const stacked = listThings.pipe(Request.query(Sorting));
+
+// Compose the fields into one schema instead...
+const both = Request.get("/things").pipe(
+  Request.query(Schema.Struct({ ...Paging.fields, ...Sorting.fields })),
+);
+// ...or replace the group's schema at the call site.
+const sortedOnly = listThings.pipe(
+  Request.unbind("query"),
+  Request.query(Sorting),
+);
+// #endregion one-schema
+assert.match(
+  await failure(
+    Request.compile(stacked, { query: { page: 2, sort: "name" } } as never),
+  ),
+  /The query group has 2 schemas/,
+);
+assert.equal(
+  (
+    await Effect.runPromise(
+      Request.compile(both, { query: { page: 2, sort: "name" } }),
+    )
+  ).request.url,
+  "/things?page=2&sort=name",
+);
+assert.equal(
+  (
+    await Effect.runPromise(
+      Request.compile(sortedOnly, { query: { sort: "name" } }),
+    )
+  ).request.url,
+  "/things?sort=name",
+);
+
+// #region raw-beside
+const Operation = Schema.Struct({ op: Schema.String });
+
+// Refused: the constructor's `?wsdl` is a raw value in a group a schema states.
+const before = Request.get("https://soap.test/service?wsdl").pipe(
+  Request.query(Operation),
+);
+
+// State the flag in the schema; a constructor default keeps it out of the input.
+const after = Request.get("https://soap.test/service").pipe(
+  Request.query(
+    Schema.Struct({
+      wsdl: Schema.Null.pipe(
+        Schema.withConstructorDefault(Effect.succeed(null)),
+      ),
+      ...Operation.fields,
+    }),
+  ),
+);
+// #endregion raw-beside
+assert.match(
+  await failure(Request.compile(before, { query: { op: "describe" } })),
+  /cannot also hold raw values: "wsdl"/,
+);
+assert.equal(
+  (
+    await Effect.runPromise(
+      Request.compile(after, { query: { op: "describe" } }),
+    )
+  ).request.url,
+  "https://soap.test/service?wsdl&op=describe",
+);
+
+// #region omitted-group
+const Optional = Schema.Struct({ limit: Schema.optionalKey(Schema.String) });
+const optionalQuery = Request.get("/things").pipe(Request.query(Optional));
+
+// An omitted group is read as {}: /things.
+const omitted = Request.compile(optionalQuery, {});
+
+// An explicit undefined goes to the schema, which refuses it here.
+const undefinedGroup = Request.compile(optionalQuery, {
+  query: undefined,
+} as never);
+// #endregion omitted-group
+assert.equal((await Effect.runPromise(omitted)).request.url, "/things");
+assert.match(await failure(undefinedGroup), /Expected object/);
+
+// #region json-writer
+const Anything = Schema.Struct({ value: Schema.Any });
+
+// Body.jsonSchema writes what Effect's JSON writer writes: {"value":null}.
+const effectWriter = Request.compile(
+  Request.post("/things").pipe(Request.body(Body.jsonSchema(Anything))),
+  { body: { value: Number.NaN } },
+);
+
+// Body.json keeps its own checks, so this is an HttpBodyError naming $["value"].
+const checkedWriter = Request.compile(
+  Request.post("/things").pipe(
+    Request.body(Body.json.pipe(Body.encodeSchema(Anything))),
+  ),
+  { body: { value: Number.NaN } },
+);
+// #endregion json-writer
+assert.equal(jsonText(await Effect.runPromise(effectWriter)), '{"value":null}');
+assert.match(await failure(checkedWriter), /\$\["value"\] must be a finite/);
