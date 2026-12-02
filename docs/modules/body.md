@@ -75,11 +75,11 @@ in front of `Body.urlEncoded`:
 
 <<< ../../examples/modules/body.ts#url-encoded
 
-`Body.urlEncoded` writes text, numbers, bigints and booleans, or redacted ones, as their text. A
-list writes repeated names and a nested record bracket names, as `UrlParams.fromInput` reads them. A
-value that reading would drop or write as something else, such as `null` or a `Date`, and a
-malformed pair fail with `HttpBodyError` naming the field. This route suits a schema whose fields
-are not all text.
+`Body.urlEncoded` writes text, numbers, bigints and booleans, or redacted ones, as their text, and
+leaves out `undefined`. A list of those writes repeated names and a nested record bracket names, as
+`UrlParams.fromInput` reads them. A value that reading would drop or write as something else, such
+as `null`, a `Date` or a list of records, and a malformed pair fail with `HttpBodyError` naming the
+field. This route suits a schema whose fields are not all text.
 
 For a multipart form, put Effect's form link in front of `Body.formData`, as
 `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's links write what
@@ -87,13 +87,16 @@ the inner schema encodes, with bracket names for nested values, such as `nested[
 `items[0][name]`, and repeated names for a field that holds a list of text. An empty list or record
 writes no entries. A form link's wire form is the prepared `FormData` or `URLSearchParams` itself,
 so give the inner schema's application value or a prepared form, not a record of its encoded fields.
+A prepared form is read as the application value when the inner schema takes it as one, as a struct
+whose fields are all optional can, and then sends only the fields that struct reads from it
+([Limits](../limits.md#effect-behaviour-the-library-does-not-correct)).
 
 ::: warning A form link leaves out what it cannot write
 `Schema.fromFormData` writes text, files and blobs. `Schema.fromURLSearchParams` writes only text,
 so it leaves out a file too. A number, a boolean or `null` is left out with no error, and another
 object is written only by its enumerable string-keyed fields, so a `Date` or a `Redacted` usually
-writes nothing. A value that leads back to itself, or a getter among those fields that throws, makes
-the encoding die when the schema passes it on as it is, as `Schema.Any` does.
+writes nothing. A value that leads back to itself through those fields, or a getter among them that
+throws, makes the encoding die when the schema passes it on as it is, as `Schema.Any` does.
 [Limits](../limits.md#effect-behaviour-the-library-does-not-correct) describes Effect's flattener in
 full. Give each field that is not text a text codec in the schema, such as
 `Schema.NumberFromString`.
@@ -108,8 +111,8 @@ built for a declaration such as `Schema.instanceOf(File)`. A URL-encoded form ca
 :::
 
 A prepared `FormData` can go directly to `Body.formData`, including one from another realm or
-implementation, such as the `undici` package used with its own `fetch`. Anything that is not a form
-fails with `HttpBodyError`.
+implementation, such as the `undici` package used with its own `fetch`. A value that does not look
+like a form fails with `HttpBodyError`.
 
 ### Map decoded values
 

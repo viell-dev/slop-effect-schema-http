@@ -13,14 +13,15 @@ breaking change with a checked migration.
   field, merges it with raw values, compares what the schema writes with what was given, or recovers
   another union member. The kept-or-refused rules that 0.6 to 0.20 built are withdrawn, with their
   refusals and messages; a value that fits neither form fails with Effect's own messages for both
-  forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
-  type, each whole, so TypeScript refuses many mixed values. Preparation refuses any value that fits
-  neither form, including some that compile, such as `{ limit: 5, page_size: "5" }` for a `limit`
-  field renamed `page_size`, under the strict default. A constructor default fills only the
-  application form, so a wire-form value that leaves out such a field is `Missing key`. A struct
-  whose fields are all optional reads a built-in, such as a `Date`, a prepared `FormData` or a
-  prepared `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused
-  it. Under `Schema.Struct({})`, such a prepared form goes out empty, where 0.20.1 sent its entries.
+  forms, the application form's first, or one message when they are the same. `Request.Input<S>` is
+  the constructor's input or the encoded type, each whole, so TypeScript refuses many mixed values.
+  Preparation refuses any value that fits neither form, including some that compile, such as
+  `{ limit: 5, page_size: "5" }` for a `limit` field renamed `page_size`, under the strict default.
+  A constructor default fills only the application form, so a wire-form value that leaves out such a
+  field is `Missing key` when the wire form requires it. A struct whose fields are all optional
+  reads a built-in that has none of them, such as a `Date`, a prepared `FormData` or a prepared
+  `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused it. Under
+  `Schema.Struct({})`, such a prepared form goes out empty, where 0.20.1 sent its entries.
 - **Breaking:** remove the records the withdrawn checking kept from the low-level extension types:
   `Request.Shape`, `Request.Taken`, `Declaration.queryShapes`, `Declaration.headerShapes`,
   `Declaration.conflicts`, `Draft.declaredQuery`, `Draft.takenQuery`, `Draft.takenHeaders` and
@@ -62,13 +63,14 @@ breaking change with a checked migration.
   `Schema.toCodecStringTree` adds one to each field whose type has a text encoding, in a form
   without files; it leaves a field such as `Schema.Any` as it is and writes a `Schema.File` as text
   entries ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). A value that leads
-  back to itself through an array's positions or another object's enumerable own fields makes the
-  encoding die with Effect's `RangeError` when the inner schema hands that part on, as
-  `Schema.Struct({})` and `Schema.ObjectKeyword` do, where 0.20.1 failed with an `HttpBodyError`.
-  The direct `Body.formData` and `Body.urlEncoded` encoders keep their checks. A form link's wire
-  form is the prepared `FormData` or `URLSearchParams`, so a record of the inner schema's encoded
-  fields, such as `{ count: "1" }` for a `Schema.FiniteFromString` field, fits neither form and is
-  refused, where 0.20.1 sent it; give the application value or a prepared form.
+  back to itself through an array's positions or another object's enumerable string-keyed fields
+  makes the encoding die with Effect's `RangeError` when the inner schema hands that part on, as
+  `Schema.Struct({})` and `Schema.ObjectKeyword` do, where 0.20.1 failed with an `HttpBodyError` for
+  a plain object that refers to itself. The direct `Body.formData` and `Body.urlEncoded` encoders
+  keep their checks. A form link's wire form is the prepared `FormData` or `URLSearchParams`, so a
+  record of the inner schema's encoded fields, such as `{ count: "1" }` for a
+  `Schema.FiniteFromString` field, fits neither form and is refused, where 0.20.1 sent it; give the
+  application value or a prepared form.
 - Document the Effect behaviour the library does not correct in
   [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
   each case with its issue, and report the ones that look like defects in Effect:
