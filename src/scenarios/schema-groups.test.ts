@@ -1,5 +1,7 @@
 /**
- * EXT-17: schema-backed groups against a service that acts on them, in both lanes.
+ * EXT-17: schema-backed groups against a service that acts on them, in both lanes. Under #418 a
+ * group takes one schema or raw values, never both, so a raw value beside a schema is refused
+ * before dispatch, and a value the caller gives goes through the schema whole.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
@@ -16,18 +18,18 @@ const listed = Response.status(200, Response.tag("Listed", Body.json)).pipe(
   Response.orElse(Response.status(401, Response.tag("Refused", Body.json))),
 );
 
-const OptionalCredential = Schema.Struct({
+const DefaultCredential = Schema.Struct({
   Authorization: Schema.String.pipe(
     Schema.withConstructorDefault(Effect.succeed(`Bearer ${token}`)),
   ),
 });
 
-/** One place sets the credential for every request, and the schema allows that name. */
+/** One schema states the credential for every request, as a default the caller may replace. */
 const tasks = (origin: string) =>
-  Request.get(`${origin}/v2/tasks`).pipe(Request.headers(OptionalCredential));
+  Request.get(`${origin}/v2/tasks`).pipe(Request.headers(DefaultCredential));
 
 const Page = Schema.Struct({ page: Schema.FiniteFromString });
-const OptionalPage = Schema.Struct({
+const DefaultPage = Schema.Struct({
   page: Schema.FiniteFromString.pipe(
     Schema.withConstructorDefault(Effect.succeed(2)),
   ),
@@ -35,9 +37,9 @@ const OptionalPage = Schema.Struct({
 
 const customers = Response.status(200, Body.json);
 
-describe(`raw values and schemas at a real service (${lane.name})`, () => {
+describe(`schema-backed groups at a real service (${lane.name})`, () => {
   it.live(
-    "[EXT-17a] a shared Authorization default under an optional header reaches the service, and a caller's value replaces it",
+    "[EXT-17a] a shared Authorization constructor default reaches the service, and a caller's value replaces it",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
@@ -61,7 +63,7 @@ describe(`raw values and schemas at a real service (${lane.name})`, () => {
   );
 
   it.live(
-    "[EXT-17b] a raw header no schema allows is refused before anything is sent, by its name and never its value",
+    "[EXT-17b] a raw header beside the header schema is refused before anything is sent, by its name and never its value",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
@@ -79,7 +81,7 @@ describe(`raw values and schemas at a real service (${lane.name})`, () => {
   );
 
   it.live(
-    "[EXT-17b] a query entry written in the constructor that no schema allows is refused before anything is sent",
+    "[EXT-17b] a query entry written in the constructor beside a query schema is refused before anything is sent",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
@@ -130,7 +132,7 @@ describe(`raw values and schemas at a real service (${lane.name})`, () => {
         const backend = yield* start();
         yield* Operation.make(
           Request.get(`${backend.origin}/v1/customers`).pipe(
-            Request.query(OptionalPage),
+            Request.query(DefaultPage),
           ),
           customers,
         )

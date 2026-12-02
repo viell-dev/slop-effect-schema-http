@@ -1,5 +1,5 @@
 /**
- * EXT-13, EXT-14h and EXT-14i: the declarations of `header-declarations.node.test.ts` through
+ * EXT-13 and EXT-14h to EXT-14j: the declarations of `header-declarations.node.test.ts` through
  * `fetch`, in both lanes; the letters match EXT-12. A platform refuses or adds some of these, so each test
  * states what the client received as well as what arrived: the two differ only by what the platform
  * did.
@@ -463,6 +463,17 @@ describe(`the spelling of a header name through fetch (${lane.name})`, () => {
             expect(names).toContain(line.split(":")[0]!.toLowerCase());
         }),
     );
+
+  it.live(
+    "[EXT-14j] a query name compares with case, so setting two spellings sends two entries",
+    () =>
+      Effect.gen(function* () {
+        const { entry } = yield* delivered(spelling.j);
+        expect(entry.method).toBe("GET");
+        expect(entry.target).toBe("/shape?page_size=25&PAGE_SIZE=50");
+        expect(bodyText(entry)).toBe("");
+      }),
+  );
 });
 
 /** The code of the Node error behind a failed `fetch`, kept as the `TypeError`'s cause. */

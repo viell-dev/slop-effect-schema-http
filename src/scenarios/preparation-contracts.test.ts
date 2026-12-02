@@ -1,5 +1,7 @@
 /**
- * EXT-32: candidate request preparation over real sockets in both lanes. The business service's
+ * EXT-32: how schema-backed query and header groups are prepared under #418, over real sockets in
+ * both lanes. An omitted group goes through its schema as `{}`, a group takes one schema or raw
+ * values but never both, and a group's value goes through its schema whole. The business service's
  * documented customer list reads page/per_page/name and always answers JSON. Seeded customers
  * supply the response controls.
  * Service documentation: services/business.md
@@ -107,7 +109,7 @@ const defaultsAt = (origin: string) =>
     Request.headers(ConstructorHeaders),
   );
 
-describe(`candidate preparation contracts (${lane.name})`, () => {
+describe(`schema-backed group preparation (${lane.name})`, () => {
   it.live(
     "[EXT-32a] omitted groups reach the customer list and explicitly undefined groups fail",
     () =>
@@ -218,6 +220,73 @@ describe(`candidate preparation contracts (${lane.name})`, () => {
   );
 
   it.live(
+    "[EXT-32b] a second query schema on one group is refused before dispatch, and unbind lets a variant bind another",
+    () =>
+      Effect.gen(function* () {
+        const stacked = yield* refused(
+          (origin) =>
+            at(origin).pipe(
+              Request.query(OptionalQuery),
+              Request.query(ConstructorQuery),
+            ),
+          {},
+        );
+        expect(stacked.error).toBeInstanceOf(Request.InvalidRequest);
+        expect(stacked.error.message).toContain(
+          "The query group has 2 schemas, and one schema states a group",
+        );
+        expect(stacked.ledger).toEqual([]);
+        const replaced = yield* sent(
+          (origin) =>
+            at(origin).pipe(
+              Request.query(OptionalQuery),
+              Request.unbind("query"),
+              Request.query(ConstructorQuery),
+            ),
+          {},
+        );
+        expect(names(replaced.value)).toEqual(["Wire Works"]);
+        expectWire(replaced.ledger, "/v1/customers?per_page=1");
+      }),
+  );
+
+  it.live(
+    "[EXT-32b] a second header schema on one group is refused before dispatch, and unbind lets a variant bind another",
+    () =>
+      Effect.gen(function* () {
+        const Trace = Schema.Struct({ "X-Trace": Schema.String });
+        const input = { headers: { "X-Trace": "trace-1" } };
+        const stacked = yield* refused(
+          (origin) =>
+            at(origin).pipe(
+              Request.headers(OptionalHeaders),
+              Request.headers(Trace),
+            ),
+          input,
+        );
+        expect(stacked.error).toBeInstanceOf(Request.InvalidRequest);
+        expect(stacked.error.message).toContain(
+          "The headers group has 2 schemas, and one schema states a group",
+        );
+        expect(stacked.ledger).toEqual([]);
+        const replaced = yield* sent(
+          (origin) =>
+            at(origin).pipe(
+              Request.headers(OptionalHeaders),
+              Request.unbind("headers"),
+              Request.headers(Trace),
+            ),
+          input,
+        );
+        expect(names(replaced.value)).toEqual(["Wire Works", "Cedar Trading"]);
+        expectWire(replaced.ledger, "/v1/customers");
+        expect(headerValues(replaced.ledger[0]!.lines, "x-trace")).toEqual([
+          "trace-1",
+        ]);
+      }),
+  );
+
+  it.live(
     "[EXT-32b] raw removals leave constructor-generated query and header fields on the wire",
     () =>
       Effect.gen(function* () {
@@ -241,19 +310,21 @@ describe(`candidate preparation contracts (${lane.name})`, () => {
       }),
   );
 
-  it.live("[EXT-32b] wire fallback leaves out a constructor-only default", () =>
-    Effect.gen(function* () {
-      const WithPage = Schema.Struct({
-        ...ConstructorQuery.fields,
-        page: Schema.FiniteFromString,
-      });
-      const { value, ledger } = yield* sent(
-        (origin) => at(origin).pipe(Request.query(WithPage)),
-        { query: { page: "1" } },
-      );
-      expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
-      expectWire(ledger, "/v1/customers?page=1");
-    }),
+  it.live(
+    "[EXT-32b] a whole wire-form query leaves out a constructor-only default",
+    () =>
+      Effect.gen(function* () {
+        const WithPage = Schema.Struct({
+          ...ConstructorQuery.fields,
+          page: Schema.FiniteFromString,
+        });
+        const { value, ledger } = yield* sent(
+          (origin) => at(origin).pipe(Request.query(WithPage)),
+          { query: { page: "1" } },
+        );
+        expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
+        expectWire(ledger, "/v1/customers?page=1");
+      }),
   );
 
   it.live(

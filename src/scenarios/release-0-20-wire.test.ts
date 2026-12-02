@@ -50,7 +50,7 @@ const refuses = <S extends JsonSchema>(
   schema: S,
   input: unknown,
   path: string,
-  message?: string,
+  messages: string | ReadonlyArray<string> = [],
 ) =>
   Effect.gen(function* () {
     // Refusal cases exercise the public runtime boundary, including JS callers.
@@ -70,9 +70,8 @@ const refuses = <S extends JsonSchema>(
     expect(Schema.isSchemaError(error), String(error)).toBe(true);
     const diagnostic = error instanceof Error ? error.message : String(error);
     expect(diagnostic).toContain(path);
-    if (message !== undefined) {
+    for (const message of typeof messages === "string" ? [messages] : messages)
       expect(diagnostic.replace(/\r?\n\s+/g, " ")).toContain(message);
-    }
   });
 
 const Fields = Schema.Struct({ a: Schema.optionalKey(Schema.String) });
@@ -102,6 +101,21 @@ for (const [label, field] of [
       sends(Schema.Struct({ held: field }), { held }, '{"held":{"a":"keep"}}'),
     );
   }
+  // A struct reads an object only by its own fields, and a Date or a Map has none, so the
+  // all-optional struct reads `{}` and the request sends that, under the strict default too.
+  // Library Limits: #337, #360, #375 and #399.
+  it.live(
+    `[EXT-65] ${label} sends a Date or a Map as the fields it states, which are none`,
+    () =>
+      Effect.gen(function* () {
+        for (const held of [new Date(0), new Map([["a", "lost"]])])
+          yield* sends(
+            Schema.Struct({ held: field }),
+            { held } as never,
+            '{"held":{}}',
+          );
+      }),
+  );
 }
 
 const Mixed = Schema.Struct({ held: Held, count: Schema.FiniteFromString });
@@ -155,6 +169,8 @@ it.live(
       '["held"]["value"]["a"]',
     ),
 );
+// Under Any the wire side hands a native Option on unread, so the request sends the Option's own
+// JSON in place of its payload (#377, #383).
 for (const [label, payload] of [
   ["Any", Schema.Any],
   ["ObjectKeyword", Schema.ObjectKeyword],
@@ -188,9 +204,6 @@ const RenamedList = Schema.Struct({ group: Schema.Array(Holder) }).pipe(
   Schema.encodeKeys({ group: "wire_group" }),
 );
 
-// Beside the sibling given under its wire name, `Payload`'s optional fields could read the `None`
-// wrapper itself, so only the library's strict read takes the value. The refusal names the wrapper
-// with the library's own message, not that read's excess-property error at `wire_count`.
 const jsonPayload = '{"a":"a","b":"keep"}';
 it.live(
   "[EXT-68] the decoded name and the direct wire payload each send through a renamed field",
@@ -317,13 +330,13 @@ it.live(
 const RenamedLimit = Schema.Struct({ limit: Schema.FiniteFromString }).pipe(
   Schema.encodeKeys({ limit: "page_size" }),
 );
+// Neither form reads a field given under both names: the application form refuses the wire name
+// and the wire form the decoded one, and the error holds both reasons.
 it.live("[EXT-73] a conflicting alias names both spellings", () =>
-  refuses(
-    RenamedLimit,
-    { limit: 5, page_size: "6" },
-    '["page_size"]',
+  refuses(RenamedLimit, { limit: 5, page_size: "6" }, '["page_size"]', [
     'Expected no excess property at ["page_size"]',
-  ),
+    'Expected no excess property at ["limit"]',
+  ]),
 );
 it.live(
   "[EXT-73] an invalid decoded name reports its own validation error",

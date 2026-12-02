@@ -1,7 +1,8 @@
 /**
- * EXT-41: the bounded fieldwise encoded-alias refusal accepted under #170.
- * Consumer-authored from the public reports and the README's neutral echo contract.
- * No assertion here extends the repair to nested defaults or arbitrary mixed-alias preservation.
+ * EXT-41: whole application and wire forms for a renamed struct with a constructor default, first
+ * scoped under #170. Under #418 a value is read whole in one form: complete forms send the same
+ * bytes in query, headers, path and JSON, and a value that mixes the two forms is refused before
+ * dispatch. Consumer-authored from the public reports and the README's neutral echo contract.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";

@@ -1,7 +1,8 @@
 /**
- * Consumer-authored from the public accepted array/tuple subset and neutral echo contract:
+ * EXT-44: a renamed constructor-default field in lists and tuples, first scoped under #170:
  * https://github.com/viell-dev/slop-effect-schema-http/issues/170#issuecomment-6734230849
- * These are physical-wire checks of bounded constructor behavior, not general array recovery.
+ * Under #418 the whole value goes through the schema once. These pin the bytes on the wire and the
+ * refusals before dispatch, written from the public API and the neutral echo contract.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
@@ -47,7 +48,6 @@ const profiles = [
   "null prototype",
   "frozen",
   "hidden position",
-  "hidden alias",
 ] as const;
 type Profile = (typeof profiles)[number];
 // Fixtures contain only fresh own-data objects. This changes descriptors without invoking an
@@ -57,12 +57,7 @@ const profile = (value: unknown, shape: Profile): void => {
   for (const key of Reflect.ownKeys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)!;
     if ("value" in descriptor) profile(descriptor.value, shape);
-    if (
-      (shape === "hidden position" &&
-        Array.isArray(value) &&
-        key !== "length") ||
-      (shape === "hidden alias" && key === "page_size")
-    )
+    if (shape === "hidden position" && Array.isArray(value) && key !== "length")
       Object.defineProperty(value, key, { enumerable: false });
   }
   if (shape === "null prototype") Object.setPrototypeOf(value, null);
@@ -239,7 +234,6 @@ describe(`array constructor defaults (${lane.name})`, () => {
           expect(yield* backend.ledger).toHaveLength(6);
         }),
     );
-    const visibleAliases = profiles.filter((shape) => shape !== "hidden alias");
     for (const binding of ["path", "JSON"] as const) {
       it.live(
         `[EXT-44b] ${fixture.name} ${binding} refuses invalid stable aliases without dispatch`,
@@ -281,7 +275,7 @@ describe(`array constructor defaults (${lane.name})`, () => {
               binding === "path" ? undefined : expected,
             );
             const outcomes = [];
-            for (const shape of visibleAliases)
+            for (const shape of profiles)
               for (const invalid of ["many", null]) {
                 const input = fixture.input({ page_size: invalid });
                 profile(input, shape);
@@ -308,7 +302,7 @@ describe(`array constructor defaults (${lane.name})`, () => {
                   body: new TextDecoder().decode(entry.body),
                 })),
             }).toMatchObject({
-              outcomes: visibleAliases.flatMap((shape) =>
+              outcomes: profiles.flatMap((shape) =>
                 ["many", null].map((invalid) => ({
                   shape,
                   invalid,

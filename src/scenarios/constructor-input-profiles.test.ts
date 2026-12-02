@@ -455,7 +455,7 @@ describe(`constructor input profiles (${lane.name})`, () => {
         }),
     );
 
-    const gated = Schema.NullOr(
+    const NullableRoot = Schema.NullOr(
       Schema.Struct({
         limit: Schema.optionalKey(Schema.FiniteFromString).pipe(
           Schema.withConstructorDefault(Effect.succeed(25)),
@@ -465,11 +465,11 @@ describe(`constructor input profiles (${lane.name})`, () => {
       }).pipe(Schema.encodeKeys({ limit: "page_size" })),
     );
     it.live(
-      `[EXT-47n] ${binding} a nullable root mixed-side gate refuses after complete-side controls`,
+      `[EXT-47n] ${binding} a nullable root refuses fields in both forms after whole-form controls`,
       () =>
         Effect.gen(function* () {
           const backend = yield* start();
-          const execute = operation(backend.origin, gated, binding);
+          const execute = operation(backend.origin, NullableRoot, binding);
           for (const [input, json] of [
             [
               { limit: 5, count: 7, shared: "eA==" },
@@ -493,11 +493,11 @@ describe(`constructor input profiles (${lane.name})`, () => {
         }),
     );
     it.live(
-      `[EXT-47o] ${binding} a nullable root mixed-side gate refuses without fieldwise reinterpretation`,
+      `[EXT-47o] ${binding} a nullable root refuses fields in both forms before dispatch, as neither whole form reads them`,
       () =>
         Effect.gen(function* () {
           const backend = yield* start();
-          const execute = operation(backend.origin, gated, binding);
+          const execute = operation(backend.origin, NullableRoot, binding);
           const actual = yield* execute({
             page_size: "05",
             count: 7,

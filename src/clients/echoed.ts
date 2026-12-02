@@ -325,6 +325,15 @@ export const spelling = {
           ),
       },
     ).execute(undefined)) satisfies Declared,
+  /** Unlike a header name, a query name compares with case, so each spelling sets its own entry. */
+  j: declared(
+    (origin) =>
+      get(origin).pipe(
+        Request.setQuery("page_size", "25"),
+        Request.setQuery("PAGE_SIZE", "50"),
+      ),
+    undefined,
+  ),
 };
 
 /** `written` in the constructor of a GET on `echo`, with an optional edit after it. */
