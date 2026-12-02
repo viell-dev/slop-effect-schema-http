@@ -755,7 +755,7 @@ type Rebound<I, K extends SchemaGroup, A> = Unbound<I, K> & GroupInput<K, A>;
  * `{}` when the input leaves the group out.
  */
 const groupInput = (input: unknown, group: SchemaGroup): unknown =>
-  typeof input === "object" && input !== null && group in input
+  Predicate.isObjectKeyword(input) && group in input
     ? (input as Record<SchemaGroup, unknown>)[group]
     : {};
 
@@ -1048,21 +1048,47 @@ const isPathScalar = (value: unknown): value is PathScalar =>
   ["string", "number", "bigint", "boolean"].includes(typeof value);
 
 /**
- * Take the one field a path value reads from a `path` that holds others, so its schema sees only
- * that field and names it in an error. Effect finds the field, as it finds a struct's field: own
- * or inherited, by the rule of the installed version. A `path` Effect reads no field from gives
- * none.
+ * What a template found in its `path`: the fields Effect read from it, or the `path` itself when
+ * Effect does not read it as an object.
  */
-const fieldOf = (name: string) => {
-  const find = Schema.decodeUnknownOption(
-    Schema.Struct({ [name]: Schema.optionalKey(Schema.Unknown) }),
+type TemplateFields =
+  | { readonly fields: Readonly<Record<string, unknown>> }
+  | { readonly refused: unknown };
+
+/**
+ * Read a template's fields from `path` once, as Effect reads a struct's fields: own or inherited,
+ * by the rule of the installed version, with each getter run once. A getter's defect stays a
+ * defect, as in Effect.
+ */
+const templateFields = (names: ReadonlyArray<string>) => {
+  const read = Schema.decodeUnknownEffect(
+    Schema.Struct(
+      Object.fromEntries(
+        names.map((name) => [name, Schema.optionalKey(Schema.Unknown)]),
+      ),
+    ),
   );
-  return (path: unknown): object =>
-    Option.getOrElse(find(path, { onExcessProperty: "ignore" }), () => ({}));
+  return (path: unknown): Effect.Effect<TemplateFields> =>
+    read(path, { onExcessProperty: "ignore" }).pipe(
+      Effect.map((fields): TemplateFields => ({ fields })),
+      Effect.orElseSucceed((): TemplateFields => ({ refused: path })),
+    );
 };
 
 /**
- * Read one value from a `{ path }` input and write it as text.
+ * The input a path value's schema reads: its one field, in an object with no prototype, so the
+ * schema finds no other field and names this one in an error. A refused `path` is handed on as it
+ * is, so the schema refuses it as plain Effect would.
+ */
+const fieldInput = (found: TemplateFields, name: string): unknown => {
+  if ("refused" in found) return found.refused;
+  const input: Record<string, unknown> = Object.create(null);
+  if (Object.hasOwn(found.fields, name)) input[name] = found.fields[name];
+  return input;
+};
+
+/**
+ * Write one value of a template as text, from the fields the template found.
  *
  * @remarks
  * The value goes through a struct of its one field, so an error names it. An optional key or
@@ -1072,10 +1098,9 @@ const fieldOf = (name: string) => {
 const pathValueEncoder = ({ name, schema }: PathValue) => {
   const contract = Schema.Struct({ [name]: schema });
   const encode = Inputs.encoder(contract, contract);
-  const field = fieldOf(name);
-  return (path: never, options: SchemaAST.ParseOptions) =>
+  return (found: TemplateFields, options: SchemaAST.ParseOptions) =>
     Effect.flatMap(
-      encode(field(path) as never, options),
+      encode(fieldInput(found, name) as never, options),
       ({ [name]: value }) =>
         isPathScalar(value)
           ? Effect.succeed(String(value))
@@ -1092,12 +1117,15 @@ const templatePath = (
   text: TemplateStringsArray,
   values: ReadonlyArray<PathValue>,
 ) => {
+  const read = templateFields(values.map(({ name }) => name));
   const encoders = values.map(pathValueEncoder);
   return encoders.length === 0
     ? fixedPath(text.raw[0]!)
     : bindPath(
         (input: never, options) =>
-          Effect.forEach(encoders, (encode) => encode(input, options)),
+          Effect.flatMap(read(input), (found) =>
+            Effect.forEach(encoders, (encode) => encode(found, options)),
+          ),
         (encoded, encode) =>
           encoded.reduce(
             (added, value, index) =>
