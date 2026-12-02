@@ -371,18 +371,17 @@ export const schema = <S extends Schema.Constraint>(contract: S) => {
  *
  * @remarks
  * The schema's encoded type must match the underlying encoder's input. Returns an encoder only;
- * use {@link schema} for the decoding direction. The input takes either side of the schema, or a
- * mix by field, as `Request.Input` describes, so a plain object works for a `Schema.Class`, and
- * the underlying encoder receives what the schema writes. The schema's failures are
- * `SchemaError`, including a supplied symbol field a record would drop.
+ * use {@link schema} for the decoding direction. The input is one whole value in the schema's
+ * application form or its wire form, as `Request.Input` describes, so a plain object works for a
+ * `Schema.Class`. It goes through the schema once, with `Request.ParseOptions`, and the underlying
+ * encoder receives what the schema writes. The schema's failures are `SchemaError`.
  *
  * `Schema.fromFormData` and `Schema.fromURLSearchParams` write their entries with the bracket
- * paths and repeated names Effect uses. Each leaf must be text, or for multipart a `Blob` or
- * `File`; an empty list or plain object writes no entries. A value those links would skip instead,
- * such as a number, `null`, a `Date`, an object of another kind with no own fields, an own field
- * beside a list's positions or a symbol field, fails with `HttpBodyError` naming its field, as the
- * direct form encoders do. A form that is already
- * prepared, from any implementation, is kept as it is.
+ * paths and repeated names Effect uses, and a value Effect's link leaves out is not written. A
+ * form that is already prepared is read as the wire form, unless the schema's application form
+ * takes any object, as `Schema.Struct({})` does. Then the form is the application value, and it
+ * is written again from its own fields, which it does not have. Pass plain data to such a schema,
+ * or pass a prepared form to {@link formData} or {@link urlEncoded} directly.
  */
 export const encodeSchema = <S extends Schema.Top>(contract: S) => {
   const encode = Inputs.encoder(contract, contract);
@@ -415,10 +414,11 @@ export const encodeSchema = <S extends Schema.Top>(contract: S) => {
  * Uses `Schema.toCodecJson` to obtain the schema's canonical JSON codec. Encoding failures occur
  * before dispatch; an operation wraps response decoding failures in `Response.DecodeError`.
  *
- * Encoding takes either side of the schema, or a mix by field, as `Request.Input` describes, and
- * writes the canonical JSON. The encoded side is the schema's own, so a `Schema.Date` field takes a
- * `Date`, not the ISO text JSON carries. Decoding returns the schema's application type, so a class
- * comes back as an instance.
+ * Encoding takes one whole value in the schema's application form or its wire form, as
+ * `Request.Input` describes, passes it through the schema once with `Request.ParseOptions`, and
+ * writes the canonical JSON. The wire form is the schema's own encoded side, so a `Schema.Date`
+ * field takes a `Date`, not the ISO text JSON carries. Decoding returns the schema's application
+ * type, so a class comes back as an instance.
  */
 export const jsonSchema = <S extends Schema.Top>(
   contract: S,
