@@ -212,21 +212,16 @@ describe("Request.InputOf", () => {
     expectTypeOf<Request.Input<typeof listThings>>();
   });
 
-  it("checks an object literal given to `compile` or `materialize` as `execute` does", () => {
-    const headers = { authorization: "token" };
-    void Request.compile(listThings, {
-      // @ts-expect-error: the query schema does not state `nmae`
-      query: { sort: "a", nmae: "a" },
-      headers,
-    });
-    void Request.materialize(listThings, {
-      // @ts-expect-error: the query schema does not state `nmae`
-      query: { sort: "a", nmae: "a" },
-      headers,
-    });
-    // A value held in a variable gets no excess-property check, as anywhere in TypeScript.
-    const query = { sort: "a", nmae: "a" };
-    void Request.compile(listThings, { query, headers });
+  it("lets `compile` and `materialize` take one input for a request chosen at run time", () => {
+    const sorted = Request.get("/things").pipe(Request.query(Sorted));
+    const authorized = Request.get("/things").pipe(Request.headers(Authorized));
+    const pick = (flag: boolean) => (flag ? sorted : authorized);
+    // The input is read from the value given, so one that fits each request compiles.
+    const input = { query: { sort: "a" }, headers: { authorization: "token" } };
+    void Request.compile(pick(true), input);
+    void Request.materialize(pick(true), input);
+    // @ts-expect-error: the request with a header schema needs `headers`
+    void Request.compile(pick(true), { query: { sort: "a" } });
   });
 
   it("is `unknown` until a binding adds a field", () => {

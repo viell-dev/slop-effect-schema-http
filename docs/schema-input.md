@@ -108,9 +108,11 @@ instead. A `SchemaError`, `HttpBodyError` or `Request.InvalidRequest` fails befo
 | `{ a: "x", b: 1 }`                                     | `Union([Struct({ a: String }), Void])` | `null`: the struct refuses `b`, and `Schema.Void` takes the value                                |
 
 TypeScript catches some of these first. `Request.Input` refuses a mixed value and list items in two
-forms. An object literal written in place also fails the excess-property check for a key the schema
-does not state, but a value passed in a variable can compile, as `change` does. The [Body
-guide](./modules/body.md#optional-fields-and-numbers) explains optional fields and numbers.
+forms. An object literal written in place at `execute` also fails the excess-property check for a
+key the schema does not state. A value passed in a variable can compile, as `change` does, and so
+can any value given to `Request.compile` or `Request.materialize`, which take their input type from
+it. The [Body guide](./modules/body.md#optional-fields-and-numbers) explains optional fields and
+numbers.
 
 ## Constructor defaults {#constructor-default-validation}
 
