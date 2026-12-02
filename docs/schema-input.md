@@ -107,15 +107,13 @@ instead. A `SchemaError`, `HttpBodyError` or `Request.InvalidRequest` fails befo
 | `{ ack: 5 }`, or any other value                       | `Struct({ ack: Schema.Void })`         | `{"ack":null}`                                                                                   |
 | `{ a: "x", b: 1 }`                                     | `Union([Struct({ a: String }), Void])` | `null`: the struct refuses `b`, and `Schema.Void` takes the value                                |
 
-TypeScript catches some of these first. `Request.Input` is either form whole, so a value whose
-fields are split between the forms, such as `{ limit: 5, count: "3" }`, or list items in two forms
-can fail to compile. Where the expected type is fixed, such as at an operation's `execute` method,
-an object literal also gets TypeScript's excess-property check. Neither replaces preparation, which
-checks every value against the schema with the request's parse options. A value with a key the
-schema does not state compiles when it is passed in a variable, as `change` is, or given to
-`Request.compile`, and a field under both its names, as in `{ limit: 5, page_size: "5", count: 3 }`,
-can compile anywhere. The [Body guide](./modules/body.md#optional-fields-and-numbers) explains
-optional fields and numbers.
+TypeScript catches some of these first, because `Request.Input` is either form whole, but not all of
+them. For `Page`, `{ limit: 5, count: "3" }`, with its fields split between the forms, is a compile
+error. `{ limit: 5, page_size: "5", count: 3 }`, with a field under both its names, compiles, and so
+does `change`, a value held in a variable that no member takes whole. Preparation checks every value
+against the schema with the request's parse options, so rely on its refusal rather than the
+compiler. The [Body guide](./modules/body.md#optional-fields-and-numbers) explains optional fields
+and numbers.
 
 ## Constructor defaults {#constructor-default-validation}
 
