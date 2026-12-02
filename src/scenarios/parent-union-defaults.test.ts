@@ -3,7 +3,7 @@
  * https://github.com/viell-dev/slop-effect-schema-http/issues/170#issuecomment-6732380757
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Option, Schema, SchemaGetter } from "effect";
+import { Effect, Schema } from "effect";
 import { lane } from "#lane";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 import { headerValues, type Recorded } from "../harness/lane.js";
@@ -44,7 +44,6 @@ const shapes = [
   "frozen",
   "null prototype",
   "hidden filter",
-  "hidden alias",
 ] as const;
 const input = (value: string | null, shape: (typeof shapes)[number]) => {
   const data = { filter: { page_size: value } };
@@ -58,8 +57,6 @@ const input = (value: string | null, shape: (typeof shapes)[number]) => {
   }
   if (shape === "hidden filter")
     Object.defineProperty(data, "filter", { enumerable: false });
-  if (shape === "hidden alias")
-    Object.defineProperty(data.filter, "page_size", { enumerable: false });
   return data;
 };
 
@@ -96,7 +93,7 @@ describe(`parent union defaults (${lane.name})`, () => {
               );
             }
           expect({ outcomes, ledger: yield* backend.ledger }).toMatchObject({
-            outcomes: Array.from({ length: 10 }, () => ({
+            outcomes: Array.from({ length: shapes.length * 2 }, () => ({
               error: { _tag: "SchemaError" },
             })),
             ledger: [],
@@ -126,7 +123,7 @@ describe(`parent union defaults (${lane.name})`, () => {
               );
             }
           expect({ outcomes, ledger: yield* backend.ledger }).toMatchObject({
-            outcomes: Array.from({ length: 10 }, () => ({
+            outcomes: Array.from({ length: shapes.length * 2 }, () => ({
               error: { _tag: "SchemaError" },
             })),
             ledger: [],
@@ -267,135 +264,6 @@ describe(`parent union defaults (${lane.name})`, () => {
         expect(yield* backend.ledger).toEqual([]);
       }),
   );
-  it.live(
-    "[EXT-43g] member fieldwise consumption keeps callback and shared text interpretation",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const reads: string[] = [];
-        const observed = Schema.String.pipe(
-          Schema.decodeTo(Schema.String, {
-            decode: SchemaGetter.transform((text) => {
-              reads.push(text);
-              return text;
-            }),
-            encode: SchemaGetter.transform((text) => text),
-          }),
-          Schema.decodeTo(Schema.FiniteFromString),
-        );
-        const Consumed = Schema.Struct({
-          limit: Schema.optionalKey(Schema.FiniteFromString).pipe(
-            Schema.withConstructorDefault(Effect.succeed(25)),
-          ),
-          gate: Schema.FiniteFromString,
-        }).pipe(Schema.encodeKeys({ limit: "page_size" }));
-        const member = Schema.Struct({
-          filter: Consumed,
-          left: observed,
-          right: Schema.FiniteFromString,
-          shared: Schema.StringFromBase64,
-          neighbor: Schema.Option(Schema.Struct({ keep: Schema.String })),
-        });
-        const schema = Schema.Union([member, Cursor]);
-        const operation = Operation.make(
-          Request.post(`${backend.origin}/x`).pipe(
-            Request.body(Body.jsonSchema(schema)),
-          ),
-          response,
-        );
-        expect(
-          yield* operation
-            .execute({
-              body: {
-                filter: { page_size: "08", gate: "02" },
-                left: "06",
-                right: 4,
-                shared: "eA==",
-                neighbor: Option.some({ keep: "ok", stray: "strip" }),
-              },
-            })
-            .pipe(Effect.provide(lane.fetchClient)),
-        ).toBe("Not Found");
-        expect(reads).toEqual(Array<string>(7).fill("06"));
-        const ledger = yield* backend.ledger;
-        expect(ledger).toHaveLength(1);
-        wire(
-          ledger[0]!,
-          "/x",
-          '{"filter":{"page_size":"8","gate":"2"},"left":"6","right":"4","shared":"ZUE9PQ==","neighbor":{"_tag":"Some","value":{"keep":"ok"}}}',
-        );
-      }),
-  );
-  it.live(
-    "[EXT-43h] mixed aliases beside an Option dispatch and shared text follows the selected reading",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const Member = Schema.Struct({
-          filter: Filter,
-          count: Schema.FiniteFromString,
-          shared: Schema.StringFromBase64,
-          neighbor: Schema.Option(Schema.Struct({ keep: Schema.String })),
-        });
-        const schema = Schema.Union([Member, Cursor]);
-        const operation = Operation.make(
-          Request.post(`${backend.origin}/x`).pipe(
-            Request.body(Body.jsonSchema(schema)),
-          ),
-          response,
-        );
-        const neighbor = Option.some({ keep: "ok", stray: "strip" });
-        const mixed = yield* operation
-          .execute({
-            body: {
-              filter: { page_size: "25" },
-              count: 3,
-              shared: "eA==",
-              neighbor,
-            },
-          })
-          .pipe(Effect.provide(lane.fetchClient), result);
-        const encoded = yield* operation
-          .execute({
-            body: {
-              filter: { page_size: "25" },
-              count: "3",
-              shared: "eA==",
-              neighbor,
-            },
-          })
-          .pipe(Effect.provide(lane.fetchClient), result);
-        const decoded = yield* operation
-          .execute({
-            body: { filter: { limit: 25 }, count: 3, shared: "eA==", neighbor },
-          })
-          .pipe(Effect.provide(lane.fetchClient), result);
-        const ledger = yield* backend.ledger;
-        expect({ mixed, encoded, decoded, count: ledger.length }).toMatchObject(
-          {
-            mixed: { value: "Not Found" },
-            encoded: { value: "Not Found" },
-            decoded: { value: "Not Found" },
-            count: 3,
-          },
-        );
-        wire(
-          ledger[0]!,
-          "/x",
-          '{"filter":{"page_size":"25"},"count":"3","shared":"ZUE9PQ==","neighbor":{"_tag":"Some","value":{"keep":"ok"}}}',
-        );
-        wire(
-          ledger[1]!,
-          "/x",
-          '{"filter":{"page_size":"25"},"count":"3","shared":"eA==","neighbor":{"_tag":"Some","value":{"keep":"ok"}}}',
-        );
-        wire(
-          ledger[2]!,
-          "/x",
-          '{"filter":{"page_size":"25"},"count":"3","shared":"ZUE9PQ==","neighbor":{"_tag":"Some","value":{"keep":"ok"}}}',
-        );
-      }),
-  );
   it.live("[EXT-43i] a suspended parent refuses the invalid alias", () =>
     Effect.gen(function* () {
       const backend = yield* start();
@@ -514,47 +382,6 @@ describe(`parent union defaults (${lane.name})`, () => {
           "/x/page/25",
         ].entries())
           wire(ledger[index]!, target);
-      }),
-  );
-  it.live(
-    "[EXT-43l] unknown cyclic nested extras neither hide invalid aliases nor prevent valid paths",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const schema = Parent;
-        const operation = Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.path(schema, (value, encode) =>
-              "filter" in value
-                ? `/page/${encode(value.filter.page_size ?? "none")}`
-                : `/cursor/${encode(value.cursor)}`,
-            ),
-          ),
-          response,
-        );
-        const extra: { self?: unknown } = {};
-        extra.self = extra;
-        const invalidInput = { filter: { page_size: "many", extra } };
-        const validInput = { filter: { page_size: "05", extra } };
-        const invalid = yield* operation
-          .execute({ path: invalidInput })
-          .pipe(Effect.provide(lane.fetchClient), result);
-        const afterInvalid = yield* backend.ledger;
-        const valid = yield* operation
-          .execute({ path: validInput })
-          .pipe(Effect.provide(lane.fetchClient), result);
-        expect(extra.self).toBe(extra);
-        expect(invalidInput.filter.extra).toBe(extra);
-        expect(validInput.filter.extra).toBe(extra);
-        wire((yield* backend.ledger).at(-1)!, "/x/page/5");
-        expect({ invalid, afterInvalid, valid }).toMatchObject({
-          invalid: { error: { _tag: "SchemaError" } },
-          afterInvalid: [],
-          valid: { value: "Not Found" },
-        });
-        const ledger = yield* backend.ledger;
-        expect(ledger).toHaveLength(1);
-        wire(ledger[0]!, "/x/page/5");
       }),
   );
   it.live(

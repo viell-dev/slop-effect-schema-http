@@ -300,20 +300,11 @@ describe(`a request's own headers through fetch (${lane.name})`, () => {
     { accept: "text/late" },
   );
 
-  it.live(
-    "[EXT-13p] removing a name a schema always writes, after that schema, is refused before the client receives anything",
-    () =>
-      Effect.gen(function* () {
-        const { exit, ledger, details } = yield* attempt(automatic.pRequired);
-        expect(details).toBeUndefined();
-        expect(ledger).toEqual([]);
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (!Exit.isFailure(exit)) return;
-        const error = exit.cause.reasons[0];
-        expect(error?._tag).toBe("Fail");
-        if (error?._tag !== "Fail") return;
-        expect((error.error as { _tag: string })._tag).toBe("InvalidRequest");
-      }),
+  arrives(
+    "[EXT-13p] a removal after a schema leaves the required field on the wire",
+    automatic.pRequired,
+    { accept: "text/schema" },
+    { accept: "text/schema" },
   );
 
   arrives(
@@ -442,7 +433,7 @@ const spelledLines = [
   ["a replacing setHeader", spelling.c, ["X-Thing: 3", "X-Other: 2"]],
   ["removeHeader", spelling.d, []],
   ["a header schema", spelling.e, ["X-API-Key: v"]],
-  ["a raw default under a schema", spelling.f, ["X-Api-Key: v"]],
+  ["a constructor default under a schema", spelling.f, ["X-Api-Key: v"]],
   ["middleware", spelling.g, ["X-Other: 2", "x-thing: 3"]],
 ] as const;
 

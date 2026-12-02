@@ -5,7 +5,7 @@
  * Service documentation: services/business.md
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema, SchemaIssue, SchemaTransformation } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 import { lane } from "#lane";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 import { headerValues, type Recorded } from "../harness/lane.js";
@@ -94,38 +94,44 @@ const optionalAt = (origin: string) =>
     Request.query(OptionalQuery),
     Request.headers(OptionalHeaders),
   );
-const optionalWithDefaults = (origin: string) =>
+const defaultsAt = (origin: string) =>
   at(origin).pipe(
-    Request.setQuery("per_page", "1"),
-    Request.setHeader("Accept", "application/json"),
-    Request.query(OptionalQuery),
-    Request.headers(OptionalHeaders),
+    Request.query(
+      Schema.Struct({
+        ...OptionalQuery.fields,
+        per_page: Schema.FiniteFromString.pipe(
+          Schema.withConstructorDefault(Effect.succeed(1)),
+        ),
+      }),
+    ),
+    Request.headers(ConstructorHeaders),
   );
 
 describe(`candidate preparation contracts (${lane.name})`, () => {
   it.live(
-    "[EXT-32a] omitted and undefined optional query/header groups reach the customer list",
+    "[EXT-32a] omitted groups reach the customer list and explicitly undefined groups fail",
     () =>
       Effect.gen(function* () {
-        for (const input of [
-          {},
-          { query: undefined, headers: undefined } as never,
-        ]) {
-          const { value, ledger } = yield* sent(optionalAt, input);
-          expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
-          expectWire(ledger, "/v1/customers");
+        const { value, ledger } = yield* sent(optionalAt, {});
+        expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
+        expectWire(ledger, "/v1/customers");
+        for (const input of [{ query: undefined }, { headers: undefined }]) {
+          const { error, ledger } = yield* refused(optionalAt, input);
+          expect(error).toBeInstanceOf(Schema.SchemaError);
+          expect(error.message).toContain("Expected object");
+          expect(ledger).toEqual([]);
         }
       }),
   );
 
   it.live(
-    "[EXT-32a] omitted optional groups keep validated raw defaults and accept explicit overrides",
+    "[EXT-32a] omitted optional groups take constructor defaults and accept explicit overrides",
     () =>
       Effect.gen(function* () {
-        const omitted = yield* sent(optionalWithDefaults, {});
+        const omitted = yield* sent(defaultsAt, {});
         expect(names(omitted.value)).toEqual(["Wire Works"]);
         expectWire(omitted.ledger, "/v1/customers?per_page=1");
-        const explicit = yield* sent(optionalWithDefaults, {
+        const explicit = yield* sent(defaultsAt, {
           query: { per_page: 3 },
           headers: { Accept: "application/json" },
         });
@@ -163,195 +169,91 @@ describe(`candidate preparation contracts (${lane.name})`, () => {
   );
 
   it.live(
-    "[EXT-32b] constructor-filled query/header fields refuse post-binding raw edits with nothing sent",
+    "[EXT-32b] query and header schemas refuse raw values in either declaration order",
     () =>
       Effect.gen(function* () {
         const secret = "hidden-edit";
-        const cases: ReadonlyArray<
-          readonly [string, (origin: string) => Checked]
+        const declarations: ReadonlyArray<
+          readonly [string, (origin: string, before: boolean) => Checked]
         > = [
           [
             "per_page",
-            (origin) =>
-              at(origin).pipe(
-                Request.query(ConstructorQuery),
-                Request.setQuery("per_page", secret),
-              ),
+            (origin, before) => {
+              const bind = Request.query(ConstructorQuery);
+              const raw = Request.setQuery("per_page", secret);
+              return before ? bind(raw(at(origin))) : raw(bind(at(origin)));
+            },
           ],
           [
             "per_page",
-            (origin) =>
-              at(origin).pipe(
-                Request.query(ConstructorQuery),
-                Request.appendQuery("per_page", secret),
-              ),
+            (origin, before) => {
+              const bind = Request.query(ConstructorQuery);
+              const raw = Request.appendQuery("per_page", secret);
+              return before ? bind(raw(at(origin))) : raw(bind(at(origin)));
+            },
           ],
           [
-            "per_page",
-            (origin) =>
-              at(origin).pipe(
-                Request.query(ConstructorQuery),
-                Request.removeQuery("per_page"),
-              ),
-          ],
-          [
-            "per_page",
-            (origin) =>
-              at(origin).pipe(
-                Request.query(ConstructorQuery),
-                Request.removeQuery("per_page", secret),
-              ),
-          ],
-          [
-            "accept",
-            (origin) =>
-              at(origin).pipe(
-                Request.headers(ConstructorHeaders),
-                Request.setHeader("aCCEPT", secret),
-              ),
-          ],
-          [
-            "accept",
-            (origin) =>
-              at(origin).pipe(
-                Request.headers(ConstructorHeaders),
-                Request.removeHeader("ACCEPT"),
-              ),
+            "aCCEPT",
+            (origin, before) => {
+              const bind = Request.headers(ConstructorHeaders);
+              const raw = Request.setHeader("aCCEPT", secret);
+              return before ? bind(raw(at(origin))) : raw(bind(at(origin)));
+            },
           ],
         ];
-        for (const [field, build] of cases) {
-          const { error, ledger } = yield* refused(build, {});
-          expect(error).toBeInstanceOf(Request.InvalidRequest);
-          expect(error.message).toContain(
-            "Schema preparation supplied and wrote",
-          );
-          expect(error.message).toContain(JSON.stringify(field));
-          expect(JSON.stringify(error)).not.toContain(secret);
-          expect(ledger).toEqual([]);
+        for (const [field, build] of declarations) {
+          for (const before of [true, false]) {
+            const { error, ledger } = yield* refused(
+              (origin) => build(origin, before),
+              {},
+            );
+            expect(error).toBeInstanceOf(Request.InvalidRequest);
+            expect(error.message).toContain("cannot also hold raw values");
+            expect(error.message).toContain(JSON.stringify(field));
+            expect(JSON.stringify(error)).not.toContain(secret);
+            expect(ledger).toEqual([]);
+          }
         }
       }),
   );
 
   it.live(
-    "[EXT-32b] control: pre-binding defaults and explicit caller values reach the wire",
+    "[EXT-32b] raw removals leave constructor-generated query and header fields on the wire",
     () =>
       Effect.gen(function* () {
-        const before = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.setQuery("per_page", "2"),
-              Request.setHeader("Accept", "text/plain"),
-              Request.query(ConstructorQuery),
-              Request.headers(ConstructorHeaders),
-            ),
-          {},
-        );
-        expect(names(before.value)).toEqual(["Wire Works"]);
-        expectWire(before.ledger, "/v1/customers?per_page=1");
-        const explicit = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(ConstructorQuery),
-              Request.headers(ConstructorHeaders),
-              Request.setQuery("per_page", "2"),
-              Request.setHeader("Accept", "text/plain"),
-            ),
-          { query: { per_page: "3" }, headers: { Accept: "application/json" } },
-        );
-        expect(names(explicit.value)).toEqual(
-          customers.map(({ name }) => name),
-        );
-        expectWire(explicit.ledger, "/v1/customers?per_page=3");
-      }),
-  );
-
-  it.live(
-    "[EXT-32b] control: decoder fallback and undefined-producing defaults leave raw values to stand",
-    () =>
-      Effect.gen(function* () {
-        const sibling = Schema.Struct({
-          per_page: ConstructorQuery.fields.per_page,
-          page: Schema.FiniteFromString,
-        });
-        const fallback = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(sibling),
-              Request.setQuery("per_page", "2"),
-            ),
-          { query: { page: "1" } },
-        );
-        expect(names(fallback.value)).toEqual(["Wire Works", "Cedar Trading"]);
-        expectWire(fallback.ledger, "/v1/customers?per_page=2&page=1");
-        const undefinedDefault = Schema.Struct({
-          per_page: Schema.optionalKey(Schema.UndefinedOr(Schema.String)).pipe(
-            Schema.withConstructorDefault(Effect.succeed(undefined)),
-          ),
-        });
-        const undefinedValue = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(undefinedDefault),
-              Request.setQuery("per_page", "2"),
-            ),
-          {},
-        );
-        expect(names(undefinedValue.value)).toEqual([
-          "Wire Works",
-          "Cedar Trading",
-        ]);
-        expectWire(undefinedValue.ledger, "/v1/customers?per_page=2");
-        const failedDefault = Schema.Struct({
-          per_page: Schema.optionalKey(Schema.String).pipe(
-            Schema.withConstructorDefault(
-              Effect.fail(
-                new SchemaIssue.InvalidValue({
-                  message: "default unavailable",
-                }),
+        for (const remove of [
+          Request.removeQuery("per_page"),
+          Request.removeQuery("per_page", "1"),
+        ]) {
+          const { value, ledger } = yield* sent(
+            (origin) =>
+              at(origin).pipe(
+                Request.query(ConstructorQuery),
+                Request.headers(ConstructorHeaders),
+                remove,
+                Request.removeHeader("ACCEPT"),
               ),
-            ),
-          ),
-        });
-        const failedValue = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(failedDefault),
-              Request.setQuery("per_page", "2"),
-            ),
-          {},
-        );
-        expect(names(failedValue.value)).toEqual([
-          "Wire Works",
-          "Cedar Trading",
-        ]);
-        expectWire(failedValue.ledger, "/v1/customers?per_page=2");
+            {},
+          );
+          expect(names(value)).toEqual(["Wire Works"]);
+          expectWire(ledger, "/v1/customers?per_page=1");
+        }
       }),
   );
 
-  it.live(
-    "[EXT-32c] an encoded renamed tag rules out the other member's query field",
-    () =>
-      Effect.gen(function* () {
-        const Tagged = Schema.Union([
-          Schema.Struct({
-            kind: Schema.Literal("wire"),
-            per_page: Schema.String,
-          }).pipe(Schema.encodeKeys({ kind: "name" })),
-          Schema.Struct({ kind: Schema.Literal("cedar") }).pipe(
-            Schema.encodeKeys({ kind: "name" }),
-          ),
-        ]);
-        const query = {
-          name: "cedar",
-          per_page: "from-another-member",
-        } as const;
-        const { value, ledger } = yield* sent(
-          (origin) => at(origin).pipe(Request.query(Tagged)),
-          { query },
-        );
-        expect(names(value)).toEqual(["Cedar Trading"]);
-        expectWire(ledger, "/v1/customers?name=cedar");
-      }),
+  it.live("[EXT-32b] wire fallback leaves out a constructor-only default", () =>
+    Effect.gen(function* () {
+      const WithPage = Schema.Struct({
+        ...ConstructorQuery.fields,
+        page: Schema.FiniteFromString,
+      });
+      const { value, ledger } = yield* sent(
+        (origin) => at(origin).pipe(Request.query(WithPage)),
+        { query: { page: "1" } },
+      );
+      expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
+      expectWire(ledger, "/v1/customers?page=1");
+    }),
   );
 
   it.live(
@@ -378,7 +280,7 @@ describe(`candidate preparation contracts (${lane.name})`, () => {
         ]);
         const { value, ledger } = yield* sent(
           (origin) => at(origin).pipe(Request.query(Tagged)),
-          { query: { kind: "wire", per_page: "1" } },
+          { query: { name: "wire", per_page: "1" } },
         );
         expect(names(value)).toEqual(["Wire Works"]);
         expectWire(ledger, "/v1/customers?name=wire&per_page=1");

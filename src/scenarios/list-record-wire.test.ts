@@ -226,7 +226,7 @@ describe("Lists beside records on the wire", () => {
       );
 
       it.live(
-        `[EXT-51f] ${binding} ${order} refuses an invalid item under a fieldwise parent`,
+        `[EXT-51f] ${binding} ${order} refuses an invalid item under a parent with a transformed sibling`,
         () =>
           Effect.gen(function* () {
             const backend = yield* start();
@@ -245,13 +245,12 @@ describe("Lists beside records on the wire", () => {
       );
 
       it.live(
-        `[EXT-51h] ${binding} ${order} reads a list with an unstated item key as the list member does`,
+        `[EXT-51h] ${binding} ${order} refuses a list with an unstated item key`,
         () =>
           Effect.gen(function* () {
             const backend = yield* start();
             const input = [{ limit: "x", extra: 1 }];
-            yield* send(backend, binding, listed, input);
-            yield* jsonWire(backend, binding, '[{"limit":"x"}]');
+            yield* refuse(backend, send(backend, binding, listed, input));
           }),
       );
 

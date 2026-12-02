@@ -1,8 +1,5 @@
 /**
- * EXT-17: raw values and schemas in one group, against a service that acts on them, in both lanes.
- * The library's own tests state each rule of #87 and #113. These show the three outcomes a consumer
- * meets at a real server: a shared default that reaches it, a declaration that never leaves, and a
- * value that arrives in the form the schema writes, whichever side of the schema it came from.
+ * EXT-17: schema-backed groups against a service that acts on them, in both lanes.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
@@ -20,19 +17,20 @@ const listed = Response.status(200, Response.tag("Listed", Body.json)).pipe(
 );
 
 const OptionalCredential = Schema.Struct({
-  Authorization: Schema.optional(Schema.String),
+  Authorization: Schema.String.pipe(
+    Schema.withConstructorDefault(Effect.succeed(`Bearer ${token}`)),
+  ),
 });
 
 /** One place sets the credential for every request, and the schema allows that name. */
 const tasks = (origin: string) =>
-  Request.get(`${origin}/v2/tasks`).pipe(
-    Request.setHeader("Authorization", `Bearer ${token}`),
-    Request.headers(OptionalCredential),
-  );
+  Request.get(`${origin}/v2/tasks`).pipe(Request.headers(OptionalCredential));
 
 const Page = Schema.Struct({ page: Schema.FiniteFromString });
 const OptionalPage = Schema.Struct({
-  page: Schema.optional(Schema.FiniteFromString),
+  page: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(2)),
+  ),
 });
 
 const customers = Response.status(200, Body.json);
@@ -126,12 +124,12 @@ describe(`raw values and schemas at a real service (${lane.name})`, () => {
   );
 
   it.live(
-    "[EXT-17c] a default written in the constructor goes through the schema, which writes its own spelling",
+    "[EXT-17c] a schema constructor default reaches the service in the encoded spelling",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
         yield* Operation.make(
-          Request.get(`${backend.origin}/v1/customers?page=02`).pipe(
+          Request.get(`${backend.origin}/v1/customers`).pipe(
             Request.query(OptionalPage),
           ),
           customers,

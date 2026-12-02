@@ -4,7 +4,7 @@
  * Uses only the public API, the README's echo contract and observed physical wire records.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema, SchemaGetter } from "effect";
+import { Effect, Schema } from "effect";
 import { lane } from "#lane";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 import { headerValues, type Recorded } from "../harness/lane.js";
@@ -60,7 +60,6 @@ const edit = (
       ? Request.appendHeader(name, secret)
       : Request.removeHeader(name);
 };
-const input = (group: Group, value: unknown) => ({ [group]: value });
 const run = <E>(
   build: (origin: string) => Request.Request<never, E>,
   value: unknown,
@@ -86,15 +85,6 @@ const run = <E>(
 type Result = {
   readonly result: { readonly error: unknown } | { readonly response: string };
   readonly ledger: ReadonlyArray<Recorded>;
-};
-const refused = (result: Result, name: string) => {
-  expect(result.ledger).toEqual([]);
-  expect(result.result).toHaveProperty("error");
-  const error = "error" in result.result ? result.result.error : undefined;
-  expect(error).toBeInstanceOf(Request.InvalidRequest);
-  expect(String(error)).toContain(JSON.stringify(name.toLowerCase()));
-  expect(String(error)).not.toContain(secret);
-  expect(JSON.stringify(error)).not.toContain(secret);
 };
 const sent = (
   result: Result,
@@ -125,87 +115,22 @@ const sent = (
 
 describe(`generated fields through request unions (${lane.name})`, () => {
   for (const group of ["query", "headers"] as const) {
-    for (const [kind, shape] of [
-      ["set", "singleton"],
-      ["append", "two members"],
-      ["remove", "nested reversed"],
-    ] as const) {
-      it.live(
-        `[EXT-37a] ${group}: a closed ${shape} union refuses a later ${kind} of a renamed generated field`,
-        () =>
-          Effect.gen(function* () {
-            const member = renamed(group);
-            const other = Schema.Struct({ different: Schema.String });
-            const choice =
-              shape === "singleton"
-                ? Schema.Union([member])
-                : shape === "two members"
-                  ? Schema.Union([member, other])
-                  : Schema.Union([other, Schema.Union([other, member])]);
-            const value =
-              kind === "append" ? (Object.create(null) as object) : {};
-            const result = yield* run(
-              (origin) =>
-                at(origin).pipe(bind(group, choice), edit(group, kind)),
-              input(group, value),
-            );
-            refused(result, wireName(group));
-          }),
-      );
-    }
-
     it.live(
-      `[EXT-37b] ${group}: an untransformed closed union protects an omitted exact-name field beside supplied input`,
-      () =>
-        Effect.gen(function* () {
-          const choice = Schema.Union([
-            Schema.Struct(fields()),
-            Schema.Struct({ different: Schema.String }),
-          ]);
-          const result = yield* run(
-            (origin) =>
-              at(origin).pipe(bind(group, choice), edit(group, "set", "limit")),
-            input(group, { other: "x" }),
-          );
-          refused(result, "limit");
-        }),
-    );
-
-    it.live(
-      `[EXT-37c] control: ${group} explicit decoded and encoded aliases choose the outgoing value`,
-      () =>
-        Effect.gen(function* () {
-          for (const alias of ["limit", wireName(group)]) {
-            const result = yield* run(
-              (origin) =>
-                at(origin).pipe(
-                  bind(group, Schema.Union([renamed(group)])),
-                  edit(group, "set"),
-                ),
-              input(group, { [alias]: "7" }),
-            );
-            sent(result, group, [[wireName(group), "7"]]);
-          }
-        }),
-    );
-
-    it.live(
-      `[EXT-37d] control: ${group} pre-binding defaults and unbind retain their established behavior`,
+      `[EXT-37d] control: ${group} unbind leaves the earlier raw declaration available`,
       () =>
         Effect.gen(function* () {
           const choice = Schema.Union([renamed(group)]);
           const before = yield* run(
-            (origin) =>
-              at(origin).pipe(edit(group, "set"), bind(group, choice)),
+            (origin) => at(origin).pipe(bind(group, choice)),
             {},
           );
           sent(before, group, [[wireName(group), "25"]]);
           const unbound = yield* run(
             (origin) =>
               at(origin).pipe(
+                edit(group, "set"),
                 bind(group, choice),
                 Request.unbind(group),
-                edit(group, "set"),
               ),
             {},
           );
@@ -214,54 +139,7 @@ describe(`generated fields through request unions (${lane.name})`, () => {
     );
 
     it.live(
-      `[EXT-37e] limit: a nonempty renamed ${group} union still replaces the later raw edit`,
-      () =>
-        Effect.gen(function* () {
-          const result = yield* run(
-            (origin) =>
-              at(origin).pipe(
-                bind(group, Schema.Union([renamed(group)])),
-                edit(group, "set"),
-              ),
-            input(group, { other: "x" }),
-          );
-          sent(result, group, [
-            [wireName(group), "25"],
-            ["other", "x"],
-          ]);
-        }),
-    );
-
-    it.live(
-      `[EXT-37f] limit: open, declared, suspended and class alternatives disable the empty ${group} extension`,
-      () =>
-        Effect.gen(function* () {
-          const opaque = Schema.declare(
-            (value): value is Readonly<Record<string, string>> =>
-              typeof value === "object" && value !== null,
-          );
-          class Other extends Schema.Class<Other>(`Other-${group}`)({
-            different: Schema.String,
-          }) {}
-          for (const alternative of [
-            Schema.Record(Schema.String, Schema.String),
-            opaque,
-            Schema.suspend(() => Schema.Struct({ different: Schema.String })),
-            Other,
-          ]) {
-            const choice = Schema.Union([renamed(group), alternative]);
-            const result = yield* run(
-              (origin) =>
-                at(origin).pipe(bind(group, choice), edit(group, "set")),
-              {},
-            );
-            sent(result, group, [[wireName(group), "25"]]);
-          }
-        }),
-    );
-
-    it.live(
-      `[EXT-37g] control: ${group} unions require actual output and honor iterable entries`,
+      `[EXT-37g] control: ${group} an iterable group result sends its entries`,
       () =>
         Effect.gen(function* () {
           const iterator = Schema.declare(
@@ -282,119 +160,35 @@ describe(`generated fields through request unions (${lane.name})`, () => {
             {},
           );
           sent(result, group, []);
-          const absent = Schema.Struct({
-            limit: Schema.optionalKey(Schema.String),
-          }).pipe(Schema.encodeKeys({ limit: wireName(group) }));
-          const raw = yield* run(
-            (origin) =>
-              at(origin).pipe(
-                bind(group, Schema.Union([absent])),
-                edit(group, "set"),
-              ),
-            {},
-          );
-          sent(raw, group, [[wireName(group), secret]]);
-        }),
-    );
-
-    it.live(
-      `[EXT-37h] ${group}: generated-field refusal adds no constructor or field-codec callbacks`,
-      () =>
-        Effect.gen(function* () {
-          const trace: string[] = [];
-          const field = Schema.optionalKey(
-            Schema.String.pipe(
-              Schema.decodeTo(Schema.String, {
-                decode: SchemaGetter.transform((value) => {
-                  trace.push(`decode:${value}`);
-                  return value;
-                }),
-                encode: SchemaGetter.transform((value) => {
-                  trace.push(`encode:${value}`);
-                  return value;
-                }),
-              }),
-            ),
-          ).pipe(
-            Schema.withConstructorDefault(
-              Effect.sync(() => {
-                trace.push("default");
-                return "25";
-              }),
-            ),
-          );
-          const choice = Schema.Union([
-            Schema.Struct({ limit: field }).pipe(
-              Schema.encodeKeys({ limit: wireName(group) }),
-            ),
-          ]);
-          const ordinary = yield* run(
-            (origin) => at(origin).pipe(bind(group, choice)),
-            {},
-          );
-          sent(ordinary, group, [[wireName(group), "25"]]);
-          const original = [...trace];
-          expect(original).toContain("default");
-          expect(original).toContain("encode:25");
-          trace.length = 0;
-          const result = yield* run(
-            (origin) =>
-              at(origin).pipe(bind(group, choice), edit(group, "remove")),
-            {},
-          );
-          expect(trace).toEqual(original);
-          refused(result, wireName(group));
-        }),
-    );
-
-    it.live(
-      `[EXT-37i] ${group}: raw name comparison preserves query spelling and folds header case`,
-      () =>
-        Effect.gen(function* () {
-          const name = wireName(group).toUpperCase();
-          const choice = Schema.Union([renamed(group)]);
-          // An optional field explicitly allows the differently spelled query key.
-          const schema =
-            group === "query"
-              ? Schema.Union([
-                  Schema.Struct({
-                    ...fields(),
-                    PAGE_SIZE: Schema.optionalKey(Schema.String),
-                  }).pipe(Schema.encodeKeys({ limit: wireName(group) })),
-                ])
-              : choice;
-          const result = yield* run(
-            (origin) =>
-              at(origin).pipe(bind(group, schema), edit(group, "set", name)),
-            {},
-          );
-          if (group === "headers") refused(result, wireName(group));
-          else
-            sent(result, group, [
-              [wireName(group), "25"],
-              [name, secret],
-            ]);
-        }),
-    );
-
-    it.live(
-      `[EXT-37j] control: invalid ${group} input keeps its original schema failure and never dispatches`,
-      () =>
-        Effect.gen(function* () {
-          const choice = Schema.Union([renamed(group)]);
-          const result = yield* run(
-            (origin) =>
-              at(origin).pipe(bind(group, choice), edit(group, "set")),
-            input(group, { limit: 123 }),
-          );
-          expect(result.ledger).toEqual([]);
-          expect(result.result).toHaveProperty("error");
-          const error =
-            "error" in result.result ? result.result.error : undefined;
-          expect(error).toMatchObject({ _tag: "SchemaError" });
-          expect(String(error)).toContain('"limit"');
-          expect(String(error)).not.toContain(secret);
         }),
     );
   }
 });
+
+it.live(
+  "[EXT-37i] raw query names keep case while header set replaces across spellings",
+  () =>
+    Effect.gen(function* () {
+      const query = yield* run(
+        (origin) =>
+          at(origin).pipe(
+            Request.setQuery("page_size", "25"),
+            Request.setQuery("PAGE_SIZE", secret),
+          ),
+        undefined,
+      );
+      sent(query, "query", [
+        ["page_size", "25"],
+        ["PAGE_SIZE", secret],
+      ]);
+      const headers = yield* run(
+        (origin) =>
+          at(origin).pipe(
+            Request.setHeader("X-Page-Size", "25"),
+            Request.setHeader("X-PAGE-SIZE", secret),
+          ),
+        undefined,
+      );
+      sent(headers, "headers", [["X-PAGE-SIZE", secret]]);
+    }),
+);

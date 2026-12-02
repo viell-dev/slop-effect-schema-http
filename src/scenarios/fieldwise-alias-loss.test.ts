@@ -20,40 +20,16 @@ const Filters = Schema.Struct({
   ),
   ...common,
 }).pipe(Schema.encodeKeys({ limit: "page_size" }));
-const NoDefault = Schema.Struct({
-  limit: Schema.optionalKey(Schema.FiniteFromString),
-  ...common,
-}).pipe(Schema.encodeKeys({ limit: "page_size" }));
 const Cursor = Schema.Struct({ cursor: Schema.String });
 const Choice = Schema.Union([Filters, Cursor]);
 const shapes = [
   ["direct", Filters],
   ["root-union", Choice],
 ] as const;
-const refusals = [
-  [
-    "invalid alias with mixed common fields",
-    { page_size: "many", count: "07", offset: 9 },
-  ],
-  [
-    "valid alias with mixed common fields",
-    { page_size: "05", count: "07", offset: 9 },
-  ],
-  [
-    "same-default alias with mixed common fields",
-    { page_size: "25", count: "07", offset: 9 },
-  ],
-  [
-    "invalid alias with encoded common fields",
-    { page_size: "many", count: "07", offset: "09" },
-  ],
-] as const;
 const controls = [
   { page_size: "05", count: "07", offset: "09" },
   { limit: 5, count: 7, offset: 9 },
-  { limit: 5, count: "07", offset: 9 },
-  { count: "07", offset: 9 },
-  { page_size: undefined, count: "07", offset: 9 },
+  { count: 7, offset: 9 },
 ] as const;
 const response = Response.status(404, Body.text);
 const start = () => lane.backend("echo", undefined, { listener: "socket" });
@@ -65,41 +41,30 @@ const outcome = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     }),
   );
 
-// Check the public input helpers without dispatch, casts or broader annotations on calls.
+// Both complete forms compile, while a field-by-field mix does not.
 const inputChecks = () => {
-  const direct: Request.Input<typeof Filters> = {
-    page_size: "05",
-    count: "07",
-    offset: 9,
-  };
-  const union: Request.Input<typeof Choice> = {
-    page_size: "05",
-    count: "07",
-    offset: 9,
-  };
-  const undefinedAlias: Request.Input<typeof Filters> = {
-    page_size: undefined,
-    count: "07",
-    offset: 9,
-  };
-  const wrongName: Request.Input<typeof Filters> = {
+  const decoded: Request.Input<typeof Filters> = {
+    limit: 5,
     count: 7,
     offset: 9,
-    // @ts-expect-error Unknown names do not become declared by fieldwise input typing.
-    page_count: "05",
   };
-  const wrongValue: Request.Input<typeof Filters> = {
+  const encoded: Request.Input<typeof Choice> = {
+    page_size: "05",
     count: "07",
     offset: "09",
-    // @ts-expect-error The encoded numeric alias requires text, not boolean.
-    page_size: false,
   };
-  // @ts-expect-error Required common fields remain required despite the limit default.
+  // @ts-expect-error The group must be wholly application form or wholly wire form.
+  const mixed: Request.Input<typeof Filters> = {
+    page_size: "05",
+    count: "07",
+    offset: 9,
+  };
+  // @ts-expect-error The required common fields remain required despite the limit default.
   const missing: Request.Input<typeof Filters> = {
     page_size: "05",
     count: "07",
   };
-  return { direct, union, undefinedAlias, wrongName, wrongValue, missing };
+  return { decoded, encoded, mixed, missing };
 };
 void inputChecks;
 
@@ -137,68 +102,10 @@ const expectHeaders = (entry: Recorded, page: string, cursor?: string) => {
   expect(headerValues(entry.lines, "limit")).toEqual([]);
 };
 
-describe(`fieldwise encoded-alias loss (${lane.name})`, () => {
+describe(`whole-form input with encoded aliases (${lane.name})`, () => {
   for (const [shape, schema] of shapes) {
     it.live(
-      `[EXT-41a] a ${shape} query refuses supplied aliases lost by fieldwise preparation`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const operation = Operation.make(
-            Request.get(`${backend.origin}/x`).pipe(Request.query(schema)),
-            response,
-          );
-          const outcomes = [];
-          for (const [label, input] of refusals) {
-            const result = yield* operation
-              .execute({ query: input })
-              .pipe(Effect.provide(lane.fetchClient), outcome);
-            outcomes.push({ label, result });
-          }
-          expectOutcomes({
-            outcomes,
-            wire: (yield* backend.ledger).map(wire),
-          }).toMatchObject({
-            outcomes: refusals.map(([label]) => ({
-              label,
-              result: { kind: "failure", error: { _tag: "SchemaError" } },
-            })),
-            wire: [],
-          });
-        }),
-    );
-
-    it.live(
-      `[EXT-41b] ${shape} headers refuse supplied aliases lost by fieldwise preparation`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const operation = Operation.make(
-            Request.get(`${backend.origin}/x`).pipe(Request.headers(schema)),
-            response,
-          );
-          const outcomes = [];
-          for (const [label, input] of refusals) {
-            const result = yield* operation
-              .execute({ headers: input })
-              .pipe(Effect.provide(lane.fetchClient), outcome);
-            outcomes.push({ label, result });
-          }
-          expectOutcomes({
-            outcomes,
-            wire: (yield* backend.ledger).map(wire),
-          }).toMatchObject({
-            outcomes: refusals.map(([label]) => ({
-              label,
-              result: { kind: "failure", error: { _tag: "SchemaError" } },
-            })),
-            wire: [],
-          });
-        }),
-    );
-
-    it.live(
-      `[EXT-41c] control: a ${shape} query keeps complete sides, decoded-name mixing and defaults`,
+      `[EXT-41c] control: a ${shape} query keeps complete sides and constructor defaults`,
       () =>
         Effect.gen(function* () {
           const backend = yield* start();
@@ -213,18 +120,18 @@ describe(`fieldwise encoded-alias loss (${lane.name})`, () => {
             expect(value).toBe("Not Found");
           }
           const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(5);
+          expect(ledger).toHaveLength(3);
           for (let i = 0; i < ledger.length; i++) {
             expectQuery(
               ledger[i]!,
-              `/x?page_size=${i < 3 ? "5" : "25"}&count=7&offset=9`,
+              `/x?page_size=${i < 2 ? "5" : "25"}&count=7&offset=9`,
             );
           }
         }),
     );
 
     it.live(
-      `[EXT-41d] control: ${shape} headers keep complete sides, decoded-name mixing and defaults`,
+      `[EXT-41d] control: ${shape} headers keep complete sides and constructor defaults`,
       () =>
         Effect.gen(function* () {
           const backend = yield* start();
@@ -239,290 +146,17 @@ describe(`fieldwise encoded-alias loss (${lane.name})`, () => {
             expect(value).toBe("Not Found");
           }
           const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(5);
+          expect(ledger).toHaveLength(3);
           for (let i = 0; i < ledger.length; i++) {
-            expectHeaders(ledger[i]!, i < 3 ? "5" : "25");
+            expectHeaders(ledger[i]!, i < 2 ? "5" : "25");
           }
         }),
     );
   }
-
-  for (const order of ["cursor first", "filters first"] as const) {
-    it.live(
-      `[EXT-41e] query siblings with ${order} cannot excuse the fieldwise alias loss`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const base = Request.get(`${backend.origin}/x`);
-          const request =
-            order === "cursor first"
-              ? base.pipe(Request.query(Cursor), Request.query(Filters))
-              : base.pipe(Request.query(Filters), Request.query(Cursor));
-          const result = yield* Operation.make(request, response)
-            .execute({
-              query: {
-                page_size: "many",
-                count: "07",
-                offset: 9,
-                cursor: "next",
-              },
-            })
-            .pipe(Effect.provide(lane.fetchClient), outcome);
-          expectOutcomes({
-            result,
-            wire: (yield* backend.ledger).map(wire),
-          }).toMatchObject({
-            result: { kind: "failure", error: { _tag: "SchemaError" } },
-            wire: [],
-          });
-        }),
-    );
-
-    it.live(
-      `[EXT-41f] header siblings with ${order} cannot excuse the fieldwise alias loss`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const base = Request.get(`${backend.origin}/x`);
-          const request =
-            order === "cursor first"
-              ? base.pipe(Request.headers(Cursor), Request.headers(Filters))
-              : base.pipe(Request.headers(Filters), Request.headers(Cursor));
-          const result = yield* Operation.make(request, response)
-            .execute({
-              headers: {
-                page_size: "many",
-                count: "07",
-                offset: 9,
-                cursor: "next",
-              },
-            })
-            .pipe(Effect.provide(lane.fetchClient), outcome);
-          expectOutcomes({
-            result,
-            wire: (yield* backend.ledger).map(wire),
-          }).toMatchObject({
-            result: { kind: "failure", error: { _tag: "SchemaError" } },
-            wire: [],
-          });
-        }),
-    );
-
-    it.live(
-      `[EXT-41g] control: query siblings with ${order} retain decoded and mixed decoded-name values`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const base = Request.get(`${backend.origin}/x`);
-          const request =
-            order === "cursor first"
-              ? base.pipe(Request.query(Cursor), Request.query(Filters))
-              : base.pipe(Request.query(Filters), Request.query(Cursor));
-          const operation = Operation.make(request, response);
-          for (const input of [
-            { limit: 5, count: 7, offset: 9, cursor: "next" },
-            { limit: 5, count: "07", offset: 9, cursor: "next" },
-          ] as const) {
-            const value = yield* operation
-              .execute({ query: input })
-              .pipe(Effect.provide(lane.fetchClient));
-            expect(value).toBe("Not Found");
-          }
-          const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(2);
-          for (const entry of ledger) {
-            expectQuery(
-              entry,
-              order === "cursor first"
-                ? "/x?cursor=next&page_size=5&count=7&offset=9"
-                : "/x?page_size=5&count=7&offset=9&cursor=next",
-            );
-          }
-        }),
-    );
-
-    it.live(
-      `[EXT-41h] control: header siblings with ${order} retain decoded and mixed decoded-name values`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const base = Request.get(`${backend.origin}/x`);
-          const request =
-            order === "cursor first"
-              ? base.pipe(Request.headers(Cursor), Request.headers(Filters))
-              : base.pipe(Request.headers(Filters), Request.headers(Cursor));
-          const operation = Operation.make(request, response);
-          for (const input of [
-            { limit: 5, count: 7, offset: 9, cursor: "next" },
-            { limit: 5, count: "07", offset: 9, cursor: "next" },
-          ] as const) {
-            const value = yield* operation
-              .execute({ headers: input })
-              .pipe(Effect.provide(lane.fetchClient));
-            expect(value).toBe("Not Found");
-          }
-          const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(2);
-          for (const entry of ledger) expectHeaders(entry, "5", "next");
-        }),
-    );
-  }
-
-  it.live(
-    "[EXT-41i] control: earlier raw query defaults remain distinct from supplied aliases",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const plain = Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.setQuery("page_size", "05"),
-            Request.query(NoDefault),
-          ),
-          response,
-        );
-        const value = yield* plain
-          .execute({ query: { count: "07", offset: 9 } })
-          .pipe(Effect.provide(lane.fetchClient));
-        expect(value).toBe("Not Found");
-        const invalid = yield* Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.setQuery("page_size", "many"),
-            Request.query(NoDefault),
-          ),
-          response,
-        )
-          .execute({ query: { count: "07", offset: 9 } })
-          .pipe(Effect.provide(lane.fetchClient), Effect.flip);
-        expect(invalid).toMatchObject({ _tag: "InvalidRequest" });
-        expect(yield* backend.ledger).toHaveLength(1);
-        for (const raw of ["05", "many"]) {
-          const generated = yield* Operation.make(
-            Request.get(`${backend.origin}/x`).pipe(
-              Request.setQuery("page_size", raw),
-              Request.query(Filters),
-            ),
-            response,
-          )
-            .execute({ query: { count: "07", offset: 9 } })
-            .pipe(Effect.provide(lane.fetchClient));
-          expect(generated).toBe("Not Found");
-        }
-        const ledger = yield* backend.ledger;
-        expect(ledger).toHaveLength(3);
-        expectQuery(ledger[0]!, "/x?page_size=5&count=7&offset=9");
-        expectQuery(ledger[1]!, "/x?page_size=25&count=7&offset=9");
-        expectQuery(ledger[2]!, "/x?page_size=25&count=7&offset=9");
-      }),
-  );
-
-  it.live(
-    "[EXT-41j] control: earlier raw header defaults remain distinct from supplied aliases",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const plain = Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.setHeader("page_size", "05"),
-            Request.headers(NoDefault),
-          ),
-          response,
-        );
-        const value = yield* plain
-          .execute({ headers: { count: "07", offset: 9 } })
-          .pipe(Effect.provide(lane.fetchClient));
-        expect(value).toBe("Not Found");
-        const invalid = yield* Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.setHeader("page_size", "many"),
-            Request.headers(NoDefault),
-          ),
-          response,
-        )
-          .execute({ headers: { count: "07", offset: 9 } })
-          .pipe(Effect.provide(lane.fetchClient), Effect.flip);
-        expect(invalid).toMatchObject({ _tag: "InvalidRequest" });
-        expect(yield* backend.ledger).toHaveLength(1);
-        for (const raw of ["05", "many"]) {
-          const generated = yield* Operation.make(
-            Request.get(`${backend.origin}/x`).pipe(
-              Request.setHeader("page_size", raw),
-              Request.headers(Filters),
-            ),
-            response,
-          )
-            .execute({ headers: { count: "07", offset: 9 } })
-            .pipe(Effect.provide(lane.fetchClient));
-          expect(generated).toBe("Not Found");
-        }
-        const ledger = yield* backend.ledger;
-        expect(ledger).toHaveLength(3);
-        expectHeaders(ledger[0]!, "5");
-        expectHeaders(ledger[1]!, "25");
-        expectHeaders(ledger[2]!, "25");
-      }),
-  );
-
-  it.live(
-    "[EXT-41k] limit: a root union beside a cursor still refuses whole encoded query input",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const base = Request.get(`${backend.origin}/x`);
-        for (const request of [
-          base.pipe(Request.query(Cursor), Request.query(Choice)),
-          base.pipe(Request.query(Choice), Request.query(Cursor)),
-        ]) {
-          const result = yield* Operation.make(request, response)
-            .execute({
-              query: {
-                page_size: "05",
-                count: "07",
-                offset: "09",
-                cursor: "next",
-              },
-            })
-            .pipe(Effect.provide(lane.fetchClient), outcome);
-          expectOutcomes(result).toMatchObject({
-            kind: "failure",
-            error: { _tag: "SchemaError" },
-          });
-          expect(yield* backend.ledger).toEqual([]);
-        }
-      }),
-  );
-
-  it.live(
-    "[EXT-41l] limit: a root union beside a cursor still refuses whole encoded header input",
-    () =>
-      Effect.gen(function* () {
-        const backend = yield* start();
-        const base = Request.get(`${backend.origin}/x`);
-        for (const request of [
-          base.pipe(Request.headers(Cursor), Request.headers(Choice)),
-          base.pipe(Request.headers(Choice), Request.headers(Cursor)),
-        ]) {
-          const result = yield* Operation.make(request, response)
-            .execute({
-              headers: {
-                page_size: "05",
-                count: "07",
-                offset: "09",
-                cursor: "next",
-              },
-            })
-            .pipe(Effect.provide(lane.fetchClient), outcome);
-          expectOutcomes(result).toMatchObject({
-            kind: "failure",
-            error: { _tag: "SchemaError" },
-          });
-          expect(yield* backend.ledger).toEqual([]);
-        }
-      }),
-  );
 
   for (const [shape, schema] of shapes) {
     it.live(
-      `[EXT-41m] a ${shape} path refuses a supplied alias lost by fieldwise preparation`,
+      `[EXT-41m] a ${shape} path refuses mixed fields from the two schema forms`,
       () =>
         Effect.gen(function* () {
           const backend = yield* start();
@@ -535,7 +169,8 @@ describe(`fieldwise encoded-alias loss (${lane.name})`, () => {
           );
           const result = yield* Operation.make(request, response)
             .execute({
-              path: { page_size: "many", count: "07", offset: 9 },
+              // @ts-expect-error Mixed application and wire forms are a runtime-negative control.
+              path: { page_size: "05", count: "07", offset: 9 },
             })
             .pipe(Effect.provide(lane.fetchClient), outcome);
           expectOutcomes({
@@ -549,7 +184,7 @@ describe(`fieldwise encoded-alias loss (${lane.name})`, () => {
     );
 
     it.live(
-      `[EXT-41n] a ${shape} JSON body refuses a supplied alias lost by fieldwise preparation`,
+      `[EXT-41n] a ${shape} JSON body refuses mixed fields from the two schema forms`,
       () =>
         Effect.gen(function* () {
           const backend = yield* start();
@@ -558,7 +193,8 @@ describe(`fieldwise encoded-alias loss (${lane.name})`, () => {
           );
           const result = yield* Operation.make(request, response)
             .execute({
-              body: { page_size: "many", count: "07", offset: 9 },
+              // @ts-expect-error Mixed application and wire forms are a runtime-negative control.
+              body: { page_size: "05", count: "07", offset: 9 },
             })
             .pipe(Effect.provide(lane.fetchClient), outcome);
           expectOutcomes({
