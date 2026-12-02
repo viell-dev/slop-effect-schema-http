@@ -30,9 +30,10 @@ import * as UrlEncoding from "./UrlEncoding.js";
  *
  * @remarks
  * Covers computed-field failures, URL-rendering and {@link mapBaseUrl} exceptions, a path value
- * that does not encode to one value, and fields that do not fit the schemas bound to their group.
- * Schema failures of the caller's input remain separate `SchemaError` values.
- * A failed check of a group names its fields and leaves out their values, which may be credentials.
+ * that does not encode to one value, a raw value in a query or header group that a schema states,
+ * and group schema output the group cannot write. Schema failures of the caller's input remain
+ * separate `SchemaError` values. A refusal names fields and leaves out their values, which may be
+ * credentials.
  */
 export class InvalidRequest extends Data.TaggedError("InvalidRequest")<{
   readonly message: string;
@@ -990,7 +991,7 @@ export interface PathValue<
  * @remarks
  * The value arrives under its name in `{ path }`, and without a schema it is a string. A schema has
  * to encode to one {@link PathScalar}, and a value that gets past that type, as under `Schema.Any`,
- * is an {@link InvalidRequest}. The input is an {@link Input} of the schema, so it takes either side.
+ * is an {@link InvalidRequest}. The input is an {@link Input} of the schema, in either of its forms.
  * Declare a value once and reuse it across templates and definitions.
  */
 export const pathValue: {
@@ -1129,6 +1130,9 @@ const renderedPath = <S extends Schema.Top>(
  * and escaping each dynamic value is up to it. The value under `path` is an {@link Input} of the
  * schema, so a scalar schema takes a scalar and a struct takes its fields. A scalar is one value for
  * the whole `path`, so it does not stack with another scalar of a different type or with a template.
+ * A struct reads the whole `path` input as one value, so beside a template it has to state the
+ * template's fields too: under the strict {@link ParseOptions}, a field it does not state is
+ * refused.
  *
  * Encoding does not make a value safe. A `/` in a value cannot add a segment, but `..` and an empty
  * string have nothing to encode, and the client may resolve a dot segment. Constrain a value from a
