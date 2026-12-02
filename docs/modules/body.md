@@ -140,18 +140,18 @@ choice decides what is converted and how a refusal reads:
 
 <<< ../../examples/modules/body.ts#free-form
 
-| Value given as the field     | `Schema.Any`                               | `Body.json`                                 | `Schema.Unknown`                   | `Schema.Record(String, Unknown)`            |
-| ---------------------------- | ------------------------------------------ | ------------------------------------------- | ---------------------------------- | ------------------------------------------- |
-| JSON values                  | Written                                    | Written                                     | Written                            | Written                                     |
-| A `Date`                     | ISO text, through its `toJSON`             | ISO text, through its `toJSON`              | `Expected JSON value` at the field | `{}`                                        |
-| A class instance with fields | Its fields                                 | Its fields                                  | `Expected JSON value` at the field | Its fields                                  |
-| `Option.some(1)`             | `{"_id":"Option","_tag":"Some","value":1}` | `{"_id":"Option","_tag":"Some","value":1}`  | `Expected JSON value` at the field | `{"value":1}`: its own fields, without the tag |
-| An object with an `undefined` field | That field left out                 | That field left out                         | `Expected JSON value` at the field | `Expected JSON value` at the record's field |
-| `NaN`                        | `null`                                     | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected object` at the field              |
-| A bigint                     | `HttpBodyError`                            | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected object` at the field              |
-| A `Map` or a `Set`           | `{}`                                       | `HttpBodyError`: `cannot encode Map`        | `Expected JSON value` at the field | `{}`                                        |
-| A `Uint8Array`               | Its positions, as `{"0":1}`                | `HttpBodyError`: `cannot encode Uint8Array` | `Expected JSON value` at the field | Its positions, as `{"0":1}`                 |
-| An object holding a function | The function left out                      | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected JSON value` at the record's field |
+| Value given as the field            | `Schema.Any`                               | `Body.json`                                 | `Schema.Unknown`                   | `Schema.Record(String, Unknown)`               |
+| ----------------------------------- | ------------------------------------------ | ------------------------------------------- | ---------------------------------- | ---------------------------------------------- |
+| JSON values                         | Written                                    | Written                                     | Written                            | Written                                        |
+| A `Date`                            | ISO text, through its `toJSON`             | ISO text, through its `toJSON`              | `Expected JSON value` at the field | `{}`                                           |
+| A class instance with fields        | Its fields                                 | Its fields                                  | `Expected JSON value` at the field | Its fields                                     |
+| `Option.some(1)`                    | `{"_id":"Option","_tag":"Some","value":1}` | `{"_id":"Option","_tag":"Some","value":1}`  | `Expected JSON value` at the field | `{"value":1}`: its own fields, without the tag |
+| An object with an `undefined` field | That field left out                        | That field left out                         | `Expected JSON value` at the field | `Expected JSON value` at the record's field    |
+| `NaN`                               | `null`                                     | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected object` at the field                 |
+| A bigint                            | `HttpBodyError`                            | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected object` at the field                 |
+| A `Map` or a `Set`                  | `{}`                                       | `HttpBodyError`: `cannot encode Map`        | `Expected JSON value` at the field | `{}`                                           |
+| A `Uint8Array`                      | Its positions, as `{"0":1}`                | `HttpBodyError`: `cannot encode Uint8Array` | `Expected JSON value` at the field | Its positions, as `{"0":1}`                    |
+| An object holding a function        | The function left out                      | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected JSON value` at the record's field    |
 
 The `Schema.Any` and `Schema.Unknown` columns hold at any depth. Inside a record, each value is read
 as `Schema.Unknown` reads it, so a `Date`, a `Map` or anything else that is not JSON fails there
@@ -177,10 +177,10 @@ and charset parameters do not select another encoding. Use `Body.bytes` with an 
 for strict or non-UTF-8 data.
 
 `Body.json` and encoders composed from it, such as `Body.json.pipe(Body.encodeSchema(schema))`, use
-the library's JSON writer. `Body.jsonSchema` does not: it writes with Effect's `HttpBody.json`, which
-is `JSON.stringify`, so the checks below do not apply to it. The library's writer honours `toJSON`
-and checks what that conversion returns. Before anything is sent, it refuses with `HttpBodyError`
-naming the position:
+the library's JSON writer. `Body.jsonSchema` does not: it writes with Effect's `HttpBody.json`,
+which is `JSON.stringify`, so the checks below do not apply to it. The library's writer honours
+`toJSON` and checks what that conversion returns. Before anything is sent, it refuses with
+`HttpBodyError` naming the position:
 
 - non-finite numbers, bigints, functions and symbols;
 - `undefined` in an array, including a hole and a `toJSON` that returns `undefined`;
@@ -188,8 +188,8 @@ naming the position:
 - objects whose content is not in their own fields, such as a `Map`, a `Set`, binary data, a
   `RegExp`, an `Error`, `URLSearchParams`, `FormData`, `Headers`, a `Blob` or a boxed symbol.
 
-Under `Body.jsonSchema`, the schema's JSON codec converts first: `Schema.Number` writes `NaN` as
-the text `"NaN"`, as [Optional fields and numbers](#optional-fields-and-numbers) shows.
+Under `Body.jsonSchema`, the schema's JSON codec converts first: `Schema.Number` writes `NaN` as the
+text `"NaN"`, as [Optional fields and numbers](#optional-fields-and-numbers) shows.
 
 Plain objects, class instances and `Schema.Class` values write their fields, and values such as
 `Option`, `Chunk` and `DateTime` write what their `toJSON` returns. So does a `Redacted`, whose
@@ -210,8 +210,8 @@ nesting limit of its own. Nesting deeper than the engine's own `JSON.stringify` 
 `HttpBodyError` under either writer. That limit depends on the engine and its stack: Node 24 on
 Windows stops at about 4,700 levels, while Node 26 on Linux writes over a million. A recursive
 schema can overflow the stack sooner while Effect reads the value, which is a defect; see
-[Limits](../limits.md#effect-behaviour-the-library-does-not-correct). An empty incoming body is
-a decoding error. Choose `Body.jsonSchema` to validate the application shape, or `Body.empty` for a
+[Limits](../limits.md#effect-behaviour-the-library-does-not-correct). An empty incoming body is a
+decoding error. Choose `Body.jsonSchema` to validate the application shape, or `Body.empty` for a
 response with no useful body.
 
 Use `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` when a schema supplies the

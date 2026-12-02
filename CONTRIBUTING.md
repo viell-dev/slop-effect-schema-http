@@ -290,11 +290,12 @@ changing a comment does not silently change the API's promised behavior.
 Document ownership follows the reader's task: Request/Body teach ordinary bindings;
 `docs/schema-input.md` owns how a value is read, the parse options and what is sent;
 `docs/schema-groups.md` owns how a group's schema relates to raw declarations; Limits owns runtime
-compatibility, the Effect behaviour the library does not correct, and recovery; Design owns architectural invariants; release articles own chronological deltas. Keep
-editor docblocks self-contained for the common rule and material failure caveats, then link the
-reference instead of repeating every proof condition. When a rule changes, review its owning
-reference, affected task example, editor comment, active caveat and migration together. Preserve
-existing URLs/anchors with short onward links when moving details.
+compatibility, the Effect behaviour the library does not correct, and recovery; Design owns
+architectural invariants; release articles own chronological deltas. Keep editor docblocks
+self-contained for the common rule and material failure caveats, then link the reference instead of
+repeating every proof condition. When a rule changes, review its owning reference, affected task
+example, editor comment, active caveat and migration together. Preserve existing URLs/anchors with
+short onward links when moving details.
 
 README provides purpose, a small example, installation and navigation. The site describes the
 behavior of the version it documents. Release articles under `docs/release-notes/` explain what
@@ -329,18 +330,18 @@ Markdown fence the compiler does not see fails unless `scripts/check-doc-example
 a reason. It then executes all three introductory guides, the current release's migration example,
 the schema input reference, all eight module examples and every recipe through the built package's
 public entry points. Snippets of release articles before 0.21 live in `examples/archive/` and show
-that release's behaviour; they are neither type-checked nor run. The pages import
-their code regions directly. Examples use synthetic clients and make no external requests; runtime
-assertions verify the shown results. When changing onboarding, also copy its displayed snippets into
-a fresh consumer of the published version and run the documented commands without a checkout.
-`docs:build` builds the static site, fails on VitePress dead links or missing snippets, and checks
-rendered internal pages, assets, anchors and package facts. Those facts include the rendered
-`library-version`, the release status paragraphs, every install command, that each page is in the
-site navigation or deliberately unlisted, and that the commands, workflows, inputs and jobs named in
-this guide and RELEASING exist. External links are reviewed separately. `docs:dev` starts the local
-development server; `docs:preview` serves the production build on `127.0.0.1`. It uses the Vite
-preview server shipped with VitePress because this pinned VitePress version's own preview command
-ignores the host option. Keep development and preview servers on loopback.
+that release's behaviour; they are neither type-checked nor run. The pages import their code regions
+directly. Examples use synthetic clients and make no external requests; runtime assertions verify
+the shown results. When changing onboarding, also copy its displayed snippets into a fresh consumer
+of the published version and run the documented commands without a checkout. `docs:build` builds the
+static site, fails on VitePress dead links or missing snippets, and checks rendered internal pages,
+assets, anchors and package facts. Those facts include the rendered `library-version`, the release
+status paragraphs, every install command, that each page is in the site navigation or deliberately
+unlisted, and that the commands, workflows, inputs and jobs named in this guide and RELEASING exist.
+External links are reviewed separately. `docs:dev` starts the local development server;
+`docs:preview` serves the production build on `127.0.0.1`. It uses the Vite preview server shipped
+with VitePress because this pinned VitePress version's own preview command ignores the host option.
+Keep development and preview servers on loopback.
 
 Required pull-request CI runs the example and site build with read-only permissions. Main pushes
 verify changes without deploying unreleased documentation. The separate `pages.yml` workflow runs

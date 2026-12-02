@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 // #region imports
-import { Effect, Schema } from "effect";
+import { Effect, Schema, SchemaTransformation } from "effect";
 import { Body, Request } from "viell-effect-schema-http";
 // #endregion imports
 
@@ -33,6 +33,26 @@ const lenient = Request.compile(createPerson, {
 );
 // #endregion strict
 assert.match(await failure(strict), /\["nmae"\]/);
+
+// #region strict-encoding
+const Stamped = Schema.Struct({ name: Schema.String }).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ name: Schema.String }),
+    SchemaTransformation.transform({
+      decode: (person) => person,
+      // This encoder writes a key the wire side does not state.
+      encode: (person) => ({ ...person, stamp: "v1" }),
+    }),
+  ),
+);
+const createStamped = Request.post("/people").pipe(
+  Request.body(Body.jsonSchema(Stamped)),
+);
+
+// Refused: strictness applies to encoding too, so ["stamp"] is an excess key.
+const stamped = Request.compile(createStamped, { body: { name: "Ada" } });
+// #endregion strict-encoding
+assert.match(await failure(stamped), /\["stamp"\]/);
 assert.equal(
   jsonText(await Effect.runPromise(lenient)),
   '{"name":"Ada","age":"36"}',
@@ -124,6 +144,9 @@ const after = Request.get("https://soap.test/service").pipe(
     }),
   ),
 );
+
+// Unbinding alone does not help: the raw `?wsdl` stays, and the new schema refuses it too.
+const rebound = before.pipe(Request.unbind("query"), Request.query(Operation));
 // #endregion raw-beside
 assert.match(
   await failure(Request.compile(before, { query: { op: "describe" } })),
@@ -136,6 +159,71 @@ assert.equal(
     )
   ).request.url,
   "https://soap.test/service?wsdl&op=describe",
+);
+assert.match(
+  await failure(Request.compile(rebound, { query: { op: "describe" } })),
+  /cannot also hold raw values: "wsdl"/,
+);
+
+// #region path-renderer
+const thing = Request.pathValue("thing");
+const renderRest = (
+  input: { readonly rest: string },
+  encode: (value: string) => string,
+) => `/${encode(input.rest)}`;
+
+// Refused: the renderer's schema reads the whole path value, where `thing` is an excess key.
+const beforeRenderer = Request.get("/things").pipe(
+  Request.path`/${thing}`,
+  Request.path(Schema.Struct({ rest: Schema.String }), renderRest),
+);
+
+// State the template's field in the renderer's schema too: /things/a/b.
+const afterRenderer = Request.get("/things").pipe(
+  Request.path`/${thing}`,
+  Request.path(
+    Schema.Struct({ thing: Schema.String, rest: Schema.String }),
+    renderRest,
+  ),
+);
+// #endregion path-renderer
+const pathInput = { path: { thing: "a", rest: "b" } };
+assert.match(
+  await failure(Request.compile(beforeRenderer, pathInput)),
+  /\["thing"\]/,
+);
+assert.equal(
+  (await Effect.runPromise(Request.compile(afterRenderer, pathInput))).request
+    .url,
+  "/things/a/b",
+);
+
+// #region removal
+const Limited = Schema.Struct({
+  limit: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(25)),
+  ),
+});
+const limited = Request.get("/things").pipe(Request.query(Limited));
+
+// No longer refused, and still ?limit=25: a removal takes out raw values only.
+const stillLimited = limited.pipe(Request.removeQuery("limit"));
+
+// Make the field optional in a variant that may leave it out: /things.
+const unlimited = limited.pipe(
+  Request.unbind("query"),
+  Request.query(
+    Schema.Struct({ limit: Schema.optional(Schema.FiniteFromString) }),
+  ),
+);
+// #endregion removal
+assert.equal(
+  (await Effect.runPromise(Request.compile(stillLimited, {}))).request.url,
+  "/things?limit=25",
+);
+assert.equal(
+  (await Effect.runPromise(Request.compile(unlimited, {}))).request.url,
+  "/things",
 );
 
 // #region omitted-group
