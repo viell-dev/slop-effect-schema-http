@@ -132,9 +132,10 @@ Keep core construction, compilation and combinator cases in `Request.test.ts` an
 
 - Request URL, raw/header/query fields, path and body cases belong in `Request.url.test.ts`,
   `Request.fields.test.ts`, `Request.path.test.ts` and `Request.body.test.ts`.
-- Request schema-side selection, caller fields under unions and group settlement belong in
-  `Request.schema-input.test.ts`, `Request.union-input.test.ts` and `Request.groups.test.ts`.
-  Existing focused default, preservation and recovery regression files retain their specific scope.
+- Request schema reading, its parity with plain Effect and the parse options belong in
+  `Request.schema-input.test.ts`; a group's shape and an omitted group belong in
+  `Request.groups.test.ts` and `Request.omittable.test.ts`. A parity case compares the library with
+  the same Effect calls made directly, and a difference is a defect in the library.
 - Operation retry/timeout/attempt behavior, logging, mapping and variants belong in
   `Operation.policy.test.ts`, `Operation.logging.test.ts`, `Operation.mapping.test.ts` and
   `Operation.variants.test.ts`. Real transport cases stay in `Operation.socket.test.ts`.
@@ -287,9 +288,9 @@ help. Keep source comments, module guides, README, examples and the design contr
 changing a comment does not silently change the API's promised behavior.
 
 Document ownership follows the reader's task: Request/Body teach ordinary bindings;
-`docs/schema-input.md` owns detailed constructor/encoded reading and preservation/default bounds;
-`docs/schema-groups.md` owns declaration/default/stacking rules; Limits owns runtime compatibility
-and recovery; Design owns architectural invariants; release articles own chronological deltas. Keep
+`docs/schema-input.md` owns how a value is read, the parse options and what is sent;
+`docs/schema-groups.md` owns how a group's schema relates to raw declarations; Limits owns runtime
+compatibility, the Effect behaviour the library does not correct, and recovery; Design owns architectural invariants; release articles own chronological deltas. Keep
 editor docblocks self-contained for the common rule and material failure caveats, then link the
 reference instead of repeating every proof condition. When a rule changes, review its owning
 reference, affected task example, editor comment, active caveat and migration together. Preserve
@@ -325,8 +326,10 @@ The first command type-checks `examples/**/*.ts` without `skipLibCheck`, checks 
 against generated declarations, requires a docblock on every member of a public interface, resolves
 every `{@link}`, and type-checks every `@example` and standalone Markdown TypeScript block. A
 Markdown fence the compiler does not see fails unless `scripts/check-doc-examples.mjs` lists it with
-a reason. It then executes all three introductory guides, the current migration examples, all eight
-module examples and every recipe through the built package's public entry points. The pages import
+a reason. It then executes all three introductory guides, the current release's migration example,
+the schema input reference, all eight module examples and every recipe through the built package's
+public entry points. Snippets of release articles before 0.21 live in `examples/archive/` and show
+that release's behaviour; they are neither type-checked nor run. The pages import
 their code regions directly. Examples use synthetic clients and make no external requests; runtime
 assertions verify the shown results. When changing onboarding, also copy its displayed snippets into
 a fresh consumer of the published version and run the documented commands without a checkout.

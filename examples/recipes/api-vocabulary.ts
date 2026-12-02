@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { Effect } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 // #region vocabulary
-import { flow, Schema } from "effect";
+import { Effect, flow, Schema } from "effect";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 
 const paged = (page: number, size: number) => Request.setQuery({ page, size });
@@ -39,18 +38,21 @@ const sameTable = getThings.pipe(Operation.mapRequest(tableDefaults));
 
 // #region typed
 const Paging = Schema.Struct({
-  page: Schema.optional(Schema.FiniteFromString),
-  size: Schema.optional(Schema.FiniteFromString),
+  page: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(0)),
+  ),
+  size: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(25)),
+  ),
 });
 const Sorting = Schema.Struct({
   sort: Schema.optional(Schema.Literals(["name", "created"])),
 });
-
-const pageable = Request.query(Paging);
-const sortable = Request.query(Sorting);
+// A group takes one schema, so compose the vocabulary when defining the request.
+const ThingSearch = Schema.Struct({ ...Paging.fields, ...Sorting.fields });
 
 const searchThings = Operation.make(
-  Request.get("/things").pipe(api, paged(0, 25), pageable, sortable),
+  Request.get("/things").pipe(api, Request.query(ThingSearch)),
   Response.status(200, Body.jsonSchema(Schema.Array(Thing))),
 );
 
@@ -78,7 +80,7 @@ assert.deepEqual(sent, [
   "https://api.example.test/v1/things?page=1&size=25&sort=name",
 ]);
 
-// A raw edit has to fit the schema, and that check runs when the request is prepared.
+// A raw value in a group a schema states is refused when the request is prepared.
 const unsortable = searchThings.pipe(Operation.mapRequest(sorted("price")));
 const refused = await Effect.runPromise(
   Effect.flip(unsortable.execute({ query: {} })).pipe(provided),

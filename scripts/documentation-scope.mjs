@@ -9,12 +9,18 @@ const examples = new Set([
   "examples/overview.ts",
   "examples/quickstart.ts",
   "examples/usage.ts",
-  "examples/opaque-neighbor.ts",
-  "examples/union-annotations.ts",
-  ...Array.from(
-    { length: 19 },
-    (_, index) => `examples/migration-0-${index + 2}.ts`,
-  ),
+  "examples/schema-input.ts",
+  "examples/migration-0-21.ts",
+  // Snippets of the articles before 0.21, which show that release's behaviour. Their earlier
+  // paths stay allowed so a correction rooted at an older tag can still move or fix them.
+  ...["opaque-neighbor", "union-annotations"].flatMap((name) => [
+    `examples/${name}.ts`,
+    `examples/archive/${name}.ts`,
+  ]),
+  ...Array.from({ length: 19 }, (_, index) => [
+    `examples/migration-0-${index + 2}.ts`,
+    `examples/archive/migration-0-${index + 2}.ts`,
+  ]).flat(),
   ...[
     "body",
     "interaction",

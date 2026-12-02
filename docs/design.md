@@ -31,9 +31,11 @@ disturbs the original. Defaults serve the common case and never prevent a less c
 consumer-owned contracts. It adds no transport, runtime, service registry, logging facility, cache,
 or configuration provider. Where Effect already defines a behavior, the library delegates to it:
 
-- `Body.json` writes with the engine's `JSON.stringify`, as `HttpBody.json` does. Unlike
-  `HttpBody.json`, it first refuses a value that writer would omit or replace; see
-  [Bodies](#bodies).
+- Schema-backed input goes through Effect's own schema calls, once, and the request carries what
+  they write; see [A schema has two sides](#a-schema-has-two-sides).
+- `Body.jsonSchema` writes as `HttpBody.jsonSchema` does. `Body.json` writes with the engine's
+  `JSON.stringify`, as `HttpBody.json` does, but first refuses a value that writer would omit or
+  replace; see [Bodies](#bodies).
 - `Policy.transient` follows the classification of `HttpClient.retryTransient`.
 - `Policy.retryAfterDelay` reads `Retry-After` with `Headers.parseRetryAfter`.
 - Requests are dispatched through the `HttpClient` service, so client middleware and providers apply
@@ -58,7 +60,8 @@ does.
 
 **Schemas are optional to choose and binding when chosen.** A field with no schema takes plain
 input. A chosen schema decides what is valid, and input cannot skip that check, though a caller need
-not build a typed value first.
+not build a typed value first. What the schema does with a value is Effect's, and the library does
+not correct it.
 
 **Finite bodies first.** Streaming request and response bodies are deferred. The finite-body design
 must not foreclose them.
@@ -66,16 +69,15 @@ must not foreclose them.
 These principles give a few rules that the sections below state in full:
 
 - Bindings add, and nothing replaces silently. The constructor path and `Request.path` join, and
-  later schemas add fields. Functions that say they replace, such as `Request.setQuery` and
+  each binding adds its input. Functions that say they replace, such as `Request.setQuery` and
   `Request.baseUrl`, still do, and `Request.unbind` starts a group again.
-- A schema states the shape of its group: once any schema is bound to headers or query, every header
-  or query field the request declares must be a name some schema allows. A raw value under such a
-  name is a default, and any other name is an error.
+- A schema states the shape of its group: a query or header group has one schema or raw values,
+  never both, and a second schema is an error.
 - A request's own declaration wins. Automatic `Accept`, `Content-Type` and `Content-Length` apply
   only when the request declares nothing.
 - What is written is what the client receives. Path text is joined exactly, a constructor query
-  keeps its spelling until something edits that entry or a schema covers it, header names keep their
-  spelling unless a schema covers them, and a fragment stays on the request.
+  keeps its spelling until something edits that entry, header names keep the spelling they were
+  written with, and a fragment stays on the request.
 
 ## Requests
 
@@ -105,274 +107,55 @@ exactly.
 other bindings.
 
 A query or header binding makes its input key optional when `Request.Input<S>` accepts `{}`. An
-all-optional struct qualifies, and a union qualifies when one member does. Stacked bindings
-intersect their input contributions, so every binding on the group has to permit omission. A
-required field stays required even when a raw default supplies its name.
+all-optional struct qualifies, and a union qualifies when one member does.
 
-An absent or `undefined` query or header group is read as `{}` inside each binding, before schema
-validation or accounting for the caller's fields. Omitting it therefore behaves exactly like an
-explicit `{}`, including constructor defaults and refinements that can reject an empty object. Other
-explicit values, including `null`, are validated as given. With TypeScript's
-`exactOptionalPropertyTypes`, an explicit `undefined` still has to fit the schema's input.
-`Request.mapInput` keeps its declared argument, and `Request.unbind` still removes the group. Path
-and body keys remain required. The call still takes an input object: `execute({})` works for
-omittable groups, and `execute()` remains a compile error.
+An omitted query or header group is read as `{}` and goes through the schema, including constructor
+defaults and refinements that can reject an empty object. A group that is present goes to the schema
+as given, `undefined` and `null` included. `Request.mapInput` keeps its declared argument, and
+`Request.unbind` still removes the group. Path and body keys remain required. The call still takes
+an input object: `execute({})` works for omittable groups, and `execute()` remains a compile error.
 
 ### A schema has two sides
 
-A schema-backed input accepts constructor input, encoded input or a supported mix by field. The
-request carries what the schema writes. Preparation prioritizes construction, whole decoding and
-then fieldwise recovery; it must not invent a conversion. Fieldwise recovery reads objects; it never
-rebuilds a list as an object keyed by its indexes.
+A schema-backed input is one whole value, in the schema's application form or its wire form. The
+library passes it through the schema once and sends what the schema writes. It does not take the
+value apart, merge it with other values, or compare what the schema writes with what was given.
+Effect's parse options are the consumer's choice, through `Request.ParseOptions`, and strict by
+default: `{ onExcessProperty: "error" }`. Options that leave out `onExcessProperty` get `"error"`.
 
-Every route accounts for what the caller gave, at the root as in a field read on its own, so a
-default never takes a supplied field's place. A constructor has to keep every supplied field, a
-decoder reads strictly first, and field by field each field's reading accounts for its slice while
-the object's constructor, which runs again over the results, strictly first, accounts for the rest.
-A constructor that lost a field gives way to a strict constructor, the decoder or a reading by field
-that loses fewer of those fields. What is still lost is refused, unless another schema of the group
-takes it and this schema sends nothing in its place. A field given under both its names therefore
-refuses, even where the two agree: no route reads both, and codecs give no trustworthy equality
-between sides, so this restricts the input rather than finding a contradiction. A key a decoder or
-transformation adds is not the caller's. One rule, judged on the values each route actually made,
-replaces proofs from a schema's shape, which left gaps wherever a shape could not be told apart.
-What a decoder strips still comes from its strict failure, because its value does not show it. The
-costs are that defaults, checks and decoders can run more than once, that a list, tuple or record
-whose items are on different sides refuses, since each is read as a whole, and that the caller has
-to keep the value unchanged until preparation ends. The [input
-reference](./schema-input.md#constructor-default-validation) owns the detailed rules and type
-boundaries.
+One pass is three of Effect's calls, each with those options. The value is read as the application
+form with the schema's `makeEffect`; if that fails, it is decoded as the wire form with
+`Schema.decodeUnknownEffect`; the result is encoded with `Schema.encodeEffect`. An encoding failure
+is reported as it is, with no other reading. When both readings fail, the `SchemaError` holds both
+issues in a composite, the application form's first, and only one when their messages are the same.
+`Request.Input<S>` is `S["~type.make.in"] | S["Encoded"]`, or one of them when they are identical.
+For `Body.jsonSchema` the codec is `Schema.toCodecJson(schema)` and the write is Effect's
+`HttpBody.json`, the same as Effect's `HttpBody.jsonSchema`.
 
-A value that cannot be written strictly is written loosely, but each union in it, in a class's
-fields too, by its first member that holds the whole value. A member holds it where it writes it
-strictly, or where it states every key the value holds and only its own parts keep the write from
-being strict, as a class instance's own fields or an encoder that hands on a key do. An open member
-is tried in its place in the order, so it does not take a value an earlier member holds. Only where
-no member can is the union written as Effect writes it. A strict attempt is not proof that the
-member cannot write loosely, because Effect gives the write's options to the schema's own steps. So
-where the member written as Effect writes drops a field the caller gave, a member that states every
-key is tried loosely in its place, and every such member is tried before the write fails. It may not
-write a field under a name the caller gave where the value holds nothing by that name. Under `oneOf`
-a dropping member does not count against it, and where two or more such members write the value, no
-other is tried and the dropping write stands. Where every other member the loose write could take
-would drop a field the caller gave, the members that state every key go first, so no write is made
-only to be set aside and a recursive union does not write each level twice. These attempts follow
-what the caller gave, so they run only where the union's value comes from plain data: not in or
-below a value that is not, and, where the value cannot be matched with a place in the caller's, only
-if all of it is plain data. Nor do they try a member whose write would take a `Some` holding an
-object or list. Effect reads such a payload as it writes it, and what that drops is seen only by the
-check after the write, which compares it only where the codec has a source and no other schema at
-that place reads the `Some` another way; a union cannot see the unions around it to tell. A member's
-encoding links, and those of its parts, count wherever they lead to a schema that could take such a
-`Some`, whatever the value holds: Effect writes a link after the parts inside it, and its
-transformation can build any value. So do a declaration's links and type parameters, a class's
-included, since its parser can change the value before a link that passes it through. Only an Option
-codec's own link is followed with the value, and only where Effect's own getters unwrap it. A later
-member that holds the value can then write it in the place of one not tried, with its own encoding,
-which is not Effect's first fit.
+**The library is never worse than plain Effect.** For every group and body binding, tests compare
+what a request carries, or the error it fails with, with the same calls made directly on the same
+value with the same options and codec. A difference is a defect in the library. Everything else
+Effect does with a value is Effect's behaviour: [Limits](./limits.md#effect-behaviour-the-library-does-not-correct)
+lists the surprising cases, and the ones that look like defects in Effect are reported upstream. The
+library does not work around them.
 
-These checks, and the relaxed write's below, run only where preparation can establish what the
-caller gave: on plain data, judged place by place. Plain data is a list whose prototype is
-`Array.prototype` or `null`, or an object whose prototype is `Object.prototype` or `null`, that
-holds only own data properties, none of them named after an `Object.prototype` member, under a
-schema that states no field and no wire name named after one there. A proxy over plain data is plain
-data too, because nothing tells it from its target, so its traps run. A value held behind an
-accessor, a class instance, `Schema.Class` instances among them, and a schema or union tag that uses
-such a name read as Effect reads them: where the facts cannot be established, the value keeps its
-earlier reading.
-
-For visible fields the rule is kept or refused. Strict reads and actual-consumption evidence protect
-it across unions and stacked bindings; opaque values retain their schema's reading. The
-[limits](./schema-input.md#active-limits-and-recovery) give the places where the library cannot see
-what the caller gave or what the schema did with it, and the valid readings it refuses. They are
-settled: closing one would need a guess about a value or a codec, or machinery that its benefit does
-not justify. A report of a supplied field lost on plain data outside them is a defect.
-
-Two rules decide how normalization and field-loss accounting read a value.
-
-The first rule counts only members that can read the caller's container, as Effect's own parsers
-tell them apart with `Array.isArray`. A record or a struct that states a field holds none of a
-list's cells, and an array or tuple holds none of an object's keys, wherever in a union or under
-whichever parent member that schema comes from. Each side is judged alone, so an empty struct still
-reads a list. This does not change member choice; only normalization and loss accounting see the
-filtered sides.
-
-It applies where what each alternative reads from an object or a list is known from the schema
-alone: every alternative at the value is a struct, a record, a list, a tuple, or a class that states
-a field. So is a struct decoded through one plain transformation from an unchecked struct of the
-same shape: as many fields in the same order, each with the same optionality and the encoded form of
-the same type, as `Schema.encodeKeys` builds. An alternative that takes no object, such as text, a
-number, `null` or built-in `Schema.Void`, leaves that set known. Field types can be anything: each
-child value of a known value is judged again at its own level. Every member counts, including one a
-tag rules out: it states no key, but its middleware still runs. Anywhere else the value keeps
-0.18.0's reading, and so does every value inside it: an alternative there that is not known, such as
-an open schema, can take the whole value, and a recovery can turn a failure anywhere inside into a
-value of its own. Beside a Void, a value also keeps 0.18.0's reading where the rule would leave
-every field the caller supplied unstated, because Void reads an object no member states a field of.
-Suspended schemas are read as what they stand for once a value is read, as Effect reads them.
-
-A schema question that needs a suspended schema waits until a value is read, so a binding can be
-made before the suspension's target is defined. A rebuilt list keeps every cell the caller supplied,
-hidden or inherited, beside any member, and reads the list's prototype only when its own positions
-do not cover its length. That read, on a sparse or inherited list rebuilt beside an open member, is
-one of two calls a caller's Proxy sees that 0.18.0 did not make. The other is Effect's own: where an
-empty struct keeps a caller's object whole, Effect's parser reads that object, asking for its own
-keys once more and whether it has each stated field. 0.18.0 made the same calls wherever it had
-nothing to strip, and the calls in all are fewer than 0.18.0's. A refusal that names a native
-`Option` only the library's strict read took reads the value once more after the refusal is decided,
-to find where each wrapper was given. It asks for an object's prototype, its own keys and their
-descriptors and values only where a reader there could take a wrapper or reads keys in turn, so
-nothing inside `Schema.Any` or text.
-
-A native `Some` whose codec writes the payload directly, such as `Schema.OptionFromNullOr`, can
-expose the payload's declared fields. Preparation follows plain structural parents, including
-renamed structs and plain constructor input to a stated class. A same-named wire field of a rename
-is the projection of its decoded field. Independent alternatives still count. More than one possible
-Option codec makes the position opaque unless they share one payload schema, or its optional copy
-where the payload has no encoding of its own, since whichever Effect writes through, the payload is
-read the same way. A suspension is resolved when a value reaches it.
-
-Preparation copies a payload only to remove keys that neither side of any remaining member states. A
-member ruled out by its literal tag supplies no names, and an open alternative can hold any key. A
-Void member reads any payload as `undefined`, so it supplies no names and could hold any key: beside
-one, the copy is made only where no member states any of the payload's keys, and it is then empty.
-Only the whole strict read and write can use the copy. If that attempt fails with a schema error,
-the ordinary reader starts from the caller's input. This keeps the ordinary reader's treatment of
-opaque neighbours. The wrapper's `value` adds a step to the caller's path. On the wire the payload
-occupies the Option's position. Even at an opaque Option position, preparation does not use a wire
-field called `value` to rewrite the wrapper. This can cause a refusal where an opaque payload states
-`value` and the input has an unstated key, or where a struct beside an Option alternative would have
-read a native `Some` as an ordinary object.
-
-An encoded read through a codec whose decoded side declares an Option records whether it used a
-native wrapper as the wire value. This includes custom codecs and open wire schemas such as `Any`. A
-native or tagged `Schema.Option` explicitly declared on the wire side keeps its own reading. A
-struct alternative beside an unwrapping Option also records a wrapper it took. If the decoded
-reading fails and a whole encoded read succeeds with that note, a struct is read field by field, so
-each field keeps its own side; a whole union, which this would read member by member, or a struct
-whose fields cannot be read that way, reports the decoded failure. A relaxed read can use the plain
-payload itself where both sides accept an empty struct and the payload holds none of their fields.
-
-The guard caches the rewritten schema per AST and, below a rename, per the decoded layers it reads
-it with. Effect builds a new copy of a recursive renamed schema's wire side for each level, so the
-guard rewrites one copy per level of the value it reads. It drops a layer that is the very node
-`toEncoded` returns for the next one, which holds nothing the next does not, and keeps the last, so
-where Effect built the wire side the layers do not grow with depth. Below fields that a rename
-cannot tell apart, each level of recursion adds one alternative. Where the fields are suspensions
-that no identity pairs, as a hand-written rename writes them, a wrapper refuses at the name and no
-alternative is followed below it. Inside a union, a wire member is followed only where it is the
-decoded member's own wire side at the same index, or a copy without identity in its place where that
-decoded member is the only one in its union that can take an object, counting a member with decoding
-middleware as one that can. Elsewhere the schemas do not show which member each side reads a value
-with, since a member's reading can rebuild the object it reads so that a member tried before it on
-the other side takes the result. An observed decode carries a flag in its parse options, tests the
-inputs at the guarded positions, and gives each tried union member a local flag so a failed member
-leaves no note. There is no additional schema parse. A refusal can end preparation before later
-callbacks would have run on a lossy reading. A note from a failed read inside decoding middleware is
-kept, so preparation can refuse input even when `Schema.catchDecoding` supplies a recovery value.
-
-The loose writer follows unwrapping codecs into the payload schema and its decoded projection. It
-can also follow a plain transformation whose wire shape exposes the same payload schema directly, in
-a field of a single-field struct, or as the optional copy an encoder that can omit the key writes,
-as `OptionFromOptional`'s does. Every union it reaches there can try a member that holds the whole
-payload, including beneath an index-like rename whose field names cannot be paired by position. An
-effectful encoder is not followed, nor a payload the JSON codec has rebuilt, because the writer
-finds a hand-written codec's payload by identity with the schema it was built over. The relaxed
-route checks what the read held. Through a codec that unwraps a `Some` whose payload preparation
-cannot find on the wire, such as a hand-written one whatever its encoder writes, a built-in one
-behind middleware, or a JSON codec that rebuilds its payload, it does so on the decoded payload,
-after a strict write as well as a loose one, and it never compares what that codec wrote. Its key
-missing from the output is its own only where every frame there states the field: a union member
-that does not may have written the struct without running the codec, so a missing `Some` there is a
-loss. A key rename holding such a codec is a frame for the check and pairs its names for output
-comparison, as one holding `OptionFromOptional` does, also where the codec's wire key is optional.
-Preparation does not count it as one where only such a codec makes it a frame: nothing is left out
-below it, also where it is a union member its tag rules out. A stray key there then still takes the
-value to the relaxed read, which refuses what a Void takes at any depth, where the strict read of
-the value without that key could send it as nothing. `Schema.toType` leaves a codec nested in that
-decoded payload with no encoding, as `Schema.Option` has none, so the check finds it by identity: as
-`toType` of a codec in the outer codec's own schema, which Effect memoizes. That needs the decoded
-side to be built from the same payload schema, and it cannot tell the codec from its own decoded
-side placed beside it, which is the same node, so both are compared. It is compared on its own
-decoded payload the same way, and a `Schema.Option` there keeps Effect's reading. A suspension in
-that schema is followed only where the check resolves it on the decoded side. Output comparison uses
-candidate wire names where they can be paired. An unpairable rename supplies no output evidence, and
-the writer can still select a wider member. A value that Void reads as nothing in place still holds
-its field. `Schema.Option(X)` uses Effect's own reading and member selection for its contents on
-every write route. A narrower member can drop a field there.
-
-The second rule: an empty struct, an open schema without a check, or, for a value that is not a
-list, an empty class keeps every key of the value it reads, at every depth, as an alternative of its
-own and not as one end of a codec. Beside a member that states fields, it is the member that keeps
-them all, so a key only it holds is kept rather than stripped as unstated. The kept-or-refused rule
-prefers it for that reason, and Effect's own first-fit reading keeps the key when it comes first. It
-does not apply where middleware reads the value or one around it, because middleware can take the
-value the key pushed out of the other members. When both members keep the whole value, first fit
-decides. What such a member keeps goes to the writer as given, and the writers refuse before
-dispatch a value they would leave out or replace, such as a symbol key, or `NaN`, which JSON would
-write as `null`.
-
-Built-in `Schema.Void` takes only `undefined`, `null`, and an object or list that holds nothing.
-Every Void the library can see declines any other value as it is parsed, on every reading, and as it
-is written, so a member that keeps the value reads and writes it, and where there is none the schema
-refuses it. The Void is replaced in the schema rather than found by comparing what went in with what
-came out, because neither equal names nor an `undefined` result shows which member made it. A
-class's fields are included: Effect builds a class from fields its struct has read, without reading
-them again. One rule for every Void replaces a guard that reached only some unions, and the analysis
-that had to know which.
-
-The write's fallback relaxes excess checking and keeps the guard. It can take a later member, so it
-notes which member wrote each value, and a struct member that does not state a supplied field it was
-given loses it, where the caller's value there is plain data. It selects the members to try by kind
-and literal tags as the installed Effect does, before any member runs. Nothing is decoded from the
-output. A structural encoding failure remains that member's `SchemaError` if no other member can
-write the value without dropping a supplied field. Normalization removes undefined-valued keys and
-keeps the keys an empty struct or open schema holds, as above. This contributes no names to query or
-header group shape.
-
-A fieldless plain object or list that matches multiple members of a `oneOf` fails that read, in
-either member order. Retrying those members individually would bypass the match check and could let
-a constructor default decide which member wins. If the whole struct's decoder reports ambiguity at a
-named field, the field's own reading can settle it before a sibling's failure affects the fieldwise
-route. In an enclosing `anyOf` or `oneOf`, an ambiguous member counts as a failed read. `anyOf`
-takes the first complete reading and `oneOf` requires exactly one. When none can read the value,
-preparation reports the original ambiguity at its path and omits the input. Effect's writer still
-selects its own member. A writer failure outside the ambiguous position keeps its own diagnostic.
-
-The decoder a later route reads with keeps the Void guard too, so a Void cannot stand in for a
-reading that keeps the value's fields. A query or header binding reports lost input fields before
-refusing a non-object group or malformed pair with `InvalidRequest`. Header records must contain
-strings, arrays of strings or omitted values. Each encoded group is read once for name collection,
-declared defaults and writing. Arrays of pairs are read by position. Other objects with a callable
-iterator yield pairs through it, so one-shot iterators supply their fields. Each pair must be an
-array of length two with a string name. The binding refuses malformed pairs with `InvalidRequest`
-before dispatch. Direct calls to `Transport.entries` and `UrlEncoding.queryEntries` throw
-`TypeError` for malformed pairs. Repeated value arrays are also expanded by position.
-
-Array normalization preserves positions. When stripping an inner object's unstated fields requires a
-new view, keep the array's actual keys and length, holes and readable hidden/inherited numeric
-cells. Metadata is not an additional element or looked up as an element type. Symbols stay symbols
-in lookup and loss diagnostics; noncanonical index-looking strings stay metadata. Keep an unchanged
-value's identity and do not invoke its iterator to rebuild it. Ordinary processing can still read
-getters and inspect prototypes. Discover hidden/inherited positions only in structural array views
-without an open or opaque alternative; a union's Array alternative alone does not justify inspecting
-another alternative's value. An empty struct member is no such alternative, so beside one a
-structural view still discovers them. A rebuilt view that does not discover them keeps them where
-the caller put them: an own cell it does not rewrite keeps its descriptor, and an inherited one
-stays inherited from the same prototype. Existing enumerable-child normalization still applies
-across views and does not select or execute an alternative.
+The library's own checks sit outside the schema: the shape of a group, below, and the writers that
+turn an encoded value into a path segment, query entries, header lines or a body. A writer refuses
+what its representation cannot carry, with `Request.InvalidRequest` or `HttpBodyError`, and never
+changes what the schema wrote.
 
 ### A schema states the shape of its group
 
-Once a schema is bound to query or headers, every declared name must be allowed by some binding. Raw
-values are defaults that pass through the schema; a later edit that successful schema preparation
-replaces is refused in the supported cases. Bindings record what they actually consume, rather than
-claiming every name their schema allows. The [group reference](./schema-groups.md) owns required
-fields, generated values, default text conversion, sibling evidence and bounded union recovery.
+A query or header group has at most one schema, and a group a schema states holds no raw values. A
+second schema, or a raw value from a setter or the constructor's URL, fails with
+`Request.InvalidRequest` when the request is prepared, naming the fields and never their values.
+The check reads the finished declarations, so their order does not matter. Removals declare no
+value, and `Request.unbind` removes the schema while raw values stay. The [group
+reference](./schema-groups.md) gives the rules and their limits.
 
 ### Bodies
 
-For typed JSON, `Body.jsonSchema` validates application values in both directions. Use another codec
+For typed JSON, `Body.jsonSchema` validates values in both directions. Use another codec
 when the service sends text, bytes or forms; the [Body guide](./modules/body.md) starts with these
 common choices.
 
@@ -380,69 +163,31 @@ A body needs an encoder or a decoder, not necessarily a schema. `Body.json`, `Bo
 `Body.bytes`, `Body.formData`, `Body.urlEncoded`, and `Body.empty` cover the finite representations,
 and `Body.encodeSchema`, `Body.schema`, and `Body.jsonSchema` add validation.
 
-Every request writer keeps what the caller supplied or refuses it before dispatch. It checks the
-representation it actually writes, in the same pass, so the check cannot disagree with the writer.
-This applies to open schemas, the output of any selected union member, and encoders composed with
-`Body.encodeSchema`. Where Effect's schema reading itself drops a supplied value before any writer
-sees it, the schema read refuses instead. For example, a string-indexed record loses a supplied
-symbol field whether it constructs or decodes the value, including such a record among a class's
-fields, and so does a link whose encoded end is such a record, as when a record decodes to a struct.
-A symbol key the schema declares is the schema's to write, under whatever name it chooses, and one
-at a class's root is stripped, as a struct strips any key it does not state. `Schema.toCodecJson` of
-`Schema.ObjectKeyword` copies only the string fields of an object and the positions of an array.
-Both also rebuild a built-in, such as a `Map`, a `Date` or a `URL`, from its own fields, and lose
-the content it holds elsewhere, and so does a struct. All of these fail with `SchemaError`. Where
-normalisation copied the value before a strict read, the comparison judges the caller's value the
-copy stands for, so the strict read sees what it saw before. Where another schema there may take the
-caller's value as its own, a struct judges the copy instead. That is an Effect class whose own
-instance the value is, which writes it as its fields, and a declaration Effect tries before the
-struct, which writes it as it chooses, since Effect writes a union's first member that accepts the
-caller's value. Effect's built-in declarations and classes are asked with Effect's own tests, which
-run no schema callback; any other declaration is taken to accept the value. An empty struct passes
-the symbol or the built-in through, and the writer refuses what it cannot write with
-`HttpBodyError`. Both name the field. The payload of an unwrapping Option codec such as
-`OptionFromNullOr` is checked on either side of the codec. On the decoded side, a loss is named
-under the wrapper's `value`, and a class's own instance is left to a class that takes it at that
-place, found as normalisation finds the schemas at a copy: through unions, suspended schemas and an
-enclosing union's members that hold the place. The comparison resolves a suspension only where the
-read or the write put an object at its position, since nothing else is compared, so a field that
-only a member the read did not take states runs no thunk. Where the member the read took states the
-field too, a suspension another member has there is read as the same field stated directly would be.
-A class, or another declaration whose encoding leads to a struct or a record, is read through those
-fields too. Where it writes, the content its value holds outside them goes uncompared only where the
-read showed that content is the schema's own. That is so where the read built the value from plain
-data, or found there the caller's own instance of the class, which its codec writes as its fields: a
-`Schema.Error` writes them and not the `Error`'s message. An instance is the class's own where the
-class accepts both it and its prototype, and it holds the state the class's instances hold, so a
-built-in given the class's prototype or marker is not one. Every other value is compared as any
-rebuild is: one the read built from anything else, such as a `Date` the class's fields read; one
-another declaration takes as its own, because nothing shows whether its codec writes that value or
-passes it on to a struct that rebuilds it; and one the read did not reach, such as an instance
-inside another instance kept as given or below a hand-written transformation. So is every value of a
-strict read whose strict write failed, since it may hold a field its class drops without a trace.
-Not covered, as on 0.18.0: a symbol inside another declaration's type parameter, such as
-`Option(Record(…))`, `ReadonlyMap` or `Redacted`, which the declaration's own codec reads and drops.
+`Body.jsonSchema` encodes through the schema's canonical JSON codec (`Schema.toCodecJson`) and
+writes with Effect's `HttpBody.json`, which is `JSON.stringify`. Whatever the codec passes on
+unconverted, as `Schema.Any` does, is written as `JSON.stringify` writes it: `NaN` as `null`, a
+`Map` as `{}`, a function left out. A `bigint`, a thrown `toJSON` or a value nested too deeply fails
+with Effect's `HttpBodyError`, its `cause` holding the exception.
 
-`Body.jsonSchema` first encodes through the schema's canonical JSON codec (`Schema.toCodecJson`). It
-then shares the JSON writer with raw and composed `Body.json`. That writer reads each value once, in
-the order native JSON does, applying `toJSON`, and copies what it would write. It refuses a value
-that would be omitted or replaced: a non-finite number, a bigint, a function or symbol, `undefined`
-in an array, including a hole, a defined enumerable symbol field, an own field beside an array's
-positions, and a non-array object whose content is not in its own enumerable fields. That last group
-covers built-in collections, binary data, `RegExp`, `Error`, `URLSearchParams`, `FormData`,
-`Headers`, `Blob`, `File` and boxed symbols, recognized by brand where a changed prototype or tag
-property hides them. Without Node's `util.types`, as in a browser, two cases differ: a BigInt or
-symbol box whose prototype was changed and that has fields of its own is written as its fields, and
-an object with no fields that only inherits from a built-in's prototype, such as `Error.prototype`,
-is refused as that built-in. A `toJSON` result follows the same rules; an invalid `Date` writes
-`null`, as its own `toJSON` returns, where a query writes the text
-[`Invalid Date`](#a-query-value-can-be-a-date). A `toJSON` returning `undefined` omits an object
-field and is refused in an array. An undefined object field supplies nothing, and a top-level
-`undefined` yields an empty `application/json` body. The engine's `JSON.stringify` then writes the
-copy. It runs no caller code, and the copy adds no nesting limit of its own: whatever depth the
-engine's `JSON.stringify` writes, the writer writes with the same bytes. That limit depends on the
-engine and its stack. Node 24 on Windows stops at about 4,700 levels, while Node 26 on Linux writes
-over a million. Refusals and engine failures are `HttpBodyError` with the position. Exceptions from
+Raw and composed `Body.json` use the library's JSON writer instead. That writer reads each value
+once, in the order native JSON does, applying `toJSON`, and copies what it would write. It refuses a
+value that would be omitted or replaced: a non-finite number, a bigint, a function or symbol,
+`undefined` in an array, including a hole, a defined enumerable symbol field, an own field beside an
+array's positions, and a non-array object whose content is not in its own enumerable fields. That
+last group covers built-in collections, binary data, `RegExp`, `Error`, `URLSearchParams`,
+`FormData`, `Headers`, `Blob`, `File` and boxed symbols, recognized by brand where a changed
+prototype or tag property hides them. Without Node's `util.types`, as in a browser, two cases
+differ: a BigInt or symbol box whose prototype was changed and that has fields of its own is written
+as its fields, and an object with no fields that only inherits from a built-in's prototype, such as
+`Error.prototype`, is refused as that built-in. A `toJSON` result follows the same rules; an invalid
+`Date` writes `null`, as its own `toJSON` returns, where a query writes the text [`Invalid
+Date`](#a-query-value-can-be-a-date). A `toJSON` returning `undefined` omits an object field and is
+refused in an array. An undefined object field supplies nothing, and a top-level `undefined` yields
+an empty `application/json` body. The engine's `JSON.stringify` then writes the copy. It runs no
+caller code, and the copy adds no nesting limit of its own: whatever depth the engine's
+`JSON.stringify` writes, the writer writes with the same bytes. That limit depends on the engine and
+its stack. Node 24 on Windows stops at about 4,700 levels, while Node 26 on Linux writes over a
+million. Refusals and engine failures are `HttpBodyError` with the position. Exceptions from
 getters, proxies and `toJSON` remain defects.
 
 The Effect form schema links are checked where they flatten the encoded tree into form entries. The
@@ -567,7 +312,7 @@ with no values, and it needs no input.
 
 Only a `PathValue` compiles in a template, declared by `Request.pathValue(name, schema?)`. A value
 arrives under its name in `{ path }`, as a string when it has no schema. Its input is `Input<S>`, so
-it takes [either side of its schema](#a-schema-has-two-sides). What the schema writes is then always
+it takes [either form of its schema, whole](#a-schema-has-two-sides). What the schema writes is then always
 encoded with the active `UrlEncoding` path encoder. A plain string in a template is a compile error,
 and so are parentheses in place of the backticks and a schema that does not encode to one string,
 number, bigint or boolean. A schema can still get past that type: `Schema.Any` has no type to check,
@@ -590,8 +335,9 @@ path encoder stay `Request.InvalidRequest`.
 #### Values share one input
 
 Each `Request.path` adds to the `path` input, so a child states only its own part and the combined
-input is inferred. A schema reads its own fields and ignores the others, for a template value, a
-`Schema.Struct` and a `Schema.Class` alike.
+input is inferred. A template value reads only its own field of `path`. A renderer's schema reads the
+whole `path` value, so under the strict default a struct or class renderer beside a template states
+the template's fields too, and otherwise refuses them as excess keys.
 
 - **The same name with the same type is one value,** and every use receives it.
 - **The same name with incompatible types makes the input impossible to supply,** which shows as a
@@ -655,7 +401,7 @@ const users = service(Request.get("/users"));
 ```
 
 A query string in a URL passed to `Request.make` or a method helper such as `Request.get` is passed
-to the client as written until something edits that entry or a schema covers it:
+to the client as written until something edits that entry:
 
 | Written                                            | The client receives      |
 | -------------------------------------------------- | ------------------------ |
@@ -667,7 +413,6 @@ to the client as written until something edits that entry or a schema covers it:
 | `/x?a=%41&b=1;2` with `setQuery("a", "new value")` | `/x?a=new%20value&b=1;2` |
 | `/x?` with `setQuery("b", "1")`                    | `/x?b=1`                 |
 | `/x?a=1&` with `setQuery("b", "1")`                | `/x?a=1&&b=1`            |
-| `/things?page=02&&tail=1` under a schema for both  | `/things?&page=2&tail=1` |
 
 Each segment between `&` signs is also an entry with a form-decoded name and value, so `setQuery`,
 `appendQuery` and `removeQuery` can edit one entry and leave the others alone. Decoding reads `+` as
@@ -681,14 +426,10 @@ A value from `setQuery`, `appendQuery` or a schema goes through `UrlEncoding.que
 data and not written URL text. A custom `UrlEncoding.query` receives only the entries that are not
 kept as written, in order. Written text standing between them splits them into separate calls, so
 the query keeps its order. Written text is what the author wrote, so the library neither re-encodes
-nor validates it, until a query schema covers the entry. [A schema states the
-shape](#a-schema-states-the-shape-of-its-group) of its group, so a written entry goes through a
-schema that allows it, and one no schema allows is an incompatible shape. A lone `?` holds no
-entries, so a schema has nothing to say about it, and it stays until something writes an entry.
-
-A written empty segment is not a field, so a schema leaves it in place, and what a schema writes
-goes after every entry it leaves in place. An empty segment between two entries a schema covers
-therefore ends up leading, as the last row of the table shows.
+nor validates it. [A schema states the shape](#a-schema-states-the-shape-of-its-group) of its
+group, so a written entry beside a query schema is refused, as any raw value is. A lone `?` and a
+written empty segment hold no entries, so a schema has nothing to say about them. They stay in
+place, and what a schema writes goes after them.
 
 A URL that cannot be rendered or encoded fails with `Request.InvalidRequest`.
 
@@ -1013,8 +754,7 @@ case goes in that case's decoder with `Body.map`, and a replace takes it with th
 Failures and services are typed and kept separate. Input schema errors, `InvalidRequest`, a base URL
 Effect's failure, transport errors, `DecodeError`, `UnexpectedResponse`, `TimeoutError`, and the
 schedule's error are distinct members of the operation's error type. A request schema contributes
-its encoding and decoding services, because an encoded input or a raw default goes through the
-decoder, a base URL Effect contributes its own, and a response schema contributes its decoding
+its encoding and decoding services, because a wire-form input goes through the decoder, a base URL Effect contributes its own, and a response schema contributes its decoding
 services. A decoder's or client transform's `Scope` is provided by the attempt and does not reach
 the caller.
 

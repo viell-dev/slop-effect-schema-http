@@ -179,7 +179,7 @@ and both end up as the same text:
 | `Schema.DateFromString`                                                          | A `Date`, or its text  | ISO text            |
 | A schema from `Date` to your own date type, such as `Schema.DateTimeUtcFromDate` | Your type, or a `Date` | ISO text            |
 
-Each is a [schema-backed input](#a-schema-has-two-sides), so the last two take either side. An
+Each is a [schema-backed input](#a-schema-has-two-sides), so the last two take either form. An
 invalid `Date` fails each of them with a `SchemaError`. `Schema.Date` in a query still takes a
 `Date` and not text, because its encoded side is a `Date`, and `Schema.DateFromString` is the one
 that takes text too.
@@ -334,7 +334,9 @@ a helper that takes a suffix, because a template's text is fixed when it is writ
 The schema determines the value under `path`. A scalar schema takes a scalar, and a struct takes its
 fields; a parameter name in the renderer changes nothing. A scalar has no name, so stacking it with
 a template, or with a scalar of another type, makes the input impossible to supply. Use a struct for
-a renderer that stacks.
+a renderer that stacks. A path value reads only its own field, but a renderer's schema reads the
+whole `path` value, so under the [strict default](../schema-input.md#parse-options) a struct
+renderer beside a template states the template's fields too.
 
 A renderer's text is added like any other. After an empty constructor path, a whole URL is the
 request URL, and it [bypasses the base](#url-and-method-limits). After other text it stays part of
@@ -532,7 +534,8 @@ processing](./url-encoding.md#advanced-url-processing).
 
 A query written in the URL is [passed to the client as
 written](../limits.md#paths-and-other-requests-passed-on-as-written) until something edits that
-entry or a schema covers it, so `?a=1;b=2` and `?q=a+b` keep their spelling. `setQuery`,
+entry, so `?a=1;b=2` and `?q=a+b` keep their spelling. Beside a query schema it is refused, as
+any raw value is. `setQuery`,
 `appendQuery` and `removeQuery` address an entry by its decoded name, and leave the other entries as
 they are. See [constructor URLs](./url-encoding.md#constructor-urls).
 

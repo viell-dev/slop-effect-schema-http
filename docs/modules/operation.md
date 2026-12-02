@@ -140,7 +140,8 @@ guide](./response.md#adjust-a-contract) explains how cases are addressed. The au
 follows the new response.
 
 A request binding can also change the operation's input. Inside `Operation.mapRequest`, a
-`Request.query` adds its input property to `execute`.
+`Request.query` adds its input property to `execute` when the group has no schema yet; to replace a
+group's schema, [unbind it first](./request.md#start-again-with-unbind).
 
 ### Change the options
 
@@ -148,6 +149,10 @@ A request binding can also change the operation's input. Inside `Operation.mapRe
 result replaces them. Spread them to keep what you do not change:
 
 <<< ../../examples/modules/operation.ts#options
+
+How schema-backed input is read is not an operation option. Effect's parse options for it come from
+`Request.ParseOptions`, which you provide around the execution, as [Parse
+options](../schema-input.md#parse-options) shows.
 
 ### Adjust a mapped operation
 

@@ -20,12 +20,11 @@ const alwaysLimited = Request.get(things).pipe(
 // #endregion required
 
 // #region removable
-const removableLimit = Request.get(things).pipe(
+const withoutLimit = alwaysLimited.pipe(
+  Request.unbind("query"),
   Request.query(Schema.Struct({ limit: Schema.optional(Limit) })),
-  Request.setQuery("limit", "25"),
 );
-const withoutLimit = removableLimit.pipe(Request.removeQuery("limit"));
-// Input: {}. removableLimit sends ?limit=25; withoutLimit sends no query.
+// Input: {}; no query. Input: { query: { limit: 10 } }; query: ?limit=10.
 // #endregion removable
 
 // #region owned
@@ -47,12 +46,11 @@ assert.equal(
   await urlOf(alwaysLimited, { query: { limit: "5" } }),
   `${things}?limit=5`,
 );
-assert.equal(await urlOf(removableLimit, {}), `${things}?limit=25`);
+assert.equal(await urlOf(withoutLimit, {}), things);
 assert.equal(
-  await urlOf(removableLimit, { query: { limit: 10 } }),
+  await urlOf(withoutLimit, { query: { limit: 10 } }),
   `${things}?limit=10`,
 );
-assert.equal(await urlOf(withoutLimit, {}), things);
 assert.equal(
   await urlOf(summary, { search: "widgets" }),
   `${things}?limit=5&search=widgets`,
@@ -65,12 +63,9 @@ assert.equal(
   `${things}?limit=5&search=widgets`,
 );
 
-const cannotRemove = alwaysLimited.pipe(Request.removeQuery("limit"));
-const removal = await Effect.runPromise(
-  Effect.flip(Request.compile(cannotRemove, {})),
-);
-assert.ok(removal instanceof Request.InvalidRequest);
-assert.match(removal.message, /limit/);
+// A removal takes out raw values only, so the schema still writes limit.
+const stillLimited = alwaysLimited.pipe(Request.removeQuery("limit"));
+assert.equal(await urlOf(stillLimited, {}), `${things}?limit=25`);
 
 for (const input of [{ query: { limit: "many" } }, { query: { limit: 0 } }]) {
   const failure = await Effect.runPromise(
@@ -83,16 +78,16 @@ const invalidSearch = await Effect.runPromise(
 );
 assert.ok(Schema.isSchemaError(invalidSearch));
 
-// A raw default does not satisfy a required caller field.
-const requiredInput = Request.get(things).pipe(
+// A raw value beside a schema is refused, so a default belongs in the schema.
+const rawBeside = Request.get(things).pipe(
   Request.setQuery("limit", "25"),
   Request.query(Schema.Struct({ limit: Limit })),
 );
-const stillMissing = await Effect.runPromise(
-  // @ts-expect-error: the required schema input still needs limit.
-  Effect.flip(Request.compile(requiredInput, {})),
+const refusedRaw = await Effect.runPromise(
+  Effect.flip(Request.compile(rawBeside, { query: { limit: 5 } })),
 );
-assert.ok(Schema.isSchemaError(stillMissing));
+assert.ok(refusedRaw instanceof Request.InvalidRequest);
+assert.match(refusedRaw.message, /"limit"/);
 
 const checkInput = () => {
   // @ts-expect-error: a defaulted group is optional, but the invocation object is required.
