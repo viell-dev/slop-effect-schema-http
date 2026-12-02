@@ -939,7 +939,9 @@ describe("a path template", () => {
           expect(error).toBeInstanceOf(Schema.SchemaError);
           expect(
             yield* urlOf(request, { path: { id: "x", rest: "b" } }).pipe(
-              Effect.provideService(Request.ParseOptions, {}),
+              Effect.provideService(Request.ParseOptions, {
+                onExcessProperty: "ignore",
+              }),
             ),
           ).toBe("/a/x/b");
         }),

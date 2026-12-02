@@ -41,13 +41,23 @@ describe("omittable query and header groups", () => {
           : self.pipe(Request.headers(schema));
     const request = Request.get("https://api.test/things").pipe(bind(Optional));
 
-    it.effect(`treats absent and undefined ${group} as an empty group`, () =>
+    it.effect(`treats an absent ${group} as an empty group`, () =>
       Effect.gen(function* () {
         const explicit = inspect(yield* compile(request, { [group]: {} }));
         expect(inspect(yield* compile(request, {}))).toEqual(explicit);
-        expect(
-          inspect(yield* compile(request, { [group]: undefined })),
-        ).toEqual(explicit);
+      }),
+    );
+
+    it.effect(`gives an explicit undefined ${group} to the schema`, () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(
+          compile(request, { [group]: undefined }),
+        );
+        const plain = yield* Effect.flip(
+          Schema.decodeUnknownEffect(Optional)(undefined),
+        );
+        expect(error).toBeInstanceOf(Schema.SchemaError);
+        expect(error.message).toBe(plain.message);
       }),
     );
 
@@ -106,7 +116,7 @@ describe("omittable query and header groups", () => {
           const required = Request.get("/things").pipe(
             bind(Schema.Struct({ limit: Schema.String })),
           );
-          for (const input of [{}, { [group]: undefined }, { [group]: {} }]) {
+          for (const input of [{}, { [group]: {} }]) {
             const error = yield* Effect.flip(compile(required, input));
             expect(error).toBeInstanceOf(Schema.SchemaError);
             expect(error.message).toContain("limit");

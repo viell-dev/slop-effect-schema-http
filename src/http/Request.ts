@@ -102,7 +102,8 @@ export type QueryFields = Readonly<
  *
  * Input goes through the schema with the parse options in {@link ParseOptions}, which refuse a key
  * the schema does not state. Effect's own default leaves such a key out. A value that fits neither
- * form is a `SchemaError` before dispatch, reporting why it does not fit the application form.
+ * form is a `SchemaError` before dispatch that holds both reasons, the application form's first,
+ * each at its own path.
  *
  * Under a schema whose two forms have the same type, such as `Schema.StringFromBase64`, a value
  * that is already in the wire form fits the application form too, so it is encoded again. Pass the
@@ -129,8 +130,10 @@ export type Input<S extends Schema.Top> = Inputs.Input<S>;
  * The default is `{ onExcessProperty: "error" }`, which refuses a key the schema does not state.
  * **This differs from Effect's own default**, which leaves such a key out. Provide another value
  * around a request's compilation or an operation's execution to choose Effect's options for its
- * path values, query, headers and body; `{}` gives Effect's defaults. Responses are decoded with
- * Effect's own defaults, so a field a service adds does not fail the response.
+ * path values, query, headers and body. Options that leave `onExcessProperty` out stay strict, so
+ * `{ errors: "all" }` reports every issue and still refuses such a key; pass
+ * `{ onExcessProperty: "ignore" }` for Effect's own behavior. Responses are decoded with Effect's
+ * own defaults, so a field a service adds does not fail the response.
  */
 export const ParseOptions: Context.Reference<SchemaAST.ParseOptions> =
   InputOptions.ParseOptions;
@@ -193,8 +196,11 @@ export interface Declaration {
   readonly emptyQuery: boolean;
   /** Lowercase header names the request removed, so the library adds no automatic value. */
   readonly removedHeaders: ReadonlySet<string>;
-  /** The groups a {@link query} or {@link headers} schema states, which hold no raw values. */
-  readonly boundGroups: ReadonlySet<SchemaGroup>;
+  /**
+   * How many {@link query} or {@link headers} schemas state each group since its last
+   * {@link unbind}. A group a schema states holds no raw values, and only one schema may state it.
+   */
+  readonly boundGroups: ReadonlyMap<SchemaGroup, number>;
 }
 
 /** A group that one schema can state as a whole, so it holds raw values or that schema's output. */
@@ -308,7 +314,7 @@ export const make = (method: string, url: string): Request<unknown> => {
       query: written === "" ? [] : written.split("&").map(readSegment),
       emptyQuery: start >= 0 && written === "",
       removedHeaders: new Set(),
-      boundGroups: new Set(),
+      boundGroups: new Map(),
     },
     (_, draft) => Effect.succeed(draft),
   );
@@ -731,9 +737,15 @@ type GroupInput<K extends "query" | "headers", A> =
 /** The input a group binding replaces: the request's own, without that group's property. */
 type Rebound<I, K extends SchemaGroup, A> = Unbound<I, K> & GroupInput<K, A>;
 
+/** A group's value in the call's input: `{}` when the input leaves the group out. */
+const groupInput = (input: unknown, group: SchemaGroup): unknown =>
+  typeof input === "object" && input !== null && Object.hasOwn(input, group)
+    ? (input as Record<SchemaGroup, unknown>)[group]
+    : {};
+
 /**
- * Bind one schema to a group, in place of any earlier binding of it, and write what the schema
- * writes with `write`.
+ * Bind one schema to a group and write what the schema writes with `write`. A second binding of the
+ * group, with no {@link unbind} between, fails when the request is prepared.
  */
 const bindGroup =
   <S extends Schema.Top, K extends SchemaGroup>(
@@ -755,16 +767,15 @@ const bindGroup =
     return construct(
       {
         ...self.declaration,
-        boundGroups: new Set([...self.declaration.boundGroups, group]),
+        boundGroups: new Map([
+          ...self.declaration.boundGroups,
+          [group, (self.declaration.boundGroups.get(group) ?? 0) + 1],
+        ]),
       },
       Effect.fnUntraced(function* (input: never, draft: Draft) {
         if (draft.unbound.has(group)) return yield* self.prepare(input, draft);
-        const given: unknown = (input as Record<SchemaGroup, unknown>)[group];
-        const options = yield* InputOptions.ParseOptions;
-        const output = yield* encode(
-          (given === undefined ? {} : given) as Input<S>,
-          options,
-        );
+        const options = yield* InputOptions.current;
+        const output = yield* encode(groupInput(input, group) as Input<S>, options);
         const prepared = yield* self.prepare(input, {
           ...draft,
           unbound: new Set([...draft.unbound, group]),
@@ -809,12 +820,13 @@ const groupFields = (group: "header" | "query", output: unknown) => {
  * schema's output, a record of text values or a list of name and value pairs, becomes the header
  * lines in its order and spelling. A raw header from {@link setHeader} or {@link appendHeader}
  * cannot sit beside it: a request with both fails with {@link InvalidRequest} before anything is
- * read. Binding another header schema replaces this one, and its input replaces this input. To
- * share headers across requests, compose the schemas with Effect, as in
- * `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the result.
+ * read. One schema states the group, so a second header schema fails the same way until
+ * {@link unbind} removes the first. To share headers across requests, compose the schemas with
+ * Effect, as in `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the
+ * result.
  *
- * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct. An
- * absent or `undefined` group is read as `{}` and still goes through the schema, including its
+ * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct. A
+ * group the input leaves out is read as `{}` and still goes through the schema, including its
  * checks and constructor defaults. The invocation object is still required.
  *
  * A header value the schema writes has to be text, and a field pair has to be a two-position array
@@ -866,12 +878,13 @@ export const headers = <
  * The schema states the whole query group. The input is an {@link Input} of the schema, and the
  * schema encodes to `UrlEncoding.QueryInput`: a record or a list of field pairs. A raw query field,
  * including one written in the constructor, cannot sit beside it: a request with both fails with
- * {@link InvalidRequest} before anything is read. Binding another query schema replaces this one,
- * and its input replaces this input, which is how a definition's query is adjusted where it is
- * used. Use {@link unbind} to turn the group back into raw values.
+ * {@link InvalidRequest} before anything is read. One schema states the group, so a second query
+ * schema fails the same way: compose the fields into one schema, or adjust a definition where it is
+ * used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
+ * values.
  *
- * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct. An
- * absent or `undefined` group is read as `{}` and still goes through the schema, including its
+ * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct. A
+ * group the input leaves out is read as `{}` and still goes through the schema, including its
  * checks and constructor defaults. The invocation object is still required.
  *
  * An encoded field must be a query scalar or a list of query scalars, as `UrlEncoding.QueryValue`
@@ -933,7 +946,7 @@ const bindPath =
         if (draft.unbound.has("path")) return yield* self.prepare(input, draft);
         const encoded = yield* encode(
           input.path,
-          yield* InputOptions.ParseOptions,
+          yield* InputOptions.current,
         );
         const encoding = yield* UrlEncoding.UrlEncoding;
         const prepared = yield* self.prepare(input, draft);
@@ -1269,8 +1282,8 @@ export type Unbound<I, K extends Group> = K extends keyof I
  *
  * @remarks
  * Takes `"path"`, `"query"`, `"headers"` or `"body"`, and affects only bindings before it. A
- * {@link query} or {@link headers} binding already replaces an earlier one of its group; use this to
- * turn the group back into raw values, or to clear a path or body binding. Raw declarations stay,
+ * {@link query} or {@link headers} schema states its whole group, so use this before binding another
+ * one, as above, or to turn the group back into raw values. It also clears a path or body binding. Raw declarations stay,
  * and go out once no schema states the group. A constructor path and query are declarations, so
  * they stay too. For `"path"`, the text of earlier {@link path} calls goes with their values, and
  * {@link setPath} is what changes the constructor's path.
@@ -1286,9 +1299,9 @@ export const unbind =
     construct(
       {
         ...self.declaration,
-        boundGroups: new Set(
+        boundGroups: new Map(
           Array.from(self.declaration.boundGroups).filter(
-            (bound) => bound !== group,
+            ([bound]) => bound !== group,
           ),
         ),
       },
@@ -1450,7 +1463,10 @@ const finalize = (
   };
 };
 
-/** Raw values in a group a schema states, by name and never by value. */
+/**
+ * What a group's bindings get wrong: more than one schema, or raw values beside one, named and
+ * never shown by value.
+ */
 const fieldProblems = (
   declaration: Declaration,
   draft: Draft,
@@ -1465,13 +1481,21 @@ const fieldProblems = (
       ],
       ["headers", draft.headerLines.map(([name]) => name)],
     ] as const
-  ).flatMap(([group, names]) =>
-    declaration.boundGroups.has(group) && names.length > 0
-      ? [
-          `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. Supply them through the schema's input, or use Request.unbind("${group}") first.`,
-        ]
-      : [],
-  );
+  ).flatMap(([group, names]) => {
+    const schemas = declaration.boundGroups.get(group) ?? 0;
+    return [
+      ...(schemas > 1
+        ? [
+            `The ${group} group has ${schemas} schemas, and one schema states a group. Compose their fields into one schema, or use Request.unbind("${group}") before binding another.`,
+          ]
+        : []),
+      ...(schemas > 0 && names.length > 0
+        ? [
+            `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. Supply them through the schema's input, or use Request.unbind("${group}") first.`,
+          ]
+        : []),
+    ];
+  });
 
 /**
  * Prepare a request and its header lines without sending it.
