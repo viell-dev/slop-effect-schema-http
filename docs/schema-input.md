@@ -63,9 +63,8 @@ leaves the key out. Provide other options around the compilation or the executio
 <<< ../examples/schema-input.ts#parse-options
 
 Options that leave out `onExcessProperty` stay strict, so `{ errors: "all" }` lists every issue and
-still refuses an unstated key. Choose `{ onExcessProperty: "ignore" }` for Effect's own reading, or
-`"preserve"` to keep unstated keys. The options apply to reading and encoding request input. They do
-not change how a response is decoded.
+still refuses an unstated key. Choose `{ onExcessProperty: "ignore" }` for Effect's own reading. The
+options apply to reading and encoding request input. They do not change how a response is decoded.
 
 Strictness applies to encoding too: an encoder that writes a key its wire side does not state is
 refused. Under the strict default, a union member that does not state one of the caller's keys

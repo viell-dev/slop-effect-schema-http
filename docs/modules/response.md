@@ -26,7 +26,10 @@ the outcomes apart:
 
 `Response.tag` wraps a decoded value with `_tag` and `metadata`. TypeScript narrows `value` when you
 check `_tag`. The metadata contains `status`, normalized `headers`, `cookies`, and optional original
-`headerLines` supplied by the provider.
+`headerLines` supplied by the provider. `cookies` is Effect's `Cookies` value: from Effect 4.2.0 it
+keeps every cookie the response set, including cookies of one name on different paths, and earlier
+versions keep the last cookie of each name. Read a value with `Cookies.getValue`, which works with
+both.
 
 A declared 404 is a successful decoded outcome in this example. It does not automatically enter the
 Effect error channel. Use [`Operation.mapEffect`](./operation.md#transform-a-successful-result) if

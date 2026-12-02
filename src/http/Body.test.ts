@@ -515,7 +515,7 @@ const taggedBuiltins = () =>
   ] as const;
 
 // https://github.com/viell-dev/slop-effect-schema-http/issues/256
-describe("writers keep or refuse what they cannot write", () => {
+describe("a writer refuses what its representation cannot carry", () => {
   const symbol = Symbol("extra");
   it.effect("refuses JSON objects whose content is not in their fields", () =>
     Effect.gen(function* () {
@@ -1415,6 +1415,142 @@ describe("Body.encodeSchema", () => {
         expect(encoded).toBe(0);
       }),
   );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/418
+  describe("reads with Request.ParseOptions, as plain Effect does", () => {
+    const strict = { onExcessProperty: "error" } as const;
+    const lenient = { onExcessProperty: "ignore" } as const;
+    const Fields = Schema.Struct({ a: Schema.String });
+    const Count = Schema.Struct({ n: Schema.FiniteFromString });
+    const searchParams = Schema.fromURLSearchParams(Fields);
+    const formFields = Schema.fromFormData(Fields);
+
+    /** How plain Effect writes a schema's encoded value as a body. */
+    type Write = (
+      written: unknown,
+    ) => Effect.Effect<HttpBody.HttpBody, unknown>;
+
+    /** What a body carries: its text, or a form's entries. */
+    const content = (body: HttpBody.HttpBody) =>
+      body._tag === "FormData"
+        ? Array.from(body.formData.entries())
+        : textOf(body);
+
+    /**
+     * Each case: its name, the encoder under test, its schema, the input, whether the input is the
+     * wire form, how Effect writes the encoded value, and what is sent while ignoring excess keys.
+     */
+    const cases = [
+      [
+        "JSON",
+        Body.json.pipe(Body.encodeSchema(Fields)),
+        Fields,
+        { a: "x", extra: "y" },
+        false,
+        (written: unknown) => HttpBody.json(written),
+        '{"a":"x"}',
+      ],
+      [
+        "JSON, wire form",
+        Body.json.pipe(Body.encodeSchema(Count)),
+        Count,
+        { n: "07", extra: "y" },
+        true,
+        (written: unknown) => HttpBody.json(written),
+        '{"n":"7"}',
+      ],
+      [
+        "a URLSearchParams link",
+        Body.urlEncoded.pipe(Body.encodeSchema(searchParams)),
+        searchParams,
+        { a: "x", extra: "y" },
+        false,
+        (written: unknown) =>
+          Effect.succeed(HttpBody.urlParams(written as URLSearchParams)),
+        "a=x",
+      ],
+      [
+        "a URLSearchParams link, wire form",
+        Body.urlEncoded.pipe(Body.encodeSchema(searchParams)),
+        searchParams,
+        new URLSearchParams("a=x&extra=y"),
+        true,
+        (written: unknown) =>
+          Effect.succeed(HttpBody.urlParams(written as URLSearchParams)),
+        "a=x",
+      ],
+      [
+        "a FormData link",
+        Body.formData.pipe(Body.encodeSchema(formFields)),
+        formFields,
+        { a: "x", extra: "y" },
+        false,
+        (written: unknown) =>
+          Effect.succeed(HttpBody.formData(written as FormData)),
+        [["a", "x"]],
+      ],
+    ] as const;
+
+    for (const [
+      name,
+      codec,
+      schema,
+      input,
+      wire,
+      write,
+      lenientResult,
+    ] of cases)
+      for (const options of [strict, lenient])
+        it.effect(
+          `${name}, ${options === strict ? "by default" : "ignoring excess keys"}`,
+          () =>
+            Effect.gen(function* () {
+              const contract = schema as Schema.Codec<unknown, unknown>;
+              const encoded = wire
+                ? Effect.flatMap(
+                    Schema.decodeUnknownEffect(contract)(input, options),
+                    (value) => Schema.encodeEffect(contract)(value, options),
+                  )
+                : Schema.encodeUnknownEffect(contract)(input, options);
+              const expected = yield* Effect.exit(
+                Effect.flatMap(encoded, write as Write),
+              );
+              const sending = (codec.encode as (value: unknown) => unknown)(
+                input,
+              ) as Effect.Effect<HttpBody.HttpBody, unknown>;
+              // The strict case provides nothing, so it checks the default.
+              const actual = yield* Effect.exit(
+                options === strict
+                  ? sending
+                  : sending.pipe(
+                      Effect.provideService(Request.ParseOptions, options),
+                    ),
+              );
+              if (Exit.isSuccess(expected)) {
+                expect(options).toBe(lenient);
+                expect(Exit.isSuccess(actual) && content(actual.value)).toEqual(
+                  content(expected.value),
+                );
+                expect(content(expected.value)).toEqual(lenientResult);
+                return;
+              }
+              // Refused as Effect refuses it: Effect's reason is the library's, or one of its two.
+              expect(options).toBe(strict);
+              const reason = Cause.squash(expected.cause);
+              expect(reason).toBeInstanceOf(Schema.SchemaError);
+              expect((reason as Schema.SchemaError).message).toContain(
+                '["extra"]',
+              );
+              const error = Exit.isFailure(actual)
+                ? Cause.squash(actual.cause)
+                : undefined;
+              expect(error).toBeInstanceOf(Schema.SchemaError);
+              expect((error as Schema.SchemaError).message).toContain(
+                (reason as Schema.SchemaError).message,
+              );
+            }),
+        );
+  });
 });
 
 describe("Body.jsonSchema", () => {
@@ -1641,7 +1777,7 @@ describe("a schema's value is built before it is encoded", () => {
 });
 
 // https://github.com/viell-dev/slop-effect-schema-http/issues/113
-describe("a schema-backed body takes either side of its schema", () => {
+describe("a schema-backed body takes one whole value in either form", () => {
   const at = "2026-11-07T12:00:00.000Z";
   const Slot = Schema.Struct({
     at: Schema.DateFromString,
@@ -1650,8 +1786,8 @@ describe("a schema-backed body takes either side of its schema", () => {
   const expected = `{"at":"${at}","limit":"5"}`;
 
   it.effect.each([
-    ["the decoded side", { at: new Date(at), limit: 5 }],
-    ["the encoded side", { at, limit: "5" }],
+    ["the application form", { at: new Date(at), limit: 5 }],
+    ["the wire form", { at, limit: "5" }],
   ] as const)("Body.jsonSchema takes %s", ([, value]) =>
     Effect.gen(function* () {
       const body = yield* Body.jsonSchema(Slot).encode(value);
@@ -1660,7 +1796,7 @@ describe("a schema-backed body takes either side of its schema", () => {
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/418
-  it.effect("Body.jsonSchema refuses a mix of the sides by field", () =>
+  it.effect("Body.jsonSchema refuses a mix of the forms by field", () =>
     Effect.gen(function* () {
       const error = yield* Effect.flip(
         Body.jsonSchema(Slot).encode({ at: new Date(at), limit: "5" } as never),
@@ -1691,7 +1827,7 @@ describe("a schema-backed body takes either side of its schema", () => {
     }),
   );
 
-  it.effect("takes the schema's own encoded side, not the JSON text", () =>
+  it.effect("takes the schema's own wire form, not the JSON text", () =>
     Effect.gen(function* () {
       const Stamp = Schema.Struct({ at: Schema.Date });
       const codec = Body.jsonSchema(Stamp);

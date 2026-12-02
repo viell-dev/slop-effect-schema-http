@@ -33,10 +33,11 @@ with a different header leaves the original intact:
 
 <<< ../../examples/modules/request.ts#shared-defaults
 
-A header schema on such a request has to allow these headers: once any schema is bound to headers or
-query, every header or query field the request declares must be a name some schema allows. That is
-what [a schema states the shape](#a-schema-states-the-shape-of-its-group) of its group means,
-whichever comes first. Reusable transforms can grow into [a vocabulary for one
+Raw values like these suit a group that has no schema. A header schema on such a request states the
+whole group, so the shared headers become fields of that schema, with constructor defaults for the
+usual values; a raw header beside it is a `Request.InvalidRequest`, whichever comes first. That is
+what [a schema states the shape](#a-schema-states-the-shape-of-its-group) of its group means.
+Reusable transforms can grow into [a vocabulary for one
 API](../recipes.md#a-vocabulary-for-one-api).
 
 ### Extend a base
@@ -559,11 +560,11 @@ returns the header lines a supporting provider can send. The exported `Declarati
 constructing them. `declaration.baseUrl` is text or an Effect, so to change a base you hold only as
 a request, use `Request.mapBaseUrl` rather than reading it.
 
-`Request.Taken` carries the group's consumed-field evidence. Normal compilation initializes its
-optional `certificates` map, with a distinct entry for each applied binding. Extensions that rebuild
-these records should preserve the received metadata, for example by spreading the record. Legacy
-records without it remain valid and use the earlier selection behavior; the new union recovery
-requires complete evidence.
+`declaration.boundGroups` counts the query and header schemas bound to each group since its last
+`Request.unbind`, which is how preparation refuses a second schema or a raw value beside one. An
+extension that rebuilds a declaration should keep it, for example by spreading the record. A draft
+carries no record of which fields a schema took; 0.21 removed it with `Request.Taken` and
+`Request.Shape` ([What's in 0.21](../release-notes/0.21.md#extension-types)).
 
 See the [request contract](../design.md#requests) for exact guarantees and the [source
 signatures](https://github.com/viell-dev/slop-effect-schema-http/blob/0.20.1/src/http/Request.ts)

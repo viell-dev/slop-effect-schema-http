@@ -41,6 +41,11 @@ Reuse `api` across requests to share the base URL. The path value's schema turns
 text, and the library escapes it. The response schema validates the returned JSON. Constructing
 `program` sends nothing; evaluating it produces a typed user or an Effect failure.
 
+A definition describes the most common request, not the only one. Write it once, near the
+integration, and let each part of your application adjust its request, response or options. [Getting
+started](https://viell-dev.github.io/slop-effect-schema-http/getting-started) supplies a complete
+in-memory example you can run without a server or credentials.
+
 ## Schema-backed input is strict by default
 
 A path value, query, header group or body that has a schema takes one whole value, in the schema's
@@ -51,11 +56,6 @@ Effect's options instead, such as `{ onExcessProperty: "ignore" }`. Everything e
 reading;
 [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct)
 lists what the library does not correct.
-
-A definition describes the most common request, not the only one. Write it once, near the
-integration, and let each part of your application adjust its request, response or options. [Getting
-started](https://viell-dev.github.io/slop-effect-schema-http/getting-started) supplies a complete
-in-memory example you can run without a server or credentials.
 
 ## Install
 

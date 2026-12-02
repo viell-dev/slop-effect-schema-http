@@ -14,15 +14,23 @@ breaking change with a checked migration.
   another union member. The kept-or-refused rules that 0.6 to 0.20 built are withdrawn, with their
   refusals and messages; a value that fits neither form fails with Effect's own messages for both
   forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
-  type, each whole, so a mixed object literal is a compile error.
+  type, each whole, so a mixed object literal is a compile error. A constructor default fills only
+  the application form, so a wire-form value that leaves out such a field is `Missing key`. A struct
+  whose fields are all optional reads a built-in, such as a `Date` or a prepared `FormData`, by its
+  own fields and sends `{}` or an empty form, where 0.20.1 refused it.
+- **Breaking:** remove the records the withdrawn checking kept from the low-level extension types:
+  `Request.Shape`, `Request.Taken`, `Declaration.queryShapes`, `Declaration.headerShapes`,
+  `Declaration.conflicts`, `Draft.declaredQuery`, `Draft.takenQuery`, `Draft.takenHeaders` and
+  `Draft.editedFields`. `Declaration.boundGroups`, which counts the schemas bound to each
+  `Request.SchemaGroup`, is new and required.
 - **Breaking:** refuse a key the schema does not state, by default. `Request.ParseOptions` holds the
   Effect parse options for every schema-backed input, `{ onExcessProperty: "error" }` unless
   provided otherwise, and options that leave out `onExcessProperty` stay strict. 0.20.1 left such a
   key out, as Effect's own default does; provide `{ onExcessProperty: "ignore" }` for that.
   Strictness applies to encoding too, so an encoder that writes a key its wire side does not state
-  is refused, and under a union a member that does not state a caller's key refuses the value, so a
-  later member can take it. A struct path renderer beside a template states the template's fields
-  too.
+  is refused, and so is a `Schema.Class` instance with a field initializer its schema does not
+  declare. Under a union, a member that does not state a caller's key refuses the value, so a later
+  member can take it. A struct path renderer beside a template states the template's fields too.
 - **Breaking:** give a query or header group one schema, or raw values. A second `Request.query` or
   `Request.headers` for a group fails with `Request.InvalidRequest`, and so does a raw value in a
   group a schema states, including query text in the constructor's URL such as `?wsdl`. 0.20.1
@@ -48,14 +56,18 @@ breaking change with a checked migration.
   [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
   each case with its issue, and report the ones that look like defects in Effect:
   [Effect#11341](https://github.com/Effect-TS/effect/issues/11341),
-  [Effect#11342](https://github.com/Effect-TS/effect/issues/11342) and
-  [Effect#11343](https://github.com/Effect-TS/effect/issues/11343).
+  [Effect#11342](https://github.com/Effect-TS/effect/issues/11342),
+  [Effect#11343](https://github.com/Effect-TS/effect/issues/11343),
+  [Effect#11346](https://github.com/Effect-TS/effect/issues/11346) and
+  [Effect#11348](https://github.com/Effect-TS/effect/issues/11348).
 - Mark the release articles for 0.2 to 0.20 as historical. Their examples move to
   `examples/archive/`, keep that release's behaviour and no longer run against the current version.
 - Read response cookies by name in the metadata test, so the suite passes on Effect 4.2.0, whose
   `Cookies.cookies` is a list
   ([#422](https://github.com/viell-dev/slop-effect-schema-http/pull/422)). The library passes
-  Effect's `Cookies` through unchanged.
+  Effect's `Cookies` through unchanged, so from Effect 4.2.0 `Response.Metadata.cookies` keeps every
+  cookie a response sets, including cookies of one name on different paths, and the docs say so
+  ([#356](https://github.com/viell-dev/slop-effect-schema-http/issues/356)).
 - Update the development dependency `cross-spawn` to 7.1.2 for
   [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
   ([#419](https://github.com/viell-dev/slop-effect-schema-http/pull/419)). The published package

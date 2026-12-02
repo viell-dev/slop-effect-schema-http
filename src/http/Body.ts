@@ -379,9 +379,10 @@ export const schema = <S extends Schema.Constraint>(contract: S) => {
  * `Schema.fromFormData` and `Schema.fromURLSearchParams` write their entries with the bracket
  * paths and repeated names Effect uses, and a value Effect's link leaves out is not written. A
  * form that is already prepared is read as the wire form, unless the schema's application form
- * takes any object, as `Schema.Struct({})` does. Then the form is the application value, and it
- * is written again from its own fields, which it does not have. Pass plain data to such a schema,
- * or pass a prepared form to {@link formData} or {@link urlEncoded} directly.
+ * takes it as an object, as `Schema.Struct({})` and a struct whose fields are all optional do. A
+ * form has no own fields, so it is then written again from none, and an empty form goes out. Pass
+ * plain data to such a schema, or pass a prepared form to {@link formData} or {@link urlEncoded}
+ * directly.
  */
 export const encodeSchema = <S extends Schema.Top>(contract: S) => {
   const encode = Inputs.encoder(contract, contract);

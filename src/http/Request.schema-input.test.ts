@@ -10,28 +10,78 @@ import {
   SchemaTransformation,
 } from "effect";
 import { compile, schemaFailure, urlOf } from "../../test/request.js";
-import { bodyText } from "../../test/support.js";
+import { bodyText, empty, synthetic } from "../../test/support.js";
 import * as Body from "./Body.js";
+import * as Operation from "./Operation.js";
 import * as Request from "./Request.js";
+import * as Response from "./Response.js";
 import * as UrlEncoding from "./UrlEncoding.js";
 
 const strict: SchemaAST.ParseOptions = { onExcessProperty: "error" };
 /** Effect's own default for excess keys, which a consumer chooses by name. */
 const loose: SchemaAST.ParseOptions = { onExcessProperty: "ignore" };
 
-/** What plain Effect writes for an application-form value, with the same options. */
-const effectWrites = <S extends Schema.Top>(
-  schema: S,
+const optionsName = (options: SchemaAST.ParseOptions) =>
+  options === strict ? "strict" : "ignoring excess keys";
+
+/**
+ * The form of a parity case's value, which decides the plain Effect calls it is compared with.
+ *
+ * - `"application"`: the value built by the constructor, then encoded, and the value encoded as it
+ *   is with `Schema.encodeUnknownEffect`. Both apply, and the second does not share the library's
+ *   pipeline.
+ * - `"built"`: an application value that plain encoding refuses because building it changes it,
+ *   such as a constructor default filling a field or a class built from a plain object. Only the
+ *   first applies.
+ * - `"wire"`: a value the constructor refuses, decoded, then encoded.
+ */
+type Form = "application" | "built" | "wire";
+
+/** A parity case: its name, the schema, the value and the value's form. */
+type Case = readonly [
+  name: string,
+  schema: Schema.Top,
   input: unknown,
+  form: Form,
+];
+
+/**
+ * What plain Effect writes for a case's value, by every call its form names, with the same options
+ * and the given codec for encoding. Each case is checked to have the form it claims, so a value
+ * the constructor takes cannot pass as the wire form.
+ */
+const effectWrites = (
+  [, schema, input, form]: Case,
   options: SchemaAST.ParseOptions = strict,
+  codec: Schema.Top = schema,
 ) =>
-  Effect.flatMap(
-    Effect.mapError(
-      schema.makeEffect(input as never, { parseOptions: options }),
+  Effect.gen(function* () {
+    // The cases need no services, which `Schema.Top` cannot say.
+    const contract = schema as Schema.Codec<unknown, unknown>;
+    const writer = codec as Schema.Codec<unknown, unknown>;
+    const encode = (value: unknown) =>
+      Schema.encodeEffect(writer)(value, options);
+    const constructed = Effect.mapError(
+      contract.makeEffect(input, { parseOptions: options }),
       (issue) => new Schema.SchemaError(issue),
-    ),
-    (value) => Schema.encodeEffect(schema)(value, options),
-  ) as Effect.Effect<unknown, unknown>;
+    );
+    const plain = Schema.encodeUnknownEffect(writer)(input, options);
+    switch (form) {
+      case "application":
+        return [yield* Effect.flatMap(constructed, encode), yield* plain];
+      case "built":
+        expect(Exit.isFailure(yield* Effect.exit(plain))).toBe(true);
+        return [yield* Effect.flatMap(constructed, encode)];
+      case "wire":
+        expect(Exit.isFailure(yield* Effect.exit(constructed))).toBe(true);
+        return [
+          yield* Effect.flatMap(
+            Schema.decodeUnknownEffect(contract)(input, options),
+            encode,
+          ),
+        ];
+    }
+  });
 
 /** The JSON body a schema sends for a value. */
 const sent = <S extends Schema.Top>(schema: S, input: unknown) =>
@@ -257,6 +307,49 @@ describe("parse options", () => {
       expect(compiled.headerLines).toEqual([["x-tenant", "a"]]);
     }),
   );
+
+  it.effect("reach every schema when provided around an operation", () =>
+    Effect.gen(function* () {
+      const server = synthetic(() => empty(204));
+      const operation = Operation.make(
+        Request.post("https://api.test").pipe(
+          Request.path`/things/${Request.pathValue("id", Schema.FiniteFromString)}`,
+          Request.query(Schema.Struct({ page: Schema.FiniteFromString })),
+          Request.headers(Schema.Struct({ "x-tenant": Schema.String })),
+          Request.body(Body.jsonSchema(Person)),
+        ),
+        Response.status(204, Body.empty),
+      );
+      const input = {
+        path: { id: 1 },
+        query: { page: 2, stray: 1 },
+        headers: { "x-tenant": "a", stray: "b" },
+        body: { name: "Ada", age: 36, stray: true },
+      };
+      const error = yield* Effect.flip(
+        operation.execute(input as never).pipe(Effect.provide(server.layer)),
+      );
+      expect(error).toBeInstanceOf(Schema.SchemaError);
+      expect(server.exchanges).toHaveLength(0);
+      yield* operation
+        .execute(input as never)
+        .pipe(
+          Effect.provideService(Request.ParseOptions, loose),
+          Effect.provide(server.layer),
+        );
+      expect(server.exchanges).toHaveLength(1);
+      const [exchange] = server.exchanges;
+      expect(exchange?.url).toBe("https://api.test/things/1?page=2");
+      expect(exchange?.headerLines).toEqual([
+        ["x-tenant", "a"],
+        ["content-type", "application/json"],
+        ["content-length", "25"],
+      ]);
+      expect(exchange && bodyText(exchange.request)).toBe(
+        '{"name":"Ada","age":"36"}',
+      );
+    }),
+  );
 });
 
 describe("never worse than plain Effect", () => {
@@ -264,8 +357,14 @@ describe("never worse than plain Effect", () => {
     id: Schema.FiniteFromString,
     tags: Schema.Array(Schema.String),
   }) {}
-  const corpus: ReadonlyArray<readonly [string, Schema.Top, unknown]> = [
-    ["struct", Person, { name: "Ada", age: 36 }],
+  const Renamed = Schema.Struct({ pageSize: Schema.Number }).pipe(
+    Schema.encodeKeys({ pageSize: "page_size" }),
+  );
+  const Counts = Schema.Record(Schema.String, Schema.FiniteFromString);
+  const Note = Schema.Struct({ note: Schema.OptionFromNullOr(Schema.String) });
+  const corpus: ReadonlyArray<Case> = [
+    ["struct", Person, { name: "Ada", age: 36 }, "application"],
+    ["struct, wire form", Person, { name: "Ada", age: "36" }, "wire"],
     [
       "optional fields",
       Schema.Struct({
@@ -273,6 +372,7 @@ describe("never worse than plain Effect", () => {
         b: Schema.optional(Schema.Number),
       }),
       { a: "x" },
+      "application",
     ],
     [
       "union",
@@ -281,6 +381,7 @@ describe("never worse than plain Effect", () => {
         Schema.Struct({ owner: Schema.String, limit: Schema.Number }),
       ]),
       { owner: "a", limit: 5 },
+      "application",
     ],
     [
       "tagged union",
@@ -289,14 +390,10 @@ describe("never worse than plain Effect", () => {
         Schema.TaggedStruct("B", { b: Schema.Number }),
       ]),
       { _tag: "B", b: 1 },
+      "application",
     ],
-    [
-      "rename",
-      Schema.Struct({ pageSize: Schema.Number }).pipe(
-        Schema.encodeKeys({ pageSize: "page_size" }),
-      ),
-      { pageSize: 10 },
-    ],
+    ["rename", Renamed, { pageSize: 10 }, "application"],
+    ["rename, wire form", Renamed, { page_size: 10 }, "wire"],
     [
       "constructor default",
       Schema.Struct({
@@ -305,69 +402,68 @@ describe("never worse than plain Effect", () => {
         ),
       }),
       {},
+      "built",
     ],
-    ["class", Item, { id: 1, tags: ["a"] }],
+    ["class", Item, { id: 1, tags: ["a"] }, "built"],
+    ["class, wire form", Item, { id: "1", tags: ["a"] }, "wire"],
     [
       "nested list",
       Schema.Struct({ items: Schema.Array(Item) }),
       { items: [{ id: 1, tags: [] }] },
+      "built",
     ],
-    [
-      "record",
-      Schema.Record(Schema.String, Schema.FiniteFromString),
-      { a: 1, b: 2 },
-    ],
-    [
-      "option codec",
-      Schema.Struct({ note: Schema.OptionFromNullOr(Schema.String) }),
-      { note: Option.some("x") },
-    ],
+    ["record", Counts, { a: 1, b: 2 }, "application"],
+    ["record, wire form", Counts, { a: "1", b: "02" }, "wire"],
+    ["option codec", Note, { note: Option.some("x") }, "application"],
+    ["option codec, wire form", Note, { note: "x" }, "wire"],
     [
       "optional option",
       Schema.Struct({ note: Schema.OptionFromOptional(Schema.String) }),
       { note: Option.none() },
+      "application",
     ],
     [
       "date",
       Schema.Struct({ at: Schema.Date }),
       { at: new Date("2026-12-02T00:00:00.000Z") },
+      "application",
     ],
   ];
 
-  for (const [name, schema, input] of corpus)
-    for (const options of [strict, loose])
-      it.effect(
-        `${name}, ${options === strict ? "strict" : "ignoring excess keys"}`,
-        () =>
-          Effect.gen(function* () {
-            const json = Schema.toCodecJson(schema);
-            const expected = yield* Effect.flatMap(
-              Effect.mapError(
-                schema.makeEffect(input as never, { parseOptions: options }),
-                (issue) => new Schema.SchemaError(issue),
-              ),
-              (value) => Schema.encodeEffect(json)(value as never, options),
-            ) as Effect.Effect<unknown, unknown>;
-            const body = yield* sent(schema, input).pipe(
-              Effect.provideService(Request.ParseOptions, options),
-            );
+  for (const testCase of corpus)
+    for (const options of [strict, loose]) {
+      const [name, schema, input] = testCase;
+      it.effect(`${name}, ${optionsName(options)}`, () =>
+        Effect.gen(function* () {
+          const written = yield* effectWrites(
+            testCase,
+            options,
+            Schema.toCodecJson(schema),
+          );
+          const body = yield* sent(schema, input).pipe(
+            Effect.provideService(Request.ParseOptions, options),
+          );
+          for (const expected of written)
             expect(JSON.parse(body)).toEqual(expected);
-          }),
+        }),
       );
+    }
 
-  const queries: ReadonlyArray<readonly [string, Schema.Top, unknown]> = [
-    [
-      "query struct",
-      Schema.Struct({ page: Schema.FiniteFromString }),
-      { page: 2 },
-    ],
-    [
-      "query renamed",
-      Schema.Struct({ pageSize: Schema.FiniteFromString }).pipe(
-        Schema.encodeKeys({ pageSize: "page_size" }),
-      ),
-      { pageSize: 5 },
-    ],
+  const PageQuery = Schema.Struct({ page: Schema.FiniteFromString });
+  const RenamedQuery = Schema.Struct({
+    pageSize: Schema.FiniteFromString,
+  }).pipe(Schema.encodeKeys({ pageSize: "page_size" }));
+  // Ignoring excess keys, the first member's constructor would take a wire `limit`, so the
+  // wire case uses members that no wire value can construct.
+  const Pages = Schema.Union([
+    PageQuery,
+    Schema.Struct({ cursor: Schema.String }),
+  ]);
+  const queries: ReadonlyArray<Case> = [
+    ["query struct", PageQuery, { page: 2 }, "application"],
+    ["query struct, wire form", PageQuery, { page: "02" }, "wire"],
+    ["query renamed", RenamedQuery, { pageSize: 5 }, "application"],
+    ["query renamed, wire form", RenamedQuery, { page_size: "05" }, "wire"],
     [
       "query union",
       Schema.Union([
@@ -375,35 +471,41 @@ describe("never worse than plain Effect", () => {
         Schema.Struct({ q: Schema.String, limit: Schema.FiniteFromString }),
       ]),
       { q: "a", limit: 5 },
+      "application",
     ],
+    ["query union, wire form", Pages, { page: "02" }, "wire"],
   ];
-  for (const [name, schema, input] of queries)
-    it.effect(name, () =>
-      Effect.gen(function* () {
-        const written = yield* effectWrites(schema, input);
-        const url = yield* urlOf(
-          Request.get("/x").pipe(Request.query(schema as never)) as never,
-          { query: input } as never,
-        ) as Effect.Effect<string, unknown>;
-        const expected = UrlEncoding.defaults.query(
-          UrlEncoding.queryEntries(written as never),
-        );
-        expect(url).toBe(`/x?${expected}`);
-      }),
-    );
-  const headerCases: ReadonlyArray<readonly [string, Schema.Top, unknown]> = [
-    [
-      "header struct",
-      Schema.Struct({ "x-page": Schema.FiniteFromString }),
-      { "x-page": 2 },
-    ],
-    [
-      "header renamed",
-      Schema.Struct({ tenant: Schema.String }).pipe(
-        Schema.encodeKeys({ tenant: "X-Tenant" }),
-      ),
-      { tenant: "a" },
-    ],
+  for (const testCase of queries)
+    for (const options of [strict, loose]) {
+      const [name, schema, input] = testCase;
+      it.effect(`${name}, ${optionsName(options)}`, () =>
+        Effect.gen(function* () {
+          const written = yield* effectWrites(testCase, options);
+          const url = yield* (
+            urlOf(
+              Request.get("/x").pipe(Request.query(schema as never)) as never,
+              { query: input } as never,
+            ) as Effect.Effect<string, unknown>
+          ).pipe(Effect.provideService(Request.ParseOptions, options));
+          for (const expected of written)
+            expect(url).toBe(
+              `/x?${UrlEncoding.defaults.query(
+                UrlEncoding.queryEntries(expected as never),
+              )}`,
+            );
+        }),
+      );
+    }
+
+  const PageHeader = Schema.Struct({ "x-page": Schema.FiniteFromString });
+  const RenamedHeader = Schema.Struct({ tenant: Schema.String }).pipe(
+    Schema.encodeKeys({ tenant: "X-Tenant" }),
+  );
+  const headerCases: ReadonlyArray<Case> = [
+    ["header struct", PageHeader, { "x-page": 2 }, "application"],
+    ["header struct, wire form", PageHeader, { "x-page": "02" }, "wire"],
+    ["header renamed", RenamedHeader, { tenant: "a" }, "application"],
+    ["header renamed, wire form", RenamedHeader, { "X-Tenant": "a" }, "wire"],
     [
       "header optional",
       Schema.Struct({
@@ -411,26 +513,44 @@ describe("never worse than plain Effect", () => {
         b: Schema.String,
       }),
       { b: "x" },
+      "application",
     ],
   ];
-  for (const [name, schema, input] of headerCases)
-    it.effect(name, () =>
-      Effect.gen(function* () {
-        const written = yield* effectWrites(schema, input);
-        const compiled = yield* compile(
-          Request.get("/x").pipe(Request.headers(schema as never)) as never,
-          { headers: input } as never,
-        ) as Effect.Effect<Request.Compiled, unknown>;
-        expect(compiled.headerLines).toEqual(
-          Object.entries(written as Record<string, string>),
-        );
-      }),
-    );
+  for (const testCase of headerCases)
+    for (const options of [strict, loose]) {
+      const [name, schema, input] = testCase;
+      it.effect(`${name}, ${optionsName(options)}`, () =>
+        Effect.gen(function* () {
+          const written = yield* effectWrites(testCase, options);
+          const compiled = yield* (
+            compile(
+              Request.get("/x").pipe(Request.headers(schema as never)) as never,
+              { headers: input } as never,
+            ) as Effect.Effect<Request.Compiled, unknown>
+          ).pipe(Effect.provideService(Request.ParseOptions, options));
+          for (const expected of written)
+            expect(compiled.headerLines).toEqual(
+              Object.entries(expected as Record<string, string>),
+            );
+        }),
+      );
+    }
 
-  const pathCases: ReadonlyArray<readonly [string, Schema.Top, unknown]> = [
-    ["path number", Schema.FiniteFromString, 7],
-    ["path text with reserved characters", Schema.String, "a b/c?d#e"],
-    ["path brand", Schema.String.pipe(Schema.brand("Id")), "x%y"],
+  const pathCases: ReadonlyArray<Case> = [
+    ["path number", Schema.FiniteFromString, 7, "application"],
+    ["path number, wire form", Schema.FiniteFromString, "07", "wire"],
+    [
+      "path text with reserved characters",
+      Schema.String,
+      "a b/c?d#e",
+      "application",
+    ],
+    [
+      "path brand",
+      Schema.String.pipe(Schema.brand("Id")),
+      "x%y",
+      "application",
+    ],
   ];
   const escapes: ReadonlyArray<readonly [string, (text: string) => string]> = [
     ["the default escape", UrlEncoding.defaults.path],
@@ -442,27 +562,36 @@ describe("never worse than plain Effect", () => {
         ),
     ],
   ];
-  for (const [name, schema, input] of pathCases)
+  for (const [name, schema, input, form] of pathCases)
     for (const [escaping, escape] of escapes)
-      it.effect(`${name}, after ${escaping}`, () =>
-        Effect.gen(function* () {
-          const written = (yield* effectWrites(Schema.Struct({ id: schema }), {
-            id: input,
-          })) as { readonly id: string };
-          const url = yield* urlOf(
-            Request.get("").pipe(
-              Request.path`/x/${Request.pathValue("id", schema as never)}`,
-            ) as never,
-            { path: { id: input } } as never,
-          ).pipe(
-            Effect.provideService(UrlEncoding.UrlEncoding, {
-              ...UrlEncoding.defaults,
-              path: escape,
-            }),
-          ) as Effect.Effect<string, unknown>;
-          expect(url).toBe(`/x/${escape(String(written.id))}`);
-        }),
-      );
+      for (const options of [strict, loose])
+        it.effect(`${name}, after ${escaping}, ${optionsName(options)}`, () =>
+          Effect.gen(function* () {
+            // A path value goes through a struct of its one field.
+            const written = yield* effectWrites(
+              [name, Schema.Struct({ id: schema }), { id: input }, form],
+              options,
+            );
+            const url = yield* (
+              urlOf(
+                Request.get("").pipe(
+                  Request.path`/x/${Request.pathValue("id", schema as never)}`,
+                ) as never,
+                { path: { id: input } } as never,
+              ) as Effect.Effect<string, unknown>
+            ).pipe(
+              Effect.provideService(UrlEncoding.UrlEncoding, {
+                ...UrlEncoding.defaults,
+                path: escape,
+              }),
+              Effect.provideService(Request.ParseOptions, options),
+            );
+            for (const expected of written)
+              expect(url).toBe(
+                `/x/${escape(String((expected as { readonly id: unknown }).id))}`,
+              );
+          }),
+        );
 });
 
 describe("a container goes to Effect as it is", () => {

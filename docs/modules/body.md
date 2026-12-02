@@ -21,15 +21,15 @@ before dispatch. Invalid response data fails during decoding and is returned by 
 
 Use the codec that matches what the service sends or accepts:
 
-| Codec                     | Application value               | Media type                          |
-| ------------------------- | ------------------------------- | ----------------------------------- |
-| `Body.jsonSchema(schema)` | Either side of the schema       | `application/json`                  |
-| `Body.json`               | `unknown`; no schema validation | `application/json`                  |
-| `Body.text`               | `string`                        | `text/plain`                        |
-| `Body.bytes`              | `Uint8Array`                    | `application/octet-stream`          |
-| `Body.formData`           | Web `FormData`                  | `multipart/form-data`               |
-| `Body.urlEncoded`         | Effect `UrlParams`, or a record | `application/x-www-form-urlencoded` |
-| `Body.empty`              | `void`                          | None                                |
+| Codec                     | Application value                | Media type                          |
+| ------------------------- | -------------------------------- | ----------------------------------- |
+| `Body.jsonSchema(schema)` | Either form of the schema, whole | `application/json`                  |
+| `Body.json`               | `unknown`; no schema validation  | `application/json`                  |
+| `Body.text`               | `string`                         | `text/plain`                        |
+| `Body.bytes`              | `Uint8Array`                     | `application/octet-stream`          |
+| `Body.formData`           | Web `FormData`                   | `multipart/form-data`               |
+| `Body.urlEncoded`         | Effect `UrlParams`, or a record  | `application/x-www-form-urlencoded` |
+| `Body.empty`              | `void`                           | None                                |
 
 `Body.urlEncoded` writes `UrlParams` from `effect/http`, a record of fields, field pairs or
 `URLSearchParams`, and reads `UrlParams`. `Body.empty` sends no body and discards incoming bytes. It
@@ -49,11 +49,16 @@ adding a decoding transform does not invent an inverse encoder.
 
 A schema-backed body takes [one whole value, in either form of its
 schema](./request.md#a-schema-has-two-sides), and the underlying encoder receives what the schema
-writes. A plain object works for a `Schema.Class`, including one nested in a struct, and a field
-with a constructor default can be left out. An existing instance works as it is, and decoding still
-returns an instance. With `Body.jsonSchema`, the wire form is the schema's own encoded type: a
-`Schema.Date` field takes a `Date`, not the ISO text the JSON carries. [Under a
+writes. A plain object works for a `Schema.Class`, including one nested in a struct, and in the
+application form a field with a constructor default can be left out. An existing instance works as
+it is, and decoding still returns an instance. With `Body.jsonSchema`, the wire form is the schema's
+own encoded type: a `Schema.Date` field takes a `Date`, not the ISO text the JSON carries. [Under a
 union](./request.md#under-a-union), Effect chooses the member.
+
+A `Schema.Error` or `Schema.TaggedError` class sends its declared fields as the instance holds them.
+One that declares `name` or `stack` therefore sends the class name and a stack trace with local file
+paths, even when the caller gave neither. Declare only the fields the server should receive, or use
+`Schema.Class` ([Limits](../limits.md#effect-behaviour-the-library-does-not-correct)).
 
 `Body.jsonSchema` encodes with the schema's canonical JSON codec (`Schema.toCodecJson`) and writes
 the result with Effect's `HttpBody.json`, as Effect's own `HttpBody.jsonSchema` does. Use the
