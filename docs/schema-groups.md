@@ -12,7 +12,8 @@ do; a group does not mix them. The check looks at the finished declarations, so 
 pipe does not matter, and it fails with `Request.InvalidRequest` before anything is sent.
 
 - **A group has one schema.** A second `Request.query` or `Request.headers` for the same group is
-  refused. Compose the fields into one schema, as
+  refused. The request's input type then shows only the second schema, so the call compiles, but
+  preparation still refuses it. Compose the fields into one schema, as
   `Schema.Struct({ ...Paging.fields, ...Sorting.fields })` does, or use `Request.unbind` to replace
   the schema in a variant.
 - **A group a schema states holds no raw values.** A value from `Request.setQuery`,
