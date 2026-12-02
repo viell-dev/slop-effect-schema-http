@@ -1,11 +1,12 @@
 /**
- * Independently consumer-authored from the accepted nested primitive alternative scope under
- * https://github.com/viell-dev/slop-effect-schema-http/issues/170, the library's public
- * schema-input guide and the echo HTTP contract in README.md. Expected outcomes outside that scope
- * (EXT-49f, EXT-49j, EXT-49o, EXT-49p) were observed over the wire before being pinned. The Void
- * cases (EXT-49d, EXT-49e, EXT-49g to EXT-49i, EXT-49k to EXT-49n) follow the Void rule of #143
- * as the library's guide and design page state it, checked against observed HTTP behaviour.
- * No library implementation, library source tests, backend or conformance code was read.
+ * EXT-49: nested primitive alternatives beside a renamed struct with a constructor default, at the
+ * root, in a list and under an ancestor, through a path renderer and a JSON body. Under #418 each
+ * value goes through the schema whole, and Effect picks the union member: EXT-49a to EXT-49c and
+ * EXT-49f pin the bytes and refusals that result, EXT-49i the group writer's refusal of a cast-only
+ * Void or open group, EXT-49j the open `Unknown` and `Any` members, and EXT-49o a fieldless `oneOf`
+ * with `Void`. Written from the scope of #170, the library's public schema-input guide, the echo
+ * HTTP contract in README.md and observed HTTP behaviour. No library implementation, library source
+ * tests, backend or conformance code was read.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
@@ -222,7 +223,7 @@ const encodedAlternatives = [
   ],
   ["flat FiniteFromString", Schema.FiniteFromString],
 ] as const satisfies ReadonlyArray<readonly [string, WireSchema]>;
-// Cast-only groups: these schemas do not type as query or header groups (EXT-49i, EXT-49p).
+// Cast-only groups: these schemas do not type as query or header groups (EXT-49i).
 type GroupKind = "query" | "headers";
 const Sort = Schema.Struct({ sort: Schema.String });
 const group = (origin: string, schema: unknown, kind: GroupKind) => {
@@ -344,8 +345,8 @@ describe(`nested primitive alternatives (${lane.name})`, () => {
                 binding,
               );
               // Interleave every scalar with filter objects in one array. Each array keeps its
-              // filters on one side: an encoded-only item beside a decoded-only item is a separate
-              // side-mixing refusal that would hide the scalars.
+              // filters in one form: the items of a list share one form, so an encoded-only item
+              // beside a decoded-only item fits neither and would hide the scalars.
               for (const filters of [
                 [
                   [{ page_size: "05" }, '{"page_size":"5"}'],
@@ -456,7 +457,7 @@ describe(`nested primitive alternatives (${lane.name})`, () => {
 
   it("[EXT-49i] a union with a direct Void member is not a query or header group", () => {
     // Void encodes to undefined, which is neither a query nor a header group. The type refuses it,
-    // so the group bindings are not representable for this rule; EXT-49h covers the text fields.
+    // so only a cast binds it; the EXT-49i case below shows the group writer refusing it.
     for (const order of orders) {
       const schema = pair(Schema.Void, Filter, order) as Schema.Union<
         readonly [typeof Schema.Void, typeof Filter]

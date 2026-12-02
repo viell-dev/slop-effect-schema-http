@@ -42,23 +42,15 @@ const bind =
     group === "query"
       ? Request.query(schema)(self)
       : Request.headers(schema)(self);
-const edit = (
-  group: Group,
-  kind: "set" | "append" | "remove",
-  name = wireName(group),
-) => {
+const edit = (group: Group, kind: "set" | "remove", name = wireName(group)) => {
   if (group === "query") {
     return kind === "set"
       ? Request.setQuery(name, secret)
-      : kind === "append"
-        ? Request.appendQuery(name, secret)
-        : Request.removeQuery(name);
+      : Request.removeQuery(name);
   }
   return kind === "set"
     ? Request.setHeader(name, secret)
-    : kind === "append"
-      ? Request.appendHeader(name, secret)
-      : Request.removeHeader(name);
+    : Request.removeHeader(name);
 };
 const run = <E>(
   build: (origin: string) => Request.Request<never, E>,
@@ -164,31 +156,3 @@ describe(`generated fields through request unions (${lane.name})`, () => {
     );
   }
 });
-
-it.live(
-  "[EXT-37i] raw query names keep case while header set replaces across spellings",
-  () =>
-    Effect.gen(function* () {
-      const query = yield* run(
-        (origin) =>
-          at(origin).pipe(
-            Request.setQuery("page_size", "25"),
-            Request.setQuery("PAGE_SIZE", secret),
-          ),
-        undefined,
-      );
-      sent(query, "query", [
-        ["page_size", "25"],
-        ["PAGE_SIZE", secret],
-      ]);
-      const headers = yield* run(
-        (origin) =>
-          at(origin).pipe(
-            Request.setHeader("X-Page-Size", "25"),
-            Request.setHeader("X-PAGE-SIZE", secret),
-          ),
-        undefined,
-      );
-      sent(headers, "headers", [["X-PAGE-SIZE", secret]]);
-    }),
-);

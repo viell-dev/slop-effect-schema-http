@@ -16,7 +16,8 @@ Each entry's status is one of:
   link when one exists.
 
 [Retired cases](#cases-retired-for-whole-schema-input) retain their IDs and the reason each was
-removed. Historical run notes still describe the library pin and test set at the time.
+removed, and [active entries that lost sub-cases](#sub-cases-removed-from-active-entries) say which.
+Historical run notes still describe the library pin and test set at the time.
 
 An entry whose tests run only in a dedicated lane names it, such as `Lane: app` for the built
 single-page app; only that lane's run checks it, and the other lanes' runs leave it out.
@@ -1399,10 +1400,10 @@ neither standard client can send, tracked in
 sends a request exactly as written, `lane.rawClient(backend.origin)`, called the raw client below,
 and on a plain socket listener; [AGENTS.md](./AGENTS.md) describes both, and
 `src/harness/raw.node.test.ts` tests them without any hostile backend. `fetch` below means
-`lane.fetchClient`. EXT-17 covers raw values under a schema at a real service, and EXT-18 to EXT-22
-cover paths, variants and values known late. [Failures on the wire](#failures-on-the-wire) has
-EXT-23 to EXT-28, which go back to strange responses, and
-[A union's fields at the wire](#a-unions-fields-at-the-wire) has EXT-30.
+`lane.fetchClient`. EXT-17 covers schema-backed groups at a real service, including the raw values
+refused beside them, and EXT-18 to EXT-22 cover paths, variants and values known late.
+[Failures on the wire](#failures-on-the-wire) has EXT-23 to EXT-28, which go back to strange
+responses, and [A union's fields at the wire](#a-unions-fields-at-the-wire) has EXT-30.
 
 Entries marked limit or defect have tests too, as each entry lists: those statuses record what was
 observed, and a test pins it.
@@ -1907,8 +1908,9 @@ EXT-14 covers how a header name is spelled, as
 [#101](https://github.com/viell-dev/slop-effect-schema-http/issues/101) decided: a name keeps the
 spelling it was written with, and names compare without case. EXT-14a to EXT-14g go through the raw
 client, in `src/scenarios/header-declarations.node.test.ts`, on a `GET`; each `head` also ends with
-`accept: text/plain`. EXT-14h and EXT-14i go through `fetch`, in
-`src/scenarios/header-declarations.test.ts`, in both lanes.
+`accept: text/plain`. EXT-14h to EXT-14j go through `fetch`, in
+`src/scenarios/header-declarations.test.ts`, in both lanes. EXT-14j is the contrast for query
+names, which compare with case.
 
 - **EXT-14a** `Request.setHeader("X-API-Key", "v")`. `head` has `X-API-Key: v`. Status: tested.
   - `[EXT-14a] setHeader keeps the name as written`
@@ -1937,7 +1939,12 @@ client, in `src/scenarios/header-declarations.node.test.ts`, on a `GET`; each `h
   regression in them that touched only browsers would show. Status: tested.
   - `[EXT-14i] the client receives the lines ${declaration} leaves, and fetch sends their names in lower case`
     (`appendHeader`, `a replacing setHeader`, `removeHeader`, `a header schema`,
-    `a raw default under a schema`, `middleware`)
+    `a constructor default under a schema`, `middleware`)
+- **EXT-14j** A query name compares with case, unlike a header name.
+  `Request.setQuery("page_size", "25")` then `Request.setQuery("PAGE_SIZE", "50")` sends both
+  entries, `/shape?page_size=25&PAGE_SIZE=50`, where EXT-14c's header pair leaves one line. Moved
+  from EXT-37i once [#418] removed its schema and union. Status: tested.
+  - `[EXT-14j] a query name compares with case, so setting two spellings sends two entries`
 
 #### Queries as written
 
@@ -2117,6 +2124,12 @@ value does, and what each service then answers.
   `/cgi-bin/help.cgi`, then `/accounts#clo`, then `sing`. The client received the `hash` `closing`,
   the target is `<help>#closing`, and the answer is that section. Status: tested.
   - `[EXT-18n] what a piece adds after a # stays in the fragment, and help.cgi answers that section`
+- **EXT-18o** A struct renderer beside a template reads the whole `path` value, the template's
+  fields included. Under the strict default of [#418], `Request.path(Schema.Struct({ rest }), …)`
+  after `` Request.path`/${thing}` `` refuses `{ thing: "a", rest: "b/c" }` with `SchemaError`
+  (`Expected no excess property at ["thing"]`) and an empty ledger. Stating `thing` in the
+  renderer's schema too sends `/things/a/b%2Fc` to `echo`. Status: tested.
+  - `[EXT-18o] a struct renderer beside a template has to state the template's field, and then both write the path`
 - **EXT-19a** A variant's request and options, with the original unchanged. `Operation.mapRequest`
   adds `status=done` to the task list: the targets are `/v2/tasks`, `/v2/tasks?status=done`,
   `/v2/tasks`, and the counts 2, 1, 2. `Operation.mapOptions` gives a variant a retry policy that
@@ -2996,12 +3009,21 @@ gateway or settled on the page, as each entry says.
   - Consumer side: EXT-9p decodes the page's example through the consumer's contract, whose reader
     gave a decode error on it before.
 
-#### Candidate preparation contracts at the wire
+#### Schema-backed group preparation at the wire
 
-EXT-32 checks group omission, defaults, raw declarations and tagged schemas against the business customer list in both lanes. Successful calls assert customer names, exact targets, JSON Accept, empty bodies and one request. Refusals assert an empty ledger.
+EXT-32 checks group omission, defaults, the one-schema and no-raw-values rules of [#418], and tagged
+schemas against the business customer list in both lanes. Successful calls assert customer names,
+exact targets, JSON Accept, empty bodies and one request. Refusals assert an empty ledger.
 
 - **EXT-32a** A schema-backed group omitted from the request input reads as `{}` and takes constructor defaults. Explicit `undefined` or `null` goes to the schema and is refused by these structs. Omission still runs refinements. Status: tested.
-- **EXT-32b** Raw set and append declarations beside a schema fail in either order. Raw removals leave constructor-generated output in place. A complete wire-form query uses decoding and omits a constructor-only default. Status: tested.
+- **EXT-32b** Raw set and append declarations beside a schema fail in either order. A second
+  `Request.query` or `Request.headers` schema on one group fails with `Request.InvalidRequest`
+  (`The query group has 2 schemas, and one schema states a group`, or `The headers group …`), and
+  `Request.unbind` followed by the other binding sends that schema's query or header line. Raw
+  removals leave constructor-generated output in place. A complete wire-form query uses decoding and
+  omits a constructor-only default. Status: tested.
+  - `[EXT-32b] a second query schema on one group is refused before dispatch, and unbind lets a variant bind another`
+  - `[EXT-32b] a second header schema on one group is refused before dispatch, and unbind lets a variant bind another`
 - **EXT-32d** A whole wire-form query with a transformed discriminant writes the wider union member and its page-size field. Status: tested.
 
 #### Generated direct-struct fields at the wire
@@ -3051,11 +3073,11 @@ EXT-36 checks that retries reuse the prepared output of one annotated query or h
 
 ## Generated fields through closed request unions
 
-EXT-37 checks unbinding, iterable output and spelling with exact socket ledger assertions in both lanes.
+EXT-37 checks unbinding and iterable output with exact socket ledger assertions in both lanes.
+EXT-37i moved to EXT-14j.
 
 - **EXT-37d** A bound query or header schema writes its constructor default. Unbinding leaves a raw value declared before the schema available to the writer. Status: tested.
 - **EXT-37g** An iterable schema output writes its yielded group entries, even if it has an own generated property. An empty generator sends no fields. Status: tested.
-- **EXT-37i** Raw query names retain spelling independently. A raw header set replaces an earlier value across spellings. Status: tested.
 
 ## Encoded input aliases in partly renamed structs
 
@@ -3165,7 +3187,7 @@ discriminated members and a public lookalike of a class with a private field.
   encoded `"many"` with `SchemaError` before dispatch. Valid encoded `"05"` and decoded `5` send
   `5`; omission sends `25`. This covers the original
   [#170 nested-default report](https://github.com/viell-dev/slop-effect-schema-http/issues/170#issuecomment-6729728316)
-  under the bounded constructor repair of EXT-42, distinct from #172's earlier type-only change.
+  as EXT-42 covers it, distinct from #172's earlier type-only change.
   The original 0.11.0 bad-dispatch baseline is retained separately. Status: tested.
   - `[EXT-40g] a nested invalid encoded value refuses before dispatch and retains valid controls`
 
@@ -3186,16 +3208,15 @@ EXT-41 exercises whole application and wire forms, and verifies that mixed field
 
 ## Nested constructor-default aliases through transparent objects
 
-EXT-42 covers the bounded constructor-only subset accepted in
+EXT-42 began with the constructor-default subset scoped in
 [#170's nested assessment](https://github.com/viell-dev/slop-effect-schema-http/issues/170#issuecomment-6730758484).
 The independently authored `src/scenarios/nested-constructor-defaults.test.ts` uses only public
 schemas and operation inputs, the neutral echo probe's
 [public contract](./README.md#the-neutral-echo-probe), Fetch in Node and Chromium, and socket
-ledgers. Published 0.11.0 at `8ae8fb3` substitutes `25` for nested `"many"` and `null` under direct,
-deeper transparent-object and terminal child-union shapes. Covered calls require `SchemaError`
-without dispatch; encoded `"05"`, decoded `5` and omitted defaults retain their actual bytes.
-The cases preserve whole-constructor priority and require one stable input path with an actual
-corresponding terminal output write. They do not assert general recursive fieldwise recovery.
+ledgers. Published 0.11.0 at `8ae8fb3` substituted `25` for nested `"many"` and `null` under direct,
+deeper transparent-object and terminal child-union shapes. Under [#418] each value goes through the
+schema whole: covered calls require Effect's `SchemaError` without dispatch, and encoded `"05"`,
+decoded `5` and omitted defaults send the bytes the schema writes.
 
 - **EXT-42a** Ordinary, frozen, null-prototype and non-enumerable ancestor objects with invalid nested encoded alias values fail before path dispatch. EXT-78a records the separate non-enumerable alias case. Status: tested.
 - **EXT-42b** EXT-42a for JSON bodies. Status: tested.
@@ -3215,11 +3236,11 @@ corresponding terminal output write. They do not assert general recursive fieldw
   Status: tested.
   - `[EXT-42h] control: transparent ancestors preserve complete encoded and decoded JSON`
 - **EXT-42i** An omitted optional outer field remains absent; a defaulted outer field uses its
-  declared decoded value. Supplying an empty inner object invokes only its normal default. None
-  creates an encoded caller witness. Status: tested.
-  - `[EXT-42i] control: absent optional and defaulted outer path fields invent no caller witness`
+  declared decoded value. Supplying an empty inner object invokes only its normal default.
+  Status: tested.
+  - `[EXT-42i] control: an absent optional outer path field stays absent, and a defaulted one takes its default`
 - **EXT-42j** The same outer-omission cases retain their distinct JSON outputs. Status: tested.
-  - `[EXT-42j] control: absent optional and defaulted outer JSON fields invent no caller witness`
+  - `[EXT-42j] control: an absent optional outer JSON field stays absent, and a defaulted one takes its default`
 - **EXT-42p** A finite closed parent union refuses an invalid nested alias before dispatch.
   Published 0.12 baseline overwrote it with `25`; retained Node/Chromium reports reproduce that
   defect before this assertion changed. Status: tested.
@@ -3237,7 +3258,8 @@ corresponding terminal output write. They do not assert general recursive fieldw
 Consumer-authored from the accepted [#170 parent-union subset](https://github.com/viell-dev/slop-effect-schema-http/issues/170#issuecomment-6732380757)
 and the README's neutral echo contract. All exchanges use its real socket listener. Published
 0.12 baseline reports are retained under `artifacts/parent-union-012-*`; desired refusals fail
-on that baseline. These checks do not establish general parent ownership or fieldwise recovery.
+on that baseline. Under [#418] each value goes through the schema whole, and Effect picks the
+parent union's member.
 
 - **EXT-43a** A parent union rejects invalid encoded aliases before path dispatch in either member order, including under frozen, null-prototype and non-enumerable parent fields. EXT-78a records the separate non-enumerable alias case. Status: tested.
 - **EXT-43b** EXT-43a for JSON bodies. Status: tested.
@@ -3247,7 +3269,7 @@ on that baseline. These checks do not establish general parent ownership or fiel
   Status: tested.
   - `[EXT-43d] nested parent unions refuse invalid aliases without dispatch`
 - **EXT-43e** Cursor, deeper alternate and complete encoded inputs keep exact path escaping,
-  JSON bytes, headers and counts. Missing filter declarations invent no ownership. Status: tested.
+  JSON bytes, headers and counts. Missing filter declarations add no filter field. Status: tested.
   - `[EXT-43e] parent cursor and deeper other branches preserve wire bytes`
 - **EXT-43f** Distinct finite/default declarations beside the filter cannot substitute the default
   for invalid encoded text. Status: tested.
@@ -3257,9 +3279,9 @@ on that baseline. These checks do not establish general parent ownership or fiel
   Invalid nested aliases refuse without dispatch; a valid alias and the other symbol's member
   retain canonical and slash-escaped paths. Status: tested.
   - `[EXT-43j] equal symbol descriptions retain distinct parent field identities`
-- **EXT-43k** A numeric-looking declared field carries the parent-union witness without losing
-  field identity. Invalid input refuses; encoded, decoded and omitted controls keep exact paths,
-  headers, empty body bytes and counts. Status: tested.
+- **EXT-43k** A numeric-looking declared field of the parent union keeps its field identity.
+  Invalid input refuses; encoded, decoded and omitted controls keep exact paths, headers, empty body
+  bytes and counts. Status: tested.
   - `[EXT-43k] numeric parent field preserves invalid valid and default paths`
 - **EXT-43m** The union, direct and wrapped numeric/string-keyed `StructWithRest` forms now refuse
   the invalid alias. Complete encoded, decoded and omitted controls retain their exact path bytes.
@@ -3278,9 +3300,8 @@ Published 0.13.0 at `d66a70fcc6b3d37e7bc169ccb4a2dfd06b389911` substitutes const
 for covered invalid array aliases. Reports under `artifacts/array-default-013-*` preserve passing
 complete-side/default/alternate controls before desired refusals, the original EXT-42q pin, and
 exploratory failures. Exact method, target, relevant header lines, body bytes and counts are asserted.
-Covered invalid text/null requires `SchemaError` and no additional dispatch. This constructor-only
-extension does not establish general per-element recovery, array-shaped union ancestry,
-transformed-group ownership, or unsupported member/final-fieldwise repairs.
+Covered invalid text/null requires `SchemaError` and no additional dispatch. Under [#418] each list
+or tuple goes through the schema whole, so these refusals are Effect's.
 
 - **EXT-44a** The 13 list profiles keep exact encoded, decoded and omitted controls in both
   bindings. The dual-name input now refuses rather than sending the decoded name’s value. Status:
@@ -3417,13 +3438,13 @@ their stated original source; the pull request records fresh CI against the upda
   Status: tested.
   - `[EXT-47m] ${binding} optionalKey ancestors retain their existing refusal and omission behavior`
 - **EXT-47n** A flat nullable renamed root refuses valid encoded `"05"` beside decoded numeric
-  count after two complete-side controls retain their distinct Base64 bytes. The earlier mixed
+  count after two whole-form controls retain their distinct Base64 bytes. The earlier mixed
   default-25/double-encoded request remains in baseline reports. Status: tested.
-  - `[EXT-47n] ${binding} a nullable root mixed-side gate refuses after complete-side controls`
-- **EXT-47o** The original mixed-root goal is an ordinary required refusal when the whole encoded
-  decoder rejects decoded count. Independent field decoding may not choose a new shared-text
-  interpretation. Status: tested.
-  - `[EXT-47o] ${binding} a nullable root mixed-side gate refuses without fieldwise reinterpretation`
+  - `[EXT-47n] ${binding} a nullable root refuses fields in both forms after whole-form controls`
+- **EXT-47o** The same mixed value, alone, is refused with `SchemaError` and an empty ledger: under
+  [#418] the value is read whole, and neither form reads a decoded count beside an encoded alias,
+  so no field is decoded on its own. Status: tested.
+  - `[EXT-47o] ${binding} a nullable root refuses fields in both forms before dispatch, as neither whole form reads them`
 
 ## Conflicting aliases in newly covered containers (EXT-48)
 
@@ -3485,9 +3506,10 @@ Each nested alternative, `Literals(["all", "none"])`, `NullOr(String)`, `Nullish
 `Union([String, Number])` and the doubly nested `Union([Literals(["all"]), NullOr(Boolean)])`, sits
 beside EXT-47's `Filter` (decoded `limit`, encoded `page_size`, default `25`), with a flat
 `Literal("all")` reference. Each appears at three levels: the root union, a terminal array element,
-and a union ancestor holding `{ filter }`, in both member orders. EXT-49d to EXT-49l cover `Void`,
-open and encoded-primitive members beside the same `Filter`, as the next paragraphs and the entries
-describe.
+and a union ancestor holding `{ filter }`, in both member orders. EXT-49f covers encoded-primitive
+members, EXT-49i cast-only Void and open groups, EXT-49j open members and EXT-49o a fieldless
+`oneOf` with `Void`, beside the same `Filter`. The other Void cases described below were retired
+under [#418].
 
 The baseline is library main `18a48908dca46544e68fe431947788233855c831`, without the change, with
 Effect 4.1.4 and Node 24.22.2 on Windows. There the Node lane fails exactly the 60 nested EXT-49b
@@ -3516,15 +3538,15 @@ commit `333cb33103dac4c6e79d859485edcd37022f9c71`, then against its reviewed fol
 `5e8d57e8e04896b790032d91e91e304c37150503`. That context worked from the library pull request's
 public description ([#233](https://github.com/viell-dev/slop-effect-schema-http/pull/233)), the
 schema-input guide and design page, and observed HTTP behaviour. No library implementation, source
-tests, backend or conformance code informed it. The rule: a `Void` member of an any-of union with
-an object member, directly or inside an unencoded any-of member union of primitives, cannot win by
-discarding a supplied field, and this holds through parent encodings and fieldwise reads. A member
-that keeps the fields wins in either order, a value no member can hold is a `SchemaError` before
-dispatch, and an input with no defined field keeps the original member order. EXT-49d, EXT-49e,
-EXT-49g, EXT-49h, EXT-49k to EXT-49n and EXT-49q, EXT-49r and EXT-49t assert that rule; EXT-49j
-holds the unchanged `Unknown` and `Any` controls; EXT-49o pins the class-backed, `oneOf` and
-standalone Void limits. EXT-49s follows #235's array-shaped member validation. EXT-49i and
-EXT-49p cover cast-only query and header groups under
+tests, backend or conformance code informed it. The rule, which [#418] withdrew, was that a `Void`
+member of an any-of union with an object member, directly or inside an unencoded any-of member
+union of primitives, could not win by discarding a supplied field, through parent encodings and
+fieldwise reads. A member that kept the fields won in either order, a value no member could hold
+was a `SchemaError` before dispatch, and an input with no defined field kept the original member
+order. EXT-49d, EXT-49e, EXT-49g, EXT-49h, EXT-49k to EXT-49n and EXT-49q, EXT-49r and EXT-49t
+asserted that rule; EXT-49j held the unchanged `Unknown` and `Any` controls; EXT-49o pinned the
+class-backed, `oneOf` and standalone Void limits. EXT-49s followed #235's array-shaped member
+validation. EXT-49i and EXT-49p covered cast-only query and header groups under
 [#236](https://github.com/viell-dev/slop-effect-schema-http/issues/236).
 
 The first baseline is library 0.17.0 at `c9439afb34d7f98a562909fdce0819722a964a0c`, with Effect
@@ -3603,7 +3625,10 @@ remain under `artifacts/void-member-5e8d57e-*`.
   - `[EXT-49f] ${binding} ${level.name} ${order} nested and flat FiniteFromString refuse invalid aliases and preserve valid bytes`
 - **EXT-49i** A group whose union can encode Void requires a runtime cast. The query or header writer rejects undefined output and malformed fields. Object-first branches and valid open header output still write fields. Status: tested.
 - **EXT-49j** Open Any and Unknown alternatives retain valid objects, including encoded-looking fields, at the root and inside JSON text fields. A preceding struct writes the application values it accepts. Status: tested.
-- **EXT-49o** When both members read a fieldless object, a oneOf union with Void refuses before dispatch in either order. Status: tested.
+- **EXT-49o** [#276](https://github.com/viell-dev/slop-effect-schema-http/issues/276), refused since
+  [#290](https://github.com/viell-dev/slop-effect-schema-http/pull/290). When both members read a
+  fieldless object, a oneOf union with Void refuses before dispatch in either order with
+  `SchemaError` (`Expected exactly one member to match`). Status: tested.
 
 ## Encoded primitive and array-shaped alternatives (EXT-50)
 
@@ -3734,17 +3759,18 @@ The logs and JUnit reports are under `artifacts/list-record-6baefb8-*` and `arti
 - **EXT-51f** [#241](https://github.com/viell-dev/slop-effect-schema-http/issues/241): a parent with
   `n: FiniteFromString` and an `items` list-or-record union refuses
   `{ n: 1, items: [{ limit: "x" }] }` at `["items"][0]["limit"]` in JSON and path, in either
-  union order. 0.18.0 sent the constructor default `"25"` in place of the invalid value.
-  [#254](https://github.com/viell-dev/slop-effect-schema-http/pull/254) requires each field's read to
-  account for supplied keys. Status: tested.
-  - `[EXT-51f] ${binding} ${order} refuses an invalid item under a fieldwise parent`
+  union order. 0.18.0 sent the constructor default `"25"` in place of the invalid value. Under
+  [#418] the whole value goes through the schema, so Effect refuses it. Status: tested.
+  - `[EXT-51f] ${binding} ${order} refuses an invalid item under a parent with a transformed sibling`
 - **EXT-51g** [#242](https://github.com/viell-dev/slop-effect-schema-http/issues/242): a
   null-prototype pairs list beside an empty struct sends `/x?x-list=a` or `x-list: a`, as the
   pairs schema alone does. 0.18.0 sent `/x?0=x-list&0=a` or one Fetch-combined `0: x-list, a`
   header. [#252](https://github.com/viell-dev/slop-effect-schema-http/pull/252) reads actual
   arrays by position. Status: tested.
   - `[EXT-51g] ${group} writes a null-prototype pairs list under its field name beside an empty struct`
-- **EXT-51h** The strict default rejects an extra key in an item, in path and JSON and in either array/record union order. Status: tested.
+- **EXT-51h** [#243](https://github.com/viell-dev/slop-effect-schema-http/issues/243). The strict
+  default of [#418] rejects an extra key in an item, in path and JSON and in either array/record
+  union order. Status: tested.
 - **EXT-51i** A list with `{ page_size: "many" }` beside an open record refuses with
   `Schema.SchemaError` and an empty ledger, in either order in JSON and path, as the list alone
   does. Before [#235](https://github.com/viell-dev/slop-effect-schema-http/pull/235) the union
@@ -3811,19 +3837,44 @@ the JUnit reports are under `artifacts/junit-*.xml`.
 - **EXT-52c** [#255](https://github.com/viell-dev/slop-effect-schema-http/issues/255). The query
   writer refuses an object, function, symbol or nested list at `x-value`. A list of null, boolean,
   bigint and Date writes exact scalar spellings. Status: tested.
-- **EXT-53a** Raw `Body.json` retains its value and `toJSON` checks, also when composed with `Body.encodeSchema`. `Body.jsonSchema` writes `NaN` as `null` through Effect; an open JSON record still rejects an undeclared symbol field. Status: tested.
-- **EXT-53b** Raw URL-encoded inputs and schema form links write exact repeated names and bodies. Effect's form links omit undefined and numeric cells; the raw URL-encoded writer still refuses null. Status: tested.
+- **EXT-53a** [#256](https://github.com/viell-dev/slop-effect-schema-http/issues/256) and
+  [#260](https://github.com/viell-dev/slop-effect-schema-http/pull/260). Raw `Body.json` retains its
+  value and `toJSON` checks, also when composed with `Body.encodeSchema`. `Body.jsonSchema` writes
+  `NaN` as `null` through Effect; an open JSON record still rejects an undeclared symbol field.
+  Status: tested.
+- **EXT-53b** Raw URL-encoded inputs and schema form links write exact repeated names and bodies.
+  The form encoder's type accepts records, field pairs and `URLSearchParams` since
+  [#272](https://github.com/viell-dev/slop-effect-schema-http/pull/272). The raw URL-encoded writer
+  still refuses null. Effect's form links leave out an undefined list cell and a multipart number
+  with no error. The library's
+  [Limits page](https://github.com/viell-dev/slop-effect-schema-http/blob/d08342629d2e38b6d6b8bdffd6fe3f8df5b6b3ca/docs/limits.md#effect-behaviour-the-library-does-not-correct)
+  records that loss ("A form link leaves out a field that is neither text nor a file"); no library
+  issue tracks it. Status: tested.
 - **EXT-53c** Text, bytes and empty writers refuse wrong-kind values at the root `$`. Their
   controls write UTF-8, arbitrary octets and a zero-byte body. Status: tested.
 - **EXT-53d** Query and header writers refuse own fields beside repeat-list or pair positions and
   an enumerable symbol field. An ordinary header record still writes its line. Status: tested.
-- **EXT-54a** Whole-form cases check encoded alias canonicalization, constructor and decoding defaults, and the decoded field name of a tuple validation error. Status: tested.
-- **EXT-54b** Encoding refuses invalid metadata with the original field diagnostic under a strict two-member schema. With a later Void member the JSON encoder can write null. Successful query and path controls retain their exact wire output. Status: tested.
-- **EXT-55a** A path list rejects excess item fields, and a JSON object rejects a numeric key belonging only to an inapplicable tuple. Status: tested.
-- **EXT-55b** An empty struct member can keep nested JSON data, query fields and header lines. Infinity becomes null in JSON. A stated member still writes its encoded name when it fits. Status: tested.
+- **EXT-54a** [#241](https://github.com/viell-dev/slop-effect-schema-http/issues/241). Whole-form
+  cases check encoded alias canonicalization, constructor and decoding defaults, and the decoded
+  field name of a tuple validation error. Status: tested.
+- **EXT-54b** [#250](https://github.com/viell-dev/slop-effect-schema-http/issues/250). Metadata the
+  first member cannot encode, and the title-only member does not state, is refused with the first
+  member's field diagnostic in nested JSON and in query, form and path bindings. A `Date` under the
+  first member's `Schema.Unknown` fails that member, so a later `Void` member takes the value and
+  the request sends `null` in place of the caller's value. Plain Effect writes the same `null` under
+  `"error"` and `"ignore"` ([#341](https://github.com/viell-dev/slop-effect-schema-http/issues/341),
+  [#392](https://github.com/viell-dev/slop-effect-schema-http/issues/392)). Successful query and
+  path controls retain their exact wire output. Status: tested.
+  - `[EXT-54b] a Date the first member's Unknown refuses goes to the later Void member, which writes null`
+- **EXT-55a** [#243](https://github.com/viell-dev/slop-effect-schema-http/issues/243). A path list
+  rejects excess item fields, and a JSON object rejects a numeric key belonging only to an
+  inapplicable tuple. Status: tested.
+- **EXT-55b** [#249](https://github.com/viell-dev/slop-effect-schema-http/issues/249). An empty
+  struct member can keep nested JSON data, query fields and header lines. Infinity becomes null in
+  JSON. A stated member still writes its encoded name when it fits. Status: tested.
 - **EXT-55c** [#257](https://github.com/viell-dev/slop-effect-schema-http/issues/257). A path
-  list beside `Unknown` keeps its non-enumerable or inherited first cell when a later cell
-  with an undefined property makes normalization rebuild the list. Status: tested.
+  list beside `Unknown` keeps its non-enumerable or inherited first cell beside a later cell with
+  an undefined property. Status: tested.
 - **EXT-55d** The header writer refuses a preserved object and reports
   `The header field "x-value" must have a string value`. The diagnostic omits the synthetic value
   and the ledger stays empty. Status: tested.
@@ -3833,17 +3884,32 @@ the JUnit reports are under `artifacts/junit-*.xml`.
 
 Node, Chromium, packed and built-app cases use the same request definitions. Targets, header lines and bodies are checked at the socket ledger. The run notes below record historical release candidates.
 
-- **EXT-57a** Whole JSON inputs send canonical aliases through classes, records, suspensions, lists and unions. Invalid aliases and both names fail. A constructor default fills application-form omission. Status: tested.
+- **EXT-57a** [#258](https://github.com/viell-dev/slop-effect-schema-http/issues/258). Whole JSON
+  inputs send canonical aliases through classes, records, suspensions, lists and unions. Invalid
+  aliases and both names fail. A constructor default fills application-form omission. Status:
+  tested.
 - **EXT-57b** [#259](https://github.com/viell-dev/slop-effect-schema-http/issues/259). The decoding
   default cannot replace an invalid decoded root or list field, or a valid decoded list item
   beside an omitted item. A complete decoded list sends `"5"`. Query and headers keep a valid
   alias, refuse an invalid alias and refuse an invalid decoded name with a decoding default.
   Status: tested.
-- **EXT-59** A class instance supplied in a union and a class-valued sibling both send their declared fields. Status: tested.
-- **EXT-60** Effect writes built-in objects by own fields under record and ObjectKeyword schemas. Map, Date and URL become empty objects in these JSON cases; Date yields no query fields or header lines. An own field on a class instance still reaches the wire. Status: tested.
-- **EXT-61** A nested validation failure includes the complete field path and the malformed query pair reports its position. Both fail before dispatch. Status: tested.
-- **EXT-62** Void writes JSON null for scalar input, including a nested field. Open members beside a class can still write their nested keys. Status: tested.
-- **EXT-63** A valid list beside a class and record is written as a list through a path renderer and through a class field in a JSON body. Status: tested.
+- **EXT-59** [#274](https://github.com/viell-dev/slop-effect-schema-http/issues/274) and
+  [#293](https://github.com/viell-dev/slop-effect-schema-http/pull/293). A class instance supplied
+  in a union and a class-valued sibling both send their declared fields. Status: tested.
+- **EXT-60** [#261](https://github.com/viell-dev/slop-effect-schema-http/issues/261), whose refusal
+  [#418] withdrew. Effect writes built-in objects by own fields under record and ObjectKeyword
+  schemas. Map, Date and URL become empty objects in these JSON cases; Date yields no query fields
+  or header lines. An own field on a class instance still reaches the wire. Status: tested.
+- **EXT-61** [#262](https://github.com/viell-dev/slop-effect-schema-http/issues/262) and
+  [#273](https://github.com/viell-dev/slop-effect-schema-http/pull/273). A nested validation failure
+  includes the complete field path and the malformed query pair reports its position. Both fail
+  before dispatch. Status: tested.
+- **EXT-62** [#271](https://github.com/viell-dev/slop-effect-schema-http/pull/271), whose Void
+  refusals [#418] withdrew. Void writes JSON null for scalar input, including a nested field. Open
+  members beside a class can still write their nested keys. Status: tested.
+- **EXT-63** [#243](https://github.com/viell-dev/slop-effect-schema-http/issues/243). A valid list
+  beside a class and record is written as a list through a path renderer and through a class field
+  in a JSON body. Status: tested.
 - **EXT-64** The built app runs the remaining EXT-57–63 cases through the same-origin proxy, using the installed package. Lane: app. Status: tested.
 
 ### Node baseline at published 0.18.0
@@ -3934,17 +4000,39 @@ run.
 
 The remaining 0.20 cases exercise whole-schema JSON input and check method, target, headers and bytes in the socket ledger. Refusals identify the schema error and require an empty ledger.
 
-- **EXT-65** Struct, NullOr and OptionFromNullOr controls write the same specified field from plain objects and class instances. Status: tested.
-- **EXT-66** Whole application inputs encode a numeric count beside Some or None. A handwritten Option codec writes its declared payload field. Status: tested.
-- **EXT-67** An invalid Some fails under closed payload schemas. Open Any or ObjectKeyword wire inputs can read a native Option as the payload and send the form each encoder writes. Status: tested.
-- **EXT-68** Complete application and wire controls send Options under renamed fields, siblings, ancestors, classes and lists. Status: tested.
+- **EXT-65** [#316](https://github.com/viell-dev/slop-effect-schema-http/issues/316). Struct, NullOr
+  and OptionFromNullOr controls write the same specified field from plain objects and class
+  instances. A `Date` or a `Map` given where the all-optional struct reads it has no own fields, so
+  each of the three sends `{"held":{}}`, under the strict default too. The library's Limits record
+  this ([#337](https://github.com/viell-dev/slop-effect-schema-http/issues/337),
+  [#360](https://github.com/viell-dev/slop-effect-schema-http/issues/360),
+  [#375](https://github.com/viell-dev/slop-effect-schema-http/issues/375),
+  [#399](https://github.com/viell-dev/slop-effect-schema-http/issues/399)). Status: tested.
+  - `[EXT-65] ${label} sends a Date or a Map as the fields it states, which are none`
+- **EXT-66** [#318](https://github.com/viell-dev/slop-effect-schema-http/issues/318). Whole
+  application inputs encode a numeric count beside Some or None. A handwritten Option codec writes
+  its declared payload field. Status: tested.
+- **EXT-67** [#309](https://github.com/viell-dev/slop-effect-schema-http/issues/309) and
+  [#319](https://github.com/viell-dev/slop-effect-schema-http/issues/319). An invalid Some fails
+  under closed payload schemas. Open Any or ObjectKeyword wire inputs can read a native Option as
+  the payload and send the form each encoder writes: under `Any`, the `Option`'s own JSON,
+  `{"_id":"Option","_tag":"Some","value":{"b":"keep"}}`, in place of its payload
+  ([#377](https://github.com/viell-dev/slop-effect-schema-http/issues/377),
+  [#383](https://github.com/viell-dev/slop-effect-schema-http/issues/383)). Status: tested.
+- **EXT-68** [#321](https://github.com/viell-dev/slop-effect-schema-http/issues/321). Complete
+  application and wire controls send Options under renamed fields, siblings, ancestors, classes and
+  lists. Status: tested.
 - **EXT-70** [#276](https://github.com/viell-dev/slop-effect-schema-http/issues/276). A fieldless
   object that matches two `oneOf` members refuses in both orders, even with a default. An `anyOf`
   with distinguishable writers sends the first fit. Status: tested.
 - **EXT-72** [#305](https://github.com/viell-dev/slop-effect-schema-http/issues/305). A tagged
   payload inside a list and another `Some` sends its wider member's `limit`. Status: tested.
-- **EXT-73** Strict parsing reports aliased names, decoded validation failures and excess wire keys. EXT-78d pins the decoded name reported for an invalid wire value. Status: tested.
-- **EXT-77** A class with renamed keys writes its declared wire name beside a narrower union member. Status: tested.
+- **EXT-73** [#275](https://github.com/viell-dev/slop-effect-schema-http/issues/275). Strict parsing
+  reports aliased names, decoded validation failures and excess wire keys. A field given under both
+  names is excess in each form, so the error names `["page_size"]` and `["limit"]`. EXT-78d pins the
+  decoded name reported for an invalid wire value. Status: tested.
+- **EXT-77** [#274](https://github.com/viell-dev/slop-effect-schema-http/issues/274). A class with
+  renamed keys writes its declared wire name beside a narrower union member. Status: tested.
 
 ## Strict schema input and Effect diagnostics
 
@@ -3958,8 +4046,13 @@ The remaining 0.20 cases exercise whole-schema JSON input and check method, targ
   class instance from only the declared input fields, then strict JSON encoding rejects the
   instance's own field initializer at `["reads"]`. The library returns the same encoding error
   before dispatch. Status: defect.
-- **EXT-78c** Setting `Request.ParseOptions` without `onExcessProperty` leaves the strict default
-  in place. Explicit `"ignore"` sends the JSON bytes written by the same Effect calls. Status: tested.
+- **EXT-78c** Setting `Request.ParseOptions` without `onExcessProperty` leaves the strict default in
+  place. Explicit `"ignore"` sends the JSON bytes written by the same Effect calls: the constructor
+  reads `{ page_size: "05", stray: "unexpected" }` as an application value with both keys excess,
+  discards the caller's `page_size`, and sends the default `{"page_size":"25"}`
+  ([#313](https://github.com/viell-dev/slop-effect-schema-http/issues/313),
+  [#381](https://github.com/viell-dev/slop-effect-schema-http/issues/381)). That reading is why the
+  default is strict. Status: tested.
 - **EXT-78d** Suspected Effect defect already reported as
   [Effect#11343](https://github.com/Effect-TS/effect/issues/11343). Direct strict decoding reports
   an invalid `page_size` at application key `["limit"]`. The request returns both readers' messages
@@ -4021,6 +4114,8 @@ commits. They predate the change to whole-schema input.
 - `EXT-37e` — Inferred generated-field protection against raw edits. Retired by [#418].
 - `EXT-37f` — Inferred generated-field protection against raw edits. Retired by [#418].
 - `EXT-37h` — Inferred generated-field protection against raw edits. Retired by [#418].
+- `EXT-37i` — Raw query and header name spelling. With no schema or union left in it after
+  [#418], the case moved beside the header-name entries as EXT-14j.
 - `EXT-37j` — Inferred generated-field protection against raw edits. Retired by [#418].
 - `EXT-41a` — Fieldwise input or accounting for aliases across stacked schemas and raw defaults. Retired by [#418].
 - `EXT-41b` — Fieldwise input or accounting for aliases across stacked schemas and raw defaults. Retired by [#418].
@@ -4111,20 +4206,31 @@ commits. They predate the change to whole-schema input.
 - `EXT-75` — Recovery across renamed Options, class siblings and wider list members. Retired by [#418].
 - `EXT-76` — Special fallback for a field with only undefined keys beside an Option. Retired by [#418].
 
-Several active IDs also contained narrower cases whose remaining assertions were specific to the
-withdrawn rule. The following rows retire just those assertions or fixture variants under [#418].
+## Sub-cases removed from active entries
 
-- `EXT-33a`, `EXT-33b`, `EXT-33d` — Refusing raw removals and treating raw writes as defaults. Retired by [#418].
-- `EXT-35d`, `EXT-35h` — Loose recovery of a union beside excess Option payload keys. Retired by [#418].
-- `EXT-41c`, `EXT-41d` — Successful fieldwise mixes with common fields in different forms. Retired by [#418].
-- `EXT-42a`, `EXT-42b`, `EXT-43a`, `EXT-43b`, `EXT-44b` — The old refusal for a non-enumerable encoded alias covered by the Effect evidence in EXT-78a. Retired by [#418].
-- `EXT-45e`, `EXT-45f`, `EXT-45n` — Fixture variants whose unrelated excess fields only triggered the old normalization pass. Retired by [#418].
-- `EXT-49j` — Undefined alias under open union alternatives, whose result depends on the selected Effect JSON codec. Retired by [#418].
-- `EXT-49o` — Special selection of class or object members beside Void. Retired by [#418].
-- `EXT-54a` — Fieldwise reassembly and its extra refusals and diagnostics. Retired by [#418].
-- `EXT-59` — Retrying class-valued unions with custom excess-field handling. Retired by [#418].
-- `EXT-62` — Special library refusals and branch selection under Void. Retired by [#418].
-- `EXT-65` — Refusing fieldless Date and Map values before Effect can read them. Retired by [#418].
-- `EXT-68` — Native Some and None offered inside an otherwise wire-form value and the old refusal messages. Retired by [#418].
+These entries stay active and tested. [#418] removed only some of their sub-cases or fixture
+variants, whose assertions depended on the withdrawn rule; each entry's remaining cases are listed
+above.
+
+- `EXT-33a`, `EXT-33b`, `EXT-33d` — Sub-cases removed: refusing raw removals and treating raw
+  writes as defaults.
+- `EXT-35d`, `EXT-35h` — Sub-cases removed: loose recovery of a union beside excess Option payload
+  keys.
+- `EXT-41c`, `EXT-41d` — Sub-cases removed: successful fieldwise mixes with common fields in
+  different forms.
+- `EXT-42a`, `EXT-42b`, `EXT-43a`, `EXT-43b`, `EXT-44b` — Sub-cases removed: the old refusal for a
+  non-enumerable encoded alias, now covered by the Effect evidence in EXT-78a.
+- `EXT-45e`, `EXT-45f`, `EXT-45n` — Sub-cases removed: fixture variants whose unrelated excess
+  fields only triggered the old normalization pass.
+- `EXT-49j` — Sub-cases removed: an undefined alias under open union alternatives, whose result
+  depends on the selected Effect JSON codec.
+- `EXT-49o` — Sub-cases removed: special selection of class or object members beside Void.
+- `EXT-54a` — Sub-cases removed: fieldwise reassembly and its extra refusals and diagnostics.
+- `EXT-59` — Sub-cases removed: retrying class-valued unions with custom excess-field handling.
+- `EXT-62` — Sub-cases removed: special library refusals and branch selection under Void.
+- `EXT-65` — Sub-cases removed: refusing fieldless `Date` and `Map` values before Effect can read
+  them. EXT-65 now pins what Effect sends for them instead.
+- `EXT-68` — Sub-cases removed: native `Some` and `None` offered inside an otherwise wire-form
+  value, and the old refusal messages.
 
 [#418]: https://github.com/viell-dev/slop-effect-schema-http/issues/418

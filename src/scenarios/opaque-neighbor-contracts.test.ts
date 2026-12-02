@@ -1,6 +1,8 @@
 /**
- * EXT-35: constructor-only recovery beside opaque values, accepted in #143:
+ * EXT-35: union fields beside opaque values such as a native `Option`, first scoped in #143:
  * https://github.com/viell-dev/slop-effect-schema-http/issues/143#issuecomment-6725100255
+ * Under #418 the whole value goes through the schema once, and Effect picks the union member; these
+ * pin the bytes that reach the wire, the refusals before dispatch, and pending body encoders.
  * Consumer-authored from the public API and the README's neutral echo contract only.
  * The socket ledger, rather than echo's fixed 404 reply, establishes request composition.
  */

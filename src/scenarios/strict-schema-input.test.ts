@@ -137,6 +137,9 @@ it.live(
         expect(yield* backend.ledger).toEqual([]);
       }
 
+      // Under "ignore" both keys are excess in the application form, so the constructor discards
+      // the caller's page_size and fills the default: the request sends 25, not 5 (#313, #381).
+      // That reading is why the library's default is strict.
       const ignore = { onExcessProperty: "ignore" } as const;
       const value = yield* Page.makeEffect(input as never, {
         parseOptions: ignore,

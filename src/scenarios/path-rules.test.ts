@@ -171,6 +171,53 @@ describe(`paths at a real service (${lane.name})`, () => {
       }),
   );
 
+  // A renderer's schema reads the whole path value, the template's fields included, so under the
+  // strict default a struct renderer that leaves the template's field out refuses it as excess.
+  it.live(
+    "[EXT-18o] a struct renderer beside a template has to state the template's field, and then both write the path",
+    () =>
+      Effect.gen(function* () {
+        const backend = yield* lane.backend("echo", undefined, {
+          listener: "socket",
+        });
+        const thing = Request.pathValue("thing");
+        const rest = (
+          value: { readonly rest: string },
+          encode: (text: string) => string,
+        ) => `/${encode(value.rest)}`;
+        const things = Request.get("/things").pipe(
+          Request.baseUrl(backend.origin),
+          Request.path`/${thing}`,
+        );
+        const input = { path: { thing: "a", rest: "b/c" } };
+        const error = yield* Operation.make(
+          things.pipe(
+            Request.path(Schema.Struct({ rest: Schema.String }), rest),
+          ),
+          answered,
+        )
+          .execute(input as never)
+          .pipe(Effect.provide(lane.fetchClient), Effect.flip);
+        expect(Schema.isSchemaError(error), String(error)).toBe(true);
+        expect(String(error)).toContain(
+          'Expected no excess property\n  at ["thing"]',
+        );
+        expect(yield* backend.ledger).toEqual([]);
+        const stated = yield* sent(
+          backend,
+          things.pipe(
+            Request.path(
+              Schema.Struct({ thing: Schema.String, rest: Schema.String }),
+              rest,
+            ),
+          ),
+          input,
+        );
+        expect(stated.status).toBe(404);
+        expect(stated.arrived).toEqual(["/things/a/b%2Fc"]);
+      }),
+  );
+
   it.live(
     "[EXT-18b] a variant replaces a whole path with Request.unbind and Request.setPath",
     () =>

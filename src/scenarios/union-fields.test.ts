@@ -1,9 +1,10 @@
 /**
- * EXT-30: a union's fields at the wire, in both lanes (#134, #120). The library's own tests and its
- * search state the rule: for values the library can see, a field a caller gave is kept or the
- * request is refused. These pin what arrives: every field, in the place the schema writes it, or
- * nothing at all and an error that names the field and not its value. The tests marked `limit` pin
- * where the rule stops, inside a value the library cannot see, as `docs/design.md` states.
+ * EXT-30: a union's fields at the wire, in both lanes (#134, #120). Under #418 a union's value goes
+ * through the schema whole, and Effect picks the member under the strict default parse options: a
+ * member that does not state one of the caller's keys refuses the value, so a later member that
+ * states it writes the request. These pin what arrives: every field, in the place the schema writes
+ * it, or nothing at all and Effect's `SchemaError`, which names the field and not its value. EXT-30q
+ * pins a field the schema's own encode step leaves out.
  *
  * The server's answer is not the point, so these use `echo`, which answers with 404 and the text
  * `Not Found`, and the socket listener, which keeps each target as it arrived.

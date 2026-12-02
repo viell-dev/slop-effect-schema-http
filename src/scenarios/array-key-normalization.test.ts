@@ -1,7 +1,9 @@
 /**
- * Independent consumer authorship from public #189/#191, published 0.14 documentation,
- * the neutral echo contract and observed HTTP. No library/backend implementation was read.
- * These synthetic agent checks do not establish human expectations or general #170 recovery.
+ * EXT-45: array keys and layout. Independent consumer authorship from public #189/#191, published
+ * 0.14 documentation, the neutral echo contract and observed HTTP. No library/backend
+ * implementation was read. Under #418 each value goes through the schema once, so these pin what
+ * Effect writes for each array layout. They are synthetic agent checks and do not establish human
+ * expectations.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Exit, Schema, type SchemaIssue } from "effect";

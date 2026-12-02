@@ -1,7 +1,9 @@
 /**
- * EXT-42: bounded nested constructor-default validation under #170.
- * Consumer-authored from the public acceptance and the README's neutral echo contract.
- * EXT-44 covers the later array extension; unstable evidence remains outside the added proof.
+ * EXT-42: a renamed constructor-default field nested in transparent objects, first scoped under
+ * #170. Under #418 the whole value goes through the schema once: an invalid nested alias is Effect's
+ * `SchemaError` before dispatch, and encoded, decoded and omitted values send the bytes the schema
+ * writes. Consumer-authored from the public acceptance and the README's neutral echo contract.
+ * EXT-44 covers lists and tuples.
  */
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
@@ -415,7 +417,7 @@ describe(`nested constructor defaults (${lane.name})`, () => {
   );
 
   it.live(
-    "[EXT-42i] control: absent optional and defaulted outer path fields invent no caller witness",
+    "[EXT-42i] control: an absent optional outer path field stays absent, and a defaulted one takes its default",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
@@ -475,7 +477,7 @@ describe(`nested constructor defaults (${lane.name})`, () => {
   );
 
   it.live(
-    "[EXT-42j] control: absent optional and defaulted outer JSON fields invent no caller witness",
+    "[EXT-42j] control: an absent optional outer JSON field stays absent, and a defaulted one takes its default",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();

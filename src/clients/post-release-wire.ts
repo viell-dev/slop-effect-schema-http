@@ -387,6 +387,9 @@ export const wireCases = {
       body(SearchParams, () => ({ v: ["ok", undefined] })),
       post("v%5B0%5D=ok"),
     ),
+    // Effect's form links leave out a field that is neither text nor a file, with no error. The
+    // library's Limits record it, and no library issue tracks it:
+    // https://github.com/viell-dev/slop-effect-schema-http/blob/d08342629d2e38b6d6b8bdffd6fe3f8df5b6b3ca/docs/limits.md#effect-behaviour-the-library-does-not-correct
     sent(
       "multipart schema writer leaves out a non-text number",
       body(Form, () => ({ meta: { v: 74317 }, keep: "yes" })),
@@ -520,8 +523,10 @@ export const wireCases = {
     ),
   ],
   "54b": [
+    // The first member's Schema.Unknown refuses the Date as JSON, so Effect moves on and Void takes
+    // the value: plain Effect writes null under "error" and "ignore" alike (#341, #392).
     sent(
-      "strict JSON encoding can select a later Void member",
+      "a Date the first member's Unknown refuses goes to the later Void member, which writes null",
       json(
         Schema.Union([
           Schema.Struct({ title: Schema.String, meta: Schema.Unknown }),
@@ -533,28 +538,28 @@ export const wireCases = {
       post("null"),
     ),
     refused(
-      "nested JSON write fallback cannot drop metadata",
+      "nested JSON refuses metadata neither member can write",
       json(Schema.Struct({ note: CodedOrTitle }), () => ({ note: note() })),
       "SchemaError",
       '["note"]["meta"]',
       secret,
     ),
     refused(
-      "query write fallback cannot drop metadata",
+      "query refuses metadata neither member can write",
       group("query", CodedOrTitle, note),
       "SchemaError",
       '["meta"]',
       secret,
     ),
     refused(
-      "form write fallback cannot drop metadata before URL encoding",
+      "form refuses metadata neither member can write before URL encoding",
       body(urlEncoded(CodedOrTitle), note),
       "SchemaError",
       '["meta"]',
       secret,
     ),
     refused(
-      "path write fallback cannot drop metadata",
+      "path refuses metadata neither member can write",
       path(CodedOrTitle, note),
       "SchemaError",
       '["meta"]',
@@ -635,7 +640,7 @@ export const wireCases = {
   ],
   "55c": (["non-enumerable", "inherited"] as const).map((visibility) =>
     sent(
-      `path list beside an open member keeps its ${visibility} cell when rebuilt`,
+      `path list beside an open member keeps its ${visibility} first cell`,
       path(HiddenOrOpen, () => {
         const input = [{ a: "first" }, { a: "last", absent: undefined }];
         if (visibility === "non-enumerable") {
@@ -845,7 +850,7 @@ export const wireCases = {
   ],
   "61": [
     refused(
-      "a JSON list refusal names only the innermost lost field",
+      "a JSON list refusal names only the innermost invalid field",
       json(
         Schema.Struct({
           item: Schema.Array(DecodingFilter),
