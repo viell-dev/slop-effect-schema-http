@@ -10,13 +10,19 @@ import { expectOutcomes } from "./outcomes.js";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 import { headerValues, type Recorded } from "../harness/lane.js";
 
-const Renamed = Schema.Struct({
+const Fields = {
   limit: Schema.optionalKey(Schema.FiniteFromString).pipe(
     Schema.withConstructorDefault(Effect.succeed(25)),
   ),
   term: Schema.optionalKey(Schema.String),
-}).pipe(Schema.encodeKeys({ limit: "page_size", term: "search_term" }));
+};
+const Renamed = Schema.Struct(Fields).pipe(
+  Schema.encodeKeys({ limit: "page_size", term: "search_term" }),
+);
 const Cursor = Schema.Struct({ cursor: Schema.String });
+const WithCursor = Schema.Struct({ ...Fields, ...Cursor.fields }).pipe(
+  Schema.encodeKeys({ limit: "page_size", term: "search_term" }),
+);
 const choices = [
   ["direct", Renamed],
   ["union", Schema.Union([Renamed, Cursor])],
@@ -185,15 +191,12 @@ describe(`encoded aliases and optional constructor defaults (${lane.name})`, () 
   }
 
   it.live(
-    "[EXT-39e] a stacked cursor binding preserves a valid encoded query alias",
+    "[EXT-39e] a composed cursor and page schema encodes both query fields",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
         const operation = Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.query(Schema.Union([Renamed, Cursor])),
-            Request.query(Cursor),
-          ),
+          Request.get(`${backend.origin}/x`).pipe(Request.query(WithCursor)),
           response,
         );
         const value = yield* operation
@@ -207,15 +210,12 @@ describe(`encoded aliases and optional constructor defaults (${lane.name})`, () 
   );
 
   it.live(
-    "[EXT-39f] a stacked cursor binding preserves a valid encoded header alias",
+    "[EXT-39f] a composed cursor and page schema encodes both header fields",
     () =>
       Effect.gen(function* () {
         const backend = yield* start();
         const operation = Operation.make(
-          Request.get(`${backend.origin}/x`).pipe(
-            Request.headers(Schema.Union([Renamed, Cursor])),
-            Request.headers(Cursor),
-          ),
+          Request.get(`${backend.origin}/x`).pipe(Request.headers(WithCursor)),
           response,
         );
         const value = yield* operation

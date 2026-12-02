@@ -298,9 +298,12 @@ export const spelling = {
   f: declared(
     (origin) =>
       get(origin).pipe(
-        Request.setHeader("X-API-KEY", "v"),
         Request.headers(
-          Schema.Struct({ "X-Api-Key": Schema.optional(Schema.String) }),
+          Schema.Struct({
+            "X-Api-Key": Schema.String.pipe(
+              Schema.withConstructorDefault(Effect.succeed("v")),
+            ),
+          }),
         ),
       ),
     { headers: {} },

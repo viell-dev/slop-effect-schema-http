@@ -89,21 +89,6 @@ for (const [label, field] of [
   ["NullOr", Schema.NullOr(Fields)],
   ["OptionFromNullOr", Schema.OptionFromNullOr(Fields)],
 ] as const) {
-  it.live(`[EXT-65] ${label} refuses a Date before rebuilding it`, () =>
-    refuses(
-      Schema.Struct({ held: field }),
-      { held: new Date(0) },
-      '["held"]',
-      'The schema cannot keep this Date as an object at ["held"]',
-    ),
-  );
-  it.live(`[EXT-65] ${label} refuses a Map before rebuilding it`, () =>
-    refuses(
-      Schema.Struct({ held: field }),
-      { held: new Map([["a", "map"]]) },
-      '["held"]',
-    ),
-  );
   for (const [inputLabel, held] of [
     ["plain object", { a: "keep" }],
     [
@@ -120,15 +105,15 @@ for (const [label, field] of [
 }
 
 const Mixed = Schema.Struct({ held: Held, count: Schema.FiniteFromString });
-it.live("[EXT-66] Some survives beside an encoded count", () =>
+it.live("[EXT-66] whole application input encodes Some and a count", () =>
   sends(
     Mixed,
-    { held: some, count: "2" },
+    { held: some, count: 2 },
     '{"held":{"a":"a","b":"keep"},"count":"2"}',
   ),
 );
-it.live("[EXT-66] None survives beside an encoded count", () =>
-  sends(Mixed, { held: none, count: "2" }, '{"held":null,"count":"2"}'),
+it.live("[EXT-66] whole application input encodes None and a count", () =>
+  sends(Mixed, { held: none, count: 2 }, '{"held":null,"count":"2"}'),
 );
 
 const HandWritten = Schema.Struct({ value: Schema.optionalKey(Payload) }).pipe(
@@ -145,11 +130,11 @@ const HandWritten = Schema.Struct({ value: Schema.optionalKey(Payload) }).pipe(
   ),
 );
 it.live(
-  "[EXT-66] a hand-written codec writes Some beside an encoded count",
+  "[EXT-66] a hand-written codec writes Some and a count from application input",
   () =>
     sends(
       Schema.Struct({ held: HandWritten, count: Schema.FiniteFromString }),
-      { held: some, count: "2" },
+      { held: some, count: 2 },
       '{"held":{"value":{"a":"a","b":"keep"}},"count":"2"}',
     ),
 );
@@ -175,16 +160,18 @@ for (const [label, payload] of [
   ["ObjectKeyword", Schema.ObjectKeyword],
 ] as const) {
   it.live(
-    `[EXT-67] ${label} does not take the wrapper of an invalid Some as its encoded payload`,
+    `[EXT-67] ${label} can decode a native Option as its own wire payload`,
     () =>
-      refuses(
+      sends(
         Schema.Struct({
           held: Schema.OptionFromNullOr(
             payload.check(Schema.makeFilter((value) => Option.isOption(value))),
           ),
         }),
         { held: Option.some({ b: "keep" }) },
-        '["held"]',
+        label === "Any"
+          ? '{"held":{"_id":"Option","_tag":"Some","value":{"b":"keep"}}}'
+          : '{"held":{"value":{"b":"keep"}}}',
       ),
   );
 }
@@ -204,69 +191,6 @@ const RenamedList = Schema.Struct({ group: Schema.Array(Holder) }).pipe(
 // Beside the sibling given under its wire name, `Payload`'s optional fields could read the `None`
 // wrapper itself, so only the library's strict read takes the value. The refusal names the wrapper
 // with the library's own message, not that read's excess-property error at `wire_count`.
-// https://github.com/viell-dev/slop-effect-schema-http/issues/351
-const wrapperRefused = {
-  path: '["held"]',
-  message:
-    'The schema cannot keep this field with the rest of the value at ["held"]',
-};
-for (const [wrapper, held] of [
-  ["Some", some],
-  ["None", none],
-] as const) {
-  for (const [label, schema, input, decodedKey, wireKey, noneRefused] of [
-    [
-      "renamed field",
-      RenamedField,
-      { wire_held: held },
-      "held",
-      "wire_held",
-      undefined,
-    ],
-    [
-      "renamed sibling",
-      RenamedSibling,
-      { held, wire_count: "2" },
-      "count",
-      "wire_count",
-      wrapperRefused,
-    ],
-    [
-      "renamed ancestor",
-      RenamedAncestor,
-      { wire_group: { held } },
-      "group",
-      "wire_group",
-      undefined,
-    ],
-    [
-      "renamed class",
-      RenamedClass,
-      { wire_held: held },
-      "held",
-      "wire_held",
-      undefined,
-    ],
-    [
-      "list below a renamed ancestor",
-      RenamedList,
-      { wire_group: [{ held }] },
-      "group",
-      "wire_group",
-      undefined,
-    ],
-  ] as const) {
-    const expected =
-      wrapper === "Some"
-        ? { path: `["${decodedKey}"]`, message: undefined }
-        : (noneRefused ?? { path: `["${wireKey}"]`, message: undefined });
-    it.live(
-      `[EXT-68] ${wrapper} on the encoded side refuses through a ${label}`,
-      () => refuses(schema, input, expected.path, expected.message),
-    );
-  }
-}
-
 const jsonPayload = '{"a":"a","b":"keep"}';
 it.live(
   "[EXT-68] the decoded name and the direct wire payload each send through a renamed field",
@@ -317,52 +241,6 @@ it.live(
     ),
 );
 
-const Owner = Schema.Struct({ owner: Schema.String });
-const OwnerWithLimit = Schema.Struct({
-  owner: Schema.String,
-  limit: Schema.Number,
-});
-const Filter = Schema.Union([Owner, OwnerWithLimit]);
-const draft = Option.some({ owner: "a", limit: 5, stray: "omit" });
-const filterJson = '{"owner":"a","limit":5}';
-for (const [name, codec] of [
-  [
-    "configured OptionFromOptionalNullOr",
-    Schema.OptionFromOptionalNullOr(Filter, { onNoneEncoding: null }),
-  ],
-  [
-    "union of Option codecs sharing Filter",
-    Schema.Union([
-      Schema.OptionFromNullOr(Filter),
-      Schema.OptionFromUndefinedOr(Filter),
-    ]),
-  ],
-] as const) {
-  it.live(`[EXT-69] ${name} keeps limit and drops stray in a field`, () =>
-    sends(
-      Schema.Struct({ held: codec }),
-      { held: draft },
-      `{"held":${filterJson}}`,
-    ),
-  );
-  it.live(`[EXT-69] ${name} keeps limit and drops stray in a list`, () =>
-    sends(
-      Schema.Struct({ held: Schema.Array(codec) }),
-      { held: [draft] },
-      `{"held":[${filterJson}]}`,
-    ),
-  );
-  it.live(`[EXT-69] ${name} keeps limit and drops stray inside Some`, () =>
-    sends(
-      Schema.Struct({
-        held: Schema.OptionFromNullOr(Schema.Struct({ inner: codec })),
-      }),
-      { held: Option.some({ inner: draft }) },
-      `{"held":{"inner":${filterJson}}}`,
-    ),
-  );
-}
-
 const First = Schema.Struct({ a: Schema.optionalKey(Schema.String) });
 const Defaulted = Schema.Struct({
   b: Schema.optionalKey(Schema.String).pipe(
@@ -407,21 +285,6 @@ it.live(
     }),
 );
 
-it.live("[EXT-71] a payload's own value survives unwrapping Some", () =>
-  sends(
-    Schema.Struct({
-      held: Schema.OptionFromNullOr(
-        Schema.Union([
-          Schema.Struct({ value: Schema.Struct({ a: Schema.String }) }),
-          Schema.Struct({ owner: Schema.String }),
-        ]),
-      ),
-    }),
-    { held: Option.some({ value: { a: "inner" }, a: "outer" }) },
-    '{"held":{"value":{"a":"inner"}}}',
-  ),
-);
-
 it.live(
   "[EXT-72] a stated limit survives in a tagged payload nested in Some and a list",
   () => {
@@ -459,7 +322,7 @@ it.live("[EXT-73] a conflicting alias names both spellings", () =>
     RenamedLimit,
     { limit: 5, page_size: "6" },
     '["page_size"]',
-    'This field is given under both "limit" and "page_size"; give it under one name',
+    'Expected no excess property at ["page_size"]',
   ),
 );
 it.live(
@@ -472,89 +335,21 @@ it.live(
       'Expected number at ["limit"]',
     ),
 );
-it.live(
-  "[EXT-73] a wire-named value reports its own error beside an unstated key",
-  () =>
-    refuses(
-      RenamedLimit,
-      { page_size: "many", stray: "1" },
-      '["page_size"]',
-      'Expected a finite number at ["page_size"]',
-    ),
+it.live("[EXT-73] an unstated key is refused on the wire side", () =>
+  refuses(
+    RenamedLimit,
+    { page_size: "many", stray: "1" },
+    '["page_size"]',
+    'Expected no excess property at ["stray"]',
+  ),
 );
-
-it.live(
-  "[EXT-74] a visible Some drops a key stated only by a different tag",
-  () => {
-    const Tagged = Schema.Union([
-      Schema.Struct({ kind: Schema.Literal("owner"), owner: Schema.String }),
-      Schema.Struct({ kind: Schema.Literal("capped"), limit: Schema.Number }),
-    ]);
-    const held = Option.some({ kind: "owner" as const, owner: "a", limit: 5 });
-    return sends(
-      Schema.Struct({ held: Schema.OptionFromNullOr(Tagged) }),
-      { held },
-      '{"held":{"kind":"owner","owner":"a"}}',
-    );
-  },
-);
-
-it.live(
-  "[EXT-75] a renamed configured Option keeps a wider list member beside a class instance",
-  () => {
-    class Marker extends Schema.Class<Marker>("Marker")({ id: Schema.String }) {
-      readonly reads = 1;
-    }
-    const MarkerOrPlain = Schema.Union([Fields, Marker]);
-    const HeldRows = Schema.OptionFromOptionalNullOr(Schema.Array(Filter), {
-      onNoneEncoding: null,
-    });
-    const RequestBody = Schema.Struct({
-      marker: MarkerOrPlain,
-      held: HeldRows,
-    }).pipe(Schema.encodeKeys({ held: "wire_held" }));
-    return sends(
-      RequestBody,
-      {
-        marker: new Marker({ id: "m" }),
-        held: Option.some([{ owner: "a", limit: 5 }]),
-      },
-      `{"marker":{"id":"m"},"wire_held":[${filterJson}]}`,
-    );
-  },
-);
-
-for (const mode of ["anyOf", "oneOf"] as const) {
-  const BodyWithOpaque = Schema.Struct({
-    f: Schema.Union([Schema.Struct({ c: Schema.String }), Schema.Unknown], {
-      mode,
-    }),
-    o: Schema.Option(Schema.Struct({ a: Schema.String })),
-  });
-  for (const [label, opaque] of [
-    ["clean", { a: "x" }],
-    ["with an unstated key", { a: "x", extra: 1 }],
-  ] as const) {
-    it.live(
-      `[EXT-76] ${mode} writes an all-undefined field beside an opaque Option ${label}`,
-      () =>
-        sends(
-          BodyWithOpaque,
-          { f: { limit: undefined }, o: Option.some(opaque) },
-          '{"f":{},"o":{"_tag":"Some","value":{"a":"x"}}}',
-        ),
-    );
-  }
-}
 
 it.live(
   "[EXT-77] a class with renamed keys writes through its own member beside a narrower struct",
   () => {
     class Counted extends Schema.Class<Counted>("Counted")({
       a: Schema.String,
-    }) {
-      readonly reads = 1;
-    }
+    }) {}
     const RenamedCounted = Counted.pipe(Schema.encodeKeys({ a: "A" }));
     const LimitOnly = Schema.Struct({
       limit: Schema.optionalKey(Schema.Number),

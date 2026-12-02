@@ -77,7 +77,13 @@ describe(`variants over real sockets (${lane.name})`, () => {
         const backend = yield* start();
         const all = Ops.listTasks(connect(backend));
         const done = all.pipe(
-          Operation.mapRequest(Request.setQuery("status", "done")),
+          Operation.mapRequest(
+            Request.mapInput(
+              ({ query }: { readonly query: typeof Ops.TaskFilter.Type }) => ({
+                query: { ...query, status: ["done"] as const },
+              }),
+            ),
+          ),
         );
         const input = { query: {} };
         const before = yield* all.execute(input);

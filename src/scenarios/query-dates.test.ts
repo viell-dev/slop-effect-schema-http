@@ -223,21 +223,30 @@ describe(`a Date in a query (${lane.name})`, () => {
       }).pipe(Effect.provide(lane.fetchClient)),
   );
 
-  for (const [name, schema] of [
-    ["Schema.Date", Schema.Date],
-    ["Schema.DateFromString", Schema.DateFromString],
-    ["Schema.DateTimeUtcFromDate", Schema.DateTimeUtcFromDate],
+  for (const [name, since] of [
+    [
+      "Schema.Date",
+      Schema.Date.pipe(Schema.withConstructorDefault(Effect.sync(date))),
+    ],
+    [
+      "Schema.DateFromString",
+      Schema.DateFromString.pipe(
+        Schema.withConstructorDefault(Effect.sync(date)),
+      ),
+    ],
+    [
+      "Schema.DateTimeUtcFromDate",
+      Schema.DateTimeUtcFromDate.pipe(
+        Schema.withConstructorDefault(
+          Effect.sync(() => DateTime.makeUnsafe(instant)),
+        ),
+      ),
+    ],
   ] as const) {
     const request = (origin: string) =>
-      at(origin).pipe(
-        Request.setQuery({ since: date() }),
-        Request.query(Schema.Struct({ since: Schema.optionalKey(schema) })),
-      ) as Request.Request<
-        { readonly query: { readonly since?: Date } },
-        unknown
-      >;
+      at(origin).pipe(Request.query(Schema.Struct({ since })));
     it.live(
-      `[EXT-22d] a raw Date under ${name} is a default, which the schema writes and a caller's value replaces`,
+      `[EXT-22d] a constructor default under ${name} reaches the wire and a caller can replace it`,
       () =>
         Effect.gen(function* () {
           expect(yield* targetsOf(request, { query: {} })).toEqual([target]);

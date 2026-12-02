@@ -130,7 +130,12 @@ describe("identity provider", () => {
           // Any grant path's token set works as credentials, written in one spelling.
           for (const tokens of all)
             narrow(
-              yield* profile(origin).execute({ headers: tokens }),
+              yield* profile(origin).execute({
+                headers: {
+                  tokenType: tokens.tokenType,
+                  accessToken: tokens.accessToken,
+                },
+              }),
               "Entry",
             );
           const profiles = (yield* backend.ledger).slice(6);
@@ -240,7 +245,12 @@ describe("identity provider", () => {
             "Tokens",
           );
           narrow(
-            yield* profile(origin).execute({ headers: refreshed }),
+            yield* profile(origin).execute({
+              headers: {
+                tokenType: refreshed.tokenType,
+                accessToken: refreshed.accessToken,
+              },
+            }),
             "Entry",
           );
           const [, refreshRequest, profileRequest] = yield* backend.ledger;
@@ -310,7 +320,10 @@ describe("identity provider", () => {
           narrow(
             yield* lookupUser(origin).execute({
               path: "alovelace",
-              headers: tokens,
+              headers: {
+                tokenType: tokens.tokenType,
+                accessToken: tokens.accessToken,
+              },
             }),
             "Entry",
           );
@@ -610,7 +623,12 @@ describe("identity provider", () => {
             "tokenType",
           ]);
           const me = narrow(
-            yield* profile(origin).execute({ headers: tokens }),
+            yield* profile(origin).execute({
+              headers: {
+                tokenType: tokens.tokenType,
+                accessToken: tokens.accessToken,
+              },
+            }),
             "Entry",
           );
           expect(me).toEqual(registered);

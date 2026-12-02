@@ -8,7 +8,7 @@
  * `echo`'s socket listener records `head`, the request as it arrived, which is the proof here.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Duration, Effect, Exit, Fiber, Option } from "effect";
+import { Duration, Effect, Fiber, Option } from "effect";
 import { lane } from "#lane";
 import { automatic, type Declared, spelling } from "../clients/echoed.js";
 import { watching } from "../clients/received.js";
@@ -247,26 +247,11 @@ describe("a request's own headers through the raw client (node)", () => {
     ["accept: text/late"],
   );
 
-  it.live(
-    "[EXT-12p] removing a name a schema always writes, after that schema, is refused before anything is sent",
-    () =>
-      Effect.gen(function* () {
-        const echo = yield* lane.backend("echo", undefined, {
-          listener: "socket",
-        });
-        const watched = watching();
-        const exit = yield* automatic
-          .pRequired(echo.origin, watched.last)
-          .pipe(Effect.provide(lane.rawClient!(echo.origin)), Effect.exit);
-        expect(watched.received).toEqual([]);
-        expect(yield* echo.ledger).toEqual([]);
-        expect(Exit.isFailure(exit)).toBe(true);
-        if (!Exit.isFailure(exit)) return;
-        const error = exit.cause.reasons[0];
-        expect(error?._tag).toBe("Fail");
-        if (error?._tag !== "Fail") return;
-        expect((error.error as { _tag: string })._tag).toBe("InvalidRequest");
-      }),
+  heads(
+    "[EXT-12p] a removal after a schema leaves the required field on the wire",
+    automatic.pRequired,
+    GET,
+    ["accept: text/schema"],
   );
 
   heads(
@@ -389,7 +374,7 @@ describe("the spelling of a header name through the raw client (node)", () => {
   );
 
   heads(
-    "[EXT-14f] a raw default under a schema's name takes the schema's spelling",
+    "[EXT-14f] a constructor default under a schema's name takes the schema's spelling",
     spelling.f,
     GET,
     ["X-Api-Key: v", "accept: text/plain"],

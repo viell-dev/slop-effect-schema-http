@@ -183,7 +183,10 @@ describe(`transport and credentials (${lane.name})`, () => {
             "Granted",
           );
           const entry = yield* Identity.profile(identity.origin).execute({
-            headers: granted.value.tokens,
+            headers: {
+              tokenType: granted.value.tokens.tokenType,
+              accessToken: granted.value.tokens.accessToken,
+            },
           });
           expect(entry).toMatchObject({ _tag: "Entry", uid: "alovelace" });
           const [, post, ...late] = yield* backend.ledger;
@@ -256,7 +259,10 @@ describe(`transport and credentials (${lane.name})`, () => {
             });
             expectTag(
               yield* Identity.profile(identity.origin).execute({
-                headers: granted.value.tokens,
+                headers: {
+                  tokenType: granted.value.tokens.tokenType,
+                  accessToken: granted.value.tokens.accessToken,
+                },
               }),
               "Entry",
             );

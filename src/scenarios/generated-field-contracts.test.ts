@@ -109,7 +109,6 @@ describe(`generated field contracts (${lane.name})`, () => {
   for (const [edit, apply] of [
     ["set", Request.setQuery("per_page", "hidden-edit")],
     ["append", Request.appendQuery("per_page", "hidden-edit")],
-    ["remove", Request.removeQuery("per_page")],
   ] as const) {
     it.live(
       `[EXT-33a] a handwritten decoding default refuses a later query ${edit} before dispatch`,
@@ -125,72 +124,32 @@ describe(`generated field contracts (${lane.name})`, () => {
   }
 
   it.live(
-    "[EXT-33b] an encode-only generated header refuses later set and removal regardless of case",
+    "[EXT-33b] an encode-only header still writes after removing its raw name",
     () =>
       Effect.gen(function* () {
-        for (const apply of [
-          Request.setHeader("aCCEPT", "hidden-edit"),
-          Request.removeHeader("ACCEPT"),
-        ]) {
-          const result = yield* refused(
-            (origin) =>
-              at(origin).pipe(Request.headers(GeneratedHeaders), apply),
-            {},
-          );
-          expectRefusal(result, "accept");
-        }
-      }),
-  );
-
-  it.live(
-    "[EXT-33c] mixed decoded input still refuses a generated field's later raw edit without rerunning its default",
-    () =>
-      Effect.gen(function* () {
-        let defaults = 0;
-        const Query = Schema.Struct({
-          name: Schema.optionalKey(Schema.String).pipe(
-            Schema.withConstructorDefault(
-              Effect.sync(() => {
-                defaults++;
-                return "Wire";
-              }),
-            ),
-          ),
-          page: Schema.FiniteFromString,
-          per_page: Schema.FiniteFromString,
-        });
-        // One numeric field needs decoding while the other is already decoded.
-        const ordinary = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(Query),
-              Request.setHeader("Accept", "application/json"),
-            ),
-          { query: { page: "1", per_page: 2 } },
-        );
-        expect(names(ordinary.value)).toEqual(["Wire Works"]);
-        expectWire(
-          ordinary.ledger,
-          "/v1/customers?name=Wire&page=1&per_page=2",
-        );
-        const ordinaryCalls = defaults;
-        expect(ordinaryCalls).toBeGreaterThan(0);
-        defaults = 0;
         const result = yield* refused(
           (origin) =>
             at(origin).pipe(
-              Request.query(Query),
-              Request.setQuery("name", "hidden-edit"),
+              Request.headers(GeneratedHeaders),
+              Request.setHeader("aCCEPT", "hidden-edit"),
             ),
-          { query: { page: "1", per_page: 2 } },
+          {},
         );
-        expectRefusal(result, "name");
-        expect(defaults).toBe(ordinaryCalls);
+        expectRefusal(result, "aCCEPT");
+        const { ledger } = yield* sent(
+          (origin) =>
+            at(origin).pipe(
+              Request.headers(GeneratedHeaders),
+              Request.removeHeader("ACCEPT"),
+            ),
+          {},
+        );
+        expectWire(ledger, "/v1/customers");
       }),
   );
 
   it.live(
-    "[EXT-33d] control: generated values, pre-binding defaults and explicit caller values reach the customer list",
+    "[EXT-33d] control: decoding defaults and explicit caller values reach the customer list",
     () =>
       Effect.gen(function* () {
         const ordinary = yield* sent(
@@ -203,25 +162,11 @@ describe(`generated field contracts (${lane.name})`, () => {
         );
         expect(names(ordinary.value)).toEqual(["Wire Works"]);
         expectWire(ordinary.ledger, "/v1/customers?per_page=1");
-        const before = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.setQuery("per_page", "2"),
-              Request.setHeader("Accept", "text/plain"),
-              Request.query(GeneratedQuery),
-              Request.headers(GeneratedHeaders),
-            ),
-          {},
-        );
-        expect(names(before.value)).toEqual(["Wire Works"]);
-        expectWire(before.ledger, "/v1/customers?per_page=1");
         const explicit = yield* sent(
           (origin) =>
             at(origin).pipe(
               Request.query(GeneratedQuery),
               Request.headers(GeneratedHeaders),
-              Request.setQuery("per_page", "2"),
-              Request.setHeader("Accept", "text/plain"),
             ),
           { query: { per_page: "3" }, headers: { Accept: "application/json" } },
         );
@@ -229,28 +174,6 @@ describe(`generated field contracts (${lane.name})`, () => {
           customers.map(({ name }) => name),
         );
         expectWire(explicit.ledger, "/v1/customers?per_page=3");
-      }),
-  );
-
-  it.live(
-    "[EXT-33e] control: a decoder fallback that generates no field keeps a later raw query value",
-    () =>
-      Effect.gen(function* () {
-        const Query = Schema.Struct({
-          per_page: Schema.optionalKey(Schema.String),
-          page: Schema.FiniteFromString,
-        });
-        const { value, ledger } = yield* sent(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(Query),
-              Request.setQuery("per_page", "2"),
-              Request.setHeader("Accept", "application/json"),
-            ),
-          { query: { page: "1" } },
-        );
-        expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
-        expectWire(ledger, "/v1/customers?per_page=2&page=1");
       }),
   );
 

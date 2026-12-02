@@ -98,10 +98,12 @@ const computedKey = () => {
     book: (config: Bookings.Config) =>
       Bookings.book(config).pipe(
         Operation.mapRequest(
-          Request.setHeader("Idempotency-Key", () => {
-            computed += 1;
-            return `computed-${computed}`;
-          }),
+          Request.mapInput(
+            ({ draft }: Pick<Bookings.BookingInput, "draft">) => {
+              computed += 1;
+              return { draft, key: `computed-${computed}` };
+            },
+          ),
         ),
       ),
   };

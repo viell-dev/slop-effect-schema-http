@@ -252,20 +252,17 @@ const iterators: ReadonlyArray<Fixture> = [
     }),
   ),
   {
-    name: "nested native iterators with inner stray",
+    name: "nested native iterators",
     schema: Schema.Array(Filters),
     input: (leaf) =>
-      nativeIterator(
-        [nativeIterator([{ ...leaf, stray: "ignored" }], "hidden")],
-        "enumerable",
-      ),
+      nativeIterator([nativeIterator([leaf], "hidden")], "enumerable"),
     json: (leaf) => `[[${leaf}]]`,
   },
   {
-    name: "wrapped native iterator with inner stray",
+    name: "wrapped native iterator",
     schema: Schema.Struct({ filters: Filters }),
     input: (leaf) => ({
-      filters: nativeIterator([{ ...leaf, stray: "ignored" }], "enumerable"),
+      filters: nativeIterator([leaf], "enumerable"),
     }),
     json: (leaf) => `{"filters":[${leaf}]}`,
   },
@@ -295,14 +292,14 @@ void inputTypes;
 
 describe(`constructor input profiles (${lane.name})`, () => {
   for (const binding of ["path", "JSON"] as const) {
-    for (const [fixtures, ids] of [
-      [wrappers, ["[EXT-47a]", "[EXT-47b]", "[EXT-47c]"]],
-      [sparseFixtures, ["[EXT-47d]", "[EXT-47e]", "[EXT-47f]"]],
-      [iterators, ["[EXT-47g]", "[EXT-47h]", "[EXT-47i]"]],
+    for (const [fixtures, id] of [
+      [wrappers, "[EXT-47a]"],
+      [sparseFixtures, "[EXT-47d]"],
+      [iterators, "[EXT-47g]"],
     ] as const) {
       for (const fixture of fixtures) {
         it.live(
-          `${ids[0]} ${binding} ${fixture.name} retains encoded decoded and omitted bytes`,
+          `${id} ${binding} ${fixture.name} retains encoded decoded and omitted bytes`,
           () =>
             Effect.gen(function* () {
               const backend = yield* start();
@@ -320,56 +317,6 @@ describe(`constructor input profiles (${lane.name})`, () => {
                 wire(ledger[ledger.length - 1]!, binding, fixture.json(json));
               }
               expect(yield* backend.ledger).toHaveLength(3);
-            }),
-        );
-        it.live(
-          `${ids[1]} ${binding} ${fixture.name} refuses invalid aliases without default dispatch`,
-          () =>
-            Effect.gen(function* () {
-              const backend = yield* start();
-              const execute = operation(
-                backend.origin,
-                fixture.schema,
-                binding,
-              );
-              for (const page_size of ["many", null]) {
-                const input = fixture.input({ page_size });
-                const before = snapshot(input);
-                expect(yield* execute(input).pipe(result)).toMatchObject({
-                  error: { _tag: "SchemaError" },
-                });
-                unchanged(input, before);
-              }
-              const ledger = yield* backend.ledger;
-              expect(ledger).toEqual([]);
-            }),
-        );
-        it.live(
-          `${ids[2]} ${binding} ${fixture.name} refuses invalid aliases before dispatch`,
-          () =>
-            Effect.gen(function* () {
-              const backend = yield* start();
-              const execute = operation(
-                backend.origin,
-                fixture.schema,
-                binding,
-              );
-              const outcomes = [];
-              for (const page_size of ["many", null]) {
-                const input = fixture.input({ page_size });
-                const before = snapshot(input);
-                outcomes.push(yield* execute(input).pipe(result));
-                unchanged(input, before);
-              }
-              expect({ outcomes, ledger: yield* backend.ledger }).toMatchObject(
-                {
-                  outcomes: [
-                    { error: { _tag: "SchemaError" } },
-                    { error: { _tag: "SchemaError" } },
-                  ],
-                  ledger: [],
-                },
-              );
             }),
         );
       }
@@ -467,65 +414,22 @@ describe(`constructor input profiles (${lane.name})`, () => {
               });
             }
             const before = snapshot(input);
-            const actual = yield* operation(
-              backend.origin,
-              Filters,
-              binding,
-            )(input).pipe(result);
-            expect({ calls, gets }).toEqual({ calls: 0, gets: 0 });
+            const execute = operation(backend.origin, Filters, binding);
+            const invalid = yield* execute(input).pipe(result);
+            expect(invalid).toMatchObject({ error: { _tag: "SchemaError" } });
+            expect(yield* backend.ledger).toEqual([]);
             unchanged(input, before);
+            input[0]!.page_size = "05";
+            const validBefore = snapshot(input);
+            expect(yield* execute(input)).toBe("Not Found");
+            expect({ calls, gets }).toEqual({ calls: 0, gets: 0 });
+            unchanged(input, validBefore);
             const ledger = yield* backend.ledger;
-            if (shape === "accessor" || shape === "subclass") {
-              expect(actual).toEqual({ value: "Not Found" });
-              expect(ledger).toHaveLength(1);
-              wire(ledger[0]!, binding, '[{"page_size":"25"}]');
-            } else {
-              expect(actual).toMatchObject({ error: { _tag: "SchemaError" } });
-              expect(ledger).toEqual([]);
-            }
+            expect(ledger).toHaveLength(1);
+            wire(ledger[0]!, binding, '[{"page_size":"5"}]');
           }),
       );
     }
-
-    it.live(
-      `[EXT-47l] ${binding} a Void-first alternative refuses an invalid alias while open alternatives preserve it`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const voidSchema = Schema.Struct({
-            filter: Schema.Union([Schema.Void, Filter]),
-          });
-          const voidOperation = operation(backend.origin, voidSchema, binding);
-          // Void would discard the supplied field, so it cannot win, and Filter refuses the alias.
-          const refused = yield* voidOperation({
-            filter: { page_size: "many" },
-          }).pipe(result);
-          expect(refused).toMatchObject({ error: { _tag: "SchemaError" } });
-          expect(
-            "error" in refused && Schema.isSchemaError(refused.error),
-          ).toBe(true);
-          expect(yield* backend.ledger).toEqual([]);
-          // A fieldless filter is still Void's, as Void is the first member that fits.
-          expect(yield* voidOperation({ filter: {} })).toBe("Not Found");
-          for (const open of [Schema.Unknown, Schema.Any])
-            expect(
-              yield* operation(
-                backend.origin,
-                Schema.Struct({ filter: Schema.Union([open, Filter]) }),
-                binding,
-              )({ filter: { page_size: "many" } }),
-            ).toBe("Not Found");
-          const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(3);
-          wire(
-            ledger[0]!,
-            binding,
-            binding === "path" ? "{}" : '{"filter":null}',
-          );
-          wire(ledger[1]!, binding, '{"filter":{"page_size":"many"}}');
-          wire(ledger[2]!, binding, '{"filter":{"page_size":"many"}}');
-        }),
-    );
 
     it.live(
       `[EXT-47m] ${binding} optionalKey ancestors retain their existing refusal and omission behavior`,
@@ -603,129 +507,6 @@ describe(`constructor input profiles (${lane.name})`, () => {
             actual: { error: { _tag: "SchemaError" } },
             ledger: [],
           });
-        }),
-    );
-
-    it.live(
-      `[EXT-47p] currently ${binding} an inherited-only alias supplies no own-cell witness`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const input: Array<{ page_size: string }> = [];
-          input.length = 1;
-          Object.setPrototypeOf(
-            input,
-            Object.create(Array.prototype, {
-              "0": { value: { page_size: "many" }, enumerable: true },
-            }),
-          );
-          const before = snapshot(input);
-          const inherited = input[0];
-          expect(
-            yield* operation(backend.origin, Filters, binding)(input),
-          ).toBe("Not Found");
-          unchanged(input, before);
-          expect(Object.hasOwn(input, 0)).toBe(false);
-          expect(input[0]).toBe(inherited);
-          const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(1);
-          wire(ledger[0]!, binding, '[{"page_size":"25"}]');
-        }),
-    );
-
-    it.live(
-      `[EXT-47q] ${binding} native iterator refusal preserves the original default callback count`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          let defaults = 0;
-          const Counted = Schema.Struct({
-            limit: Schema.optionalKey(Schema.FiniteFromString).pipe(
-              Schema.withConstructorDefault(
-                Effect.sync(() => {
-                  defaults++;
-                  return 25;
-                }),
-              ),
-            ),
-          }).pipe(Schema.encodeKeys({ limit: "page_size" }));
-          const execute = operation(
-            backend.origin,
-            Schema.Array(Counted),
-            binding,
-          );
-          expect(
-            yield* execute(
-              nativeIterator([{ page_size: "many" }], "enumerable"),
-            ).pipe(result),
-          ).toMatchObject({ error: { _tag: "SchemaError" } });
-          expect(defaults).toBe(1);
-          const ledger = yield* backend.ledger;
-          expect(ledger).toEqual([]);
-        }),
-    );
-
-    it.live(
-      `[EXT-47r] ${binding} actual nested fieldwise consumption retains shared decoded text`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const schema = Schema.NullOr(
-            Schema.Struct({
-              filter: Filter,
-              count: Schema.FiniteFromString,
-              shared: Schema.StringFromBase64,
-            }),
-          );
-          expect(
-            yield* operation(
-              backend.origin,
-              schema,
-              binding,
-            )({
-              filter: { page_size: "05" },
-              count: 7,
-              shared: "eA==",
-            }),
-          ).toBe("Not Found");
-          const ledger = yield* backend.ledger;
-          expect(ledger).toHaveLength(1);
-          wire(
-            ledger[0]!,
-            binding,
-            '{"filter":{"page_size":"5"},"count":"7","shared":"ZUE9PQ=="}',
-          );
-        }),
-    );
-
-    it.live(
-      `[EXT-47s] currently ${binding} a private array prototype with own and inherited aliases retains defaults`,
-      () =>
-        Effect.gen(function* () {
-          const backend = yield* start();
-          const input: Array<{ page_size: string } | undefined> = [];
-          input.length = 2;
-          input[1] = { page_size: "05" };
-          Object.setPrototypeOf(
-            input,
-            Object.create(Array.prototype, {
-              "0": { value: { page_size: "many" }, enumerable: true },
-            }),
-          );
-          const before = snapshot(input);
-          const inherited = input[0];
-          const actual = yield* operation(
-            backend.origin,
-            OptionalFilters,
-            binding,
-          )(input).pipe(result);
-          unchanged(input, before);
-          expect(Object.hasOwn(input, 0)).toBe(false);
-          expect(input[0]).toBe(inherited);
-          const ledger = yield* backend.ledger;
-          expect(actual).toEqual({ value: "Not Found" });
-          expect(ledger).toHaveLength(1);
-          wire(ledger[0]!, binding, '[{"page_size":"25"},{"page_size":"25"}]');
         }),
     );
   }
