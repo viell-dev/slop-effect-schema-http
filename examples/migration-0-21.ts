@@ -309,6 +309,41 @@ const checkedWriter = Request.compile(
 assert.equal(jsonText(await Effect.runPromise(effectWriter)), '{"value":null}');
 assert.match(await failure(checkedWriter), /\$\["value"\] must be a finite/);
 
+// #region form-wire
+const Counter = Schema.Struct({ count: Schema.FiniteFromString });
+const sendCount = Request.post("/counts").pipe(
+  Request.body(
+    Body.urlEncoded.pipe(
+      Body.encodeSchema(Schema.fromURLSearchParams(Counter)),
+    ),
+  ),
+);
+
+// The wire form is the prepared URLSearchParams, so the inner schema's encoded
+// record fits neither form: Expected number, then Expected URLSearchParams.
+const encodedRecord = Request.compile(sendCount, {
+  body: { count: "1" } as never,
+});
+
+// Give the application value or a prepared form: count=1 either way.
+const fromValue = Request.compile(sendCount, { body: { count: 1 } });
+const fromPrepared = Request.compile(sendCount, {
+  body: new URLSearchParams({ count: "1" }),
+});
+// #endregion form-wire
+const formText = async (pending: Effect.Effect<Request.Compiled, unknown>) => {
+  const body = (await Effect.runPromise(pending)).request.body;
+  if (body._tag !== "Uint8Array")
+    throw new Error("Expected a URL-encoded form");
+  return new TextDecoder().decode(body.body);
+};
+assert.match(
+  await failure(encodedRecord),
+  /Expected number[\s\S]*Expected URLSearchParams/,
+);
+assert.equal(await formText(fromValue), "count=1");
+assert.equal(await formText(fromPrepared), "count=1");
+
 // #region built-ins
 const Note = Schema.Struct({ title: Schema.optionalKey(Schema.String) });
 const createNote = Request.post("/notes").pipe(

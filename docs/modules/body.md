@@ -84,7 +84,9 @@ are not all text.
 For a multipart form, put Effect's form link in front of `Body.formData`, as
 `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's link writes
 text, files and blobs, including repeated values and nested fields using bracket paths, and an empty
-list or plain object writes no entries.
+list or plain object writes no entries. A form link's wire form is the prepared `FormData` or
+`URLSearchParams` itself, so give the inner schema's application value or a prepared form, not a
+record of its encoded fields.
 
 ::: warning A form link leaves out what is not text
 Effect's form links, `Schema.fromFormData` and `Schema.fromURLSearchParams`, leave out a field that

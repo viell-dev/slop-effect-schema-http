@@ -49,8 +49,10 @@ breaking change with a checked migration.
   out, and a function or a symbol given as the whole value as an empty body. 0.20.1 refused these
   with an `HttpBodyError` naming the position, and `Body.json` composed with `Body.encodeSchema`
   still does. A `bigint` fails with Effect's `HttpBodyError`, with an empty message and its `cause`
-  holding the `TypeError`. Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as
-  a `Map` or a `Date` is written as `{}`, where 0.20.1 refused it.
+  holding the `TypeError`. A `toJSON`, getter or proxy that throws while the body is written fails
+  with that typed `HttpBodyError` too, where 0.20.1 died with the thrown error. Below
+  `Schema.ObjectKeyword` or a string-keyed record, a built-in such as a `Map` or a `Date` is written
+  as `{}`, where 0.20.1 refused it.
 - **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
   own links. A field that is neither text nor a file, such as a number, a boolean, `null` or a
   `Redacted`, is left out with no error, as Effect writes it. 0.20.1 refused it with an
@@ -61,7 +63,10 @@ breaking change with a checked migration.
   itself through an array's positions or another object's enumerable own fields makes the encoding
   die with Effect's `RangeError` when the inner schema hands that part on, as `Schema.Struct({})`
   and `Schema.ObjectKeyword` do, where 0.20.1 failed with an `HttpBodyError`. The direct
-  `Body.formData` and `Body.urlEncoded` encoders keep their checks.
+  `Body.formData` and `Body.urlEncoded` encoders keep their checks. A form link's wire form is the
+  prepared `FormData` or `URLSearchParams`, so a record of the inner schema's encoded fields, such
+  as `{ count: "1" }` for a `Schema.FiniteFromString` field, fits neither form and is refused, where
+  0.20.1 sent it; give the application value or a prepared form.
 - Document the Effect behaviour the library does not correct in
   [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
   each case with its issue, and report the ones that look like defects in Effect:
