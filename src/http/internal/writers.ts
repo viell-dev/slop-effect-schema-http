@@ -1027,13 +1027,12 @@ const statesKeys = (
  * member does not state is sent nowhere and nothing reports it. A union cannot tell which of these
  * holds at a place, so any such `Some` counts.
  *
- * The value is followed through the schema as declared, through a declaration's first link where
- * the link hands the value on unchanged, as a class's does to the struct of its fields, and into an
- * Option codec's payload where Effect's own getters unwrap it. Effect writes a schema's own encoding
- * links after the parts inside it, and a link's transformation can build any value, so what reaches
- * any other link's target is not the value followed here: a target from which any schema could take
- * such a `Some` counts, whatever the value, even a `None`, as does a declaration's type parameter,
- * such as a `Map`'s.
+ * The value is followed through the schema as declared, and into an Option codec's payload where
+ * Effect's own getters unwrap it. Effect writes a schema's own encoding links after the parts inside
+ * it, and a link's transformation can build any value, so what reaches a link's target is not the
+ * value followed here: a target from which any schema could take such a `Some` counts, whatever the
+ * value, even a `None`. So do a declaration's type parameters and links, such as a `Map`'s or a
+ * class's: its own parser can change the value before a link that passes it through.
  */
 const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
   const active = new Map<object, Set<SchemaAST.AST>>();
@@ -1071,16 +1070,8 @@ const takesNoObjectSome = (root: SchemaAST.AST, value: unknown): boolean => {
         );
       case "Declaration": {
         const { encoding, typeParameters } = ast;
-        if (!isOptionDeclaration(ast)) {
-          // A class's struct of fields is also its type parameter, and is followed with the value.
-          const fields = handedOnFields(ast);
-          return (
-            !typeParameters.some(
-              (parameter) => parameter !== fields && holdsObjectSome(parameter),
-            ) &&
-            (fields === undefined || visit(fields, item))
-          );
-        }
+        if (!isOptionDeclaration(ast))
+          return !typeParameters.some(holdsObjectSome);
         if (!Option.isOption(item)) return true;
         const source = unwrappedPayloadSource(ast);
         // Another codec's links can build any value, from a None too.
@@ -1118,28 +1109,12 @@ const someHoldsObject = (some: Option.Some<unknown>): boolean => {
 
 /**
  * Whether no encoding link of a schema leads to one that could take a `Some` holding an object or
- * list. An Option declaration's own links are judged with its value, and a declaration's first link
- * that {@link handedOnFields} shows hands the value on unchanged is followed with it.
+ * list. An Option declaration's own links are judged with its value.
  */
-const linksClear = (ast: SchemaAST.AST): boolean => {
-  if (ast.encoding === undefined || isOptionDeclaration(ast)) return true;
-  const links =
-    handedOnFields(ast) === undefined ? ast.encoding : ast.encoding.slice(1);
-  return !links.some(({ to }) => holdsObjectSome(to));
-};
-
-/**
- * The struct a declaration's first encoding link hands its value to unchanged, as a `Schema.Class`
- * hands its instance to the struct of its fields: a transformation whose encoder passes the value
- * through. What the link does is the evidence; a class's annotations are kept where its link is
- * replaced, as by `Schema.toType` and a new encoding, so they are not.
- */
-const handedOnFields = (ast: SchemaAST.AST): SchemaAST.AST | undefined => {
-  const first = ast.encoding?.[0]?.transformation;
-  return first?._tag === "Transformation" && first.encode._tag === "Passthrough"
-    ? classFields(ast)
-    : undefined;
-};
+const linksClear = (ast: SchemaAST.AST): boolean =>
+  ast.encoding === undefined ||
+  isOptionDeclaration(ast) ||
+  !ast.encoding.some(({ to }) => holdsObjectSome(to));
 
 /** What {@link holdsObjectSome} found for a schema, kept once known. */
 const objectSomes = new WeakMap<SchemaAST.AST, boolean>();

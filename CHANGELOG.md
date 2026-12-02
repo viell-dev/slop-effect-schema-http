@@ -294,10 +294,15 @@
   `inner: None`. So does a member whose encoding link, or a field's, leads to a schema that could
   take such a `Some`, whatever the value holds, since the link's transformation can build it: as
   `Struct({ n, inner: Any }).pipe(encodeTo(Struct({ n, inner: codec }), passthrough()))` does, a
-  link that makes the `Some`, or a hand-written codec's own link, which can make one from text or
-  from a `None`. Below a parent, where the reading takes `narrow` first, for a value given under a
-  wire name, and under `oneOf` where the member that holds the value first fails its strict write in
-  a union below it, as in a recursive union whose list comes before such a step, the step still
+  link that makes the `Some`, a declaration's link or type parameter, a class's included, whose
+  parser can change the value first, or a hand-written codec's own link, which can make one from
+  text or from a `None`. Where such a member comes first in an any-of union, a later member that
+  holds the value can write it instead, with its own encoding: with `Schema.Option(Filter)` behind a
+  link to another `Option` in the first and `OptionFromNullOr(Filter)` in the second, a `None` goes
+  out as `null`, not as the first member's tagged `None`, and Effect's own write takes the narrower
+  member. Below a parent, where the reading takes `narrow` first, for a value given under a wire
+  name, and under `oneOf` where the member that holds the value first fails its strict write in a
+  union below it, as in a recursive union whose list comes before such a step, the step still
   refuses, as the input reference's limits describe.
   `Request.query(Union([Struct({ a: keyed }), other]))` given `{ a: { foo: 1 } }` refused with a
   `SchemaError`; the query writer now refuses its nested object with `InvalidRequest`.

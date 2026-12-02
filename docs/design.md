@@ -165,9 +165,11 @@ check after the write, which compares it only where the codec has a source and n
 that place reads the `Some` another way; a union cannot see the unions around it to tell. A member's
 encoding links, and those of its parts, count wherever they lead to a schema that could take such a
 `Some`, whatever the value holds: Effect writes a link after the parts inside it, and its
-transformation can build any value. Only a link whose encoder hands the value on unchanged, as a
-`Schema.Class`'s does, is followed with the value, and an Option codec's own link only where
-Effect's own getters unwrap it.
+transformation can build any value. So do a declaration's links and type parameters, a class's
+included, since its parser can change the value before a link that passes it through. Only an Option
+codec's own link is followed with the value, and only where Effect's own getters unwrap it. A later
+member that holds the value can then write it in the place of one not tried, with its own encoding,
+which is not Effect's first fit.
 
 These checks, and the relaxed write's below, run only where preparation can establish what the
 caller gave: on plain data, judged place by place. Plain data is a list whose prototype is
