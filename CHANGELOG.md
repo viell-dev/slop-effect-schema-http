@@ -14,7 +14,9 @@ breaking change with a checked migration.
   another union member. The kept-or-refused rules that 0.6 to 0.20 built are withdrawn, with their
   refusals and messages; a value that fits neither form fails with Effect's own messages for both
   forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
-  type, each whole, so a mixed object literal is a compile error. A constructor default fills only
+  type, each whole, so a mixed object literal is a compile error. `Request.compile` and
+  `Request.materialize` take the request's input type as `execute` does, so an object literal with a
+  key the schema does not state is a compile error there too. A constructor default fills only
   the application form, so a wire-form value that leaves out such a field is `Missing key`. A struct
   whose fields are all optional reads a built-in, such as a `Date`, a prepared `FormData` or a
   prepared `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused

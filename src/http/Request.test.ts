@@ -212,6 +212,23 @@ describe("Request.InputOf", () => {
     expectTypeOf<Request.Input<typeof listThings>>();
   });
 
+  it("checks an object literal given to `compile` or `materialize` as `execute` does", () => {
+    const headers = { authorization: "token" };
+    void Request.compile(listThings, {
+      // @ts-expect-error: the query schema does not state `nmae`
+      query: { sort: "a", nmae: "a" },
+      headers,
+    });
+    void Request.materialize(listThings, {
+      // @ts-expect-error: the query schema does not state `nmae`
+      query: { sort: "a", nmae: "a" },
+      headers,
+    });
+    // A value held in a variable gets no excess-property check, as anywhere in TypeScript.
+    const query = { sort: "a", nmae: "a" };
+    void Request.compile(listThings, { query, headers });
+  });
+
   it("is `unknown` until a binding adds a field", () => {
     const fixed = Request.get("/things");
     expectTypeOf<Request.InputOf<typeof fixed>>().toEqualTypeOf<unknown>();
