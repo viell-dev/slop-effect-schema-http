@@ -494,25 +494,28 @@ describe("automatic Accept", () => {
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/87
-  it.effect("gives way to a default under an omitted schema field", () =>
-    Effect.gen(function* () {
-      const Optional = Schema.Struct({
-        Accept: Schema.optional(Schema.String),
-      });
-      const exchange = yield* sent(
-        get.pipe(
-          Request.setHeader("accept", "text/weird"),
-          Request.headers(Optional),
-        ),
-        { headers: {} },
-      );
-      expect(exchange.request.headers.accept).toBe("text/weird");
-      expect(exchange.headerLines).toEqual([["Accept", "text/weird"]]);
-      const automatic = yield* sent(get.pipe(Request.headers(Optional)), {
-        headers: {},
-      });
-      expect(automatic.request.headers.accept).toBe("application/json");
-    }),
+  it.effect(
+    "gives way to a schema's constructor default, and not to an omitted field",
+    () =>
+      Effect.gen(function* () {
+        const Defaulted = Schema.Struct({
+          Accept: Schema.String.pipe(
+            Schema.withConstructorDefault(Effect.succeed("text/weird")),
+          ),
+        });
+        const exchange = yield* sent(get.pipe(Request.headers(Defaulted)), {
+          headers: {},
+        });
+        expect(exchange.request.headers.accept).toBe("text/weird");
+        expect(exchange.headerLines).toEqual([["Accept", "text/weird"]]);
+        const Optional = Schema.Struct({
+          Accept: Schema.optional(Schema.String),
+        });
+        const automatic = yield* sent(get.pipe(Request.headers(Optional)), {
+          headers: {},
+        });
+        expect(automatic.request.headers.accept).toBe("application/json");
+      }),
   );
 
   it.effect("removes a declaration and the automatic value together", () =>

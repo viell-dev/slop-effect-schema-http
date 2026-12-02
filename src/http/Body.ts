@@ -6,6 +6,7 @@ import {
   type UrlParams,
 } from "effect/http";
 import * as Inputs from "./internal/input.js";
+import { ParseOptions } from "./internal/parse-options.js";
 import * as FormBody from "./internal/form-body.js";
 import * as JsonBody from "./internal/json-body.js";
 import { isBytes } from "./internal/object-brand.js";
@@ -384,17 +385,17 @@ export const schema = <S extends Schema.Constraint>(contract: S) => {
  * prepared, from any implementation, is kept as it is.
  */
 export const encodeSchema = <S extends Schema.Top>(contract: S) => {
-  const encode = Inputs.encoder(contract, FormBody.codec(contract));
+  const encode = Inputs.encoder(contract, contract);
   return <E, R>(
     self: Encoder<S["Encoded"], E, R>,
   ): Encoder<
     Inputs.Input<S>,
-    E | Schema.SchemaError | HttpBody.HttpBodyError,
+    E | Schema.SchemaError,
     R | S["EncodingServices"] | S["DecodingServices"]
   > =>
     encoder((value: Inputs.Input<S>) =>
       Effect.flatMap(
-        Effect.mapError(encode(value), FormBody.encodingError),
+        Effect.flatMap(ParseOptions, (options) => encode(value, options)),
         self.encode,
       ),
     );
@@ -430,8 +431,13 @@ export const jsonSchema = <S extends Schema.Top>(
   Inputs.Input<S>
 > => {
   const codec = Schema.toCodecJson(contract);
+  const encode = Inputs.encoder(contract, codec);
   return make({
-    encode: Inputs.jsonEncoder(contract, codec, json.encode),
+    encode: (value: Inputs.Input<S>) =>
+      Effect.flatMap(
+        Effect.flatMap(ParseOptions, (options) => encode(value, options)),
+        json.encode,
+      ),
     decode: json.pipe(schema(codec)).decode,
     mediaType: json.mediaType,
   });

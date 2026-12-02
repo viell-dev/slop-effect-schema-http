@@ -1,4 +1,5 @@
 import {
+  type Context,
   Data,
   Effect,
   Option,
@@ -6,6 +7,7 @@ import {
   Predicate,
   Redacted,
   Schema,
+  type SchemaAST,
 } from "effect";
 import {
   Headers,
@@ -19,8 +21,7 @@ import { checked as checkGroup } from "./internal/writer-error.js";
 import * as Fields from "./internal/fields.js";
 import * as GroupEncoding from "./internal/group-encoding.js";
 import * as Inputs from "./internal/input.js";
-import * as Groups from "./internal/group.js";
-import * as Shapes from "./internal/shape.js";
+import * as InputOptions from "./internal/parse-options.js";
 import * as Transport from "./Transport.js";
 import * as UrlEncoding from "./UrlEncoding.js";
 
@@ -76,76 +77,62 @@ export type QueryFields = Readonly<
 >;
 
 /**
- * What a schema-backed input takes: the schema's decoded side, its encoded side, or a mix by field.
+ * What a schema-backed input takes: one whole value, in the schema's application form or its wire
+ * form.
+ *
+ * @example
+ * ```ts
+ * import { Schema } from "effect";
+ * import type { Request } from "viell-effect-schema-http";
+ * const Person = Schema.Struct({ name: Schema.String, age: Schema.FiniteFromString });
+ * const application: Request.Input<typeof Person> = { name: "Ada", age: 36 };
+ * const wire: Request.Input<typeof Person> = { name: "Ada", age: "36" };
+ * // Both send { name: "Ada", age: "36" }.
+ * ```
  *
  * @remarks
- * The decoded side is what the schema's constructor takes, so a plain object works for a
- * `Schema.Class`, and a field with a constructor default can be left out. The encoded side is what
- * goes on the wire, and {@link path}, {@link query}, {@link headers} and the schema body encoders
- * all take it. The request always carries what the schema writes.
+ * The application form is what the schema's constructor takes, so a plain object works for a
+ * `Schema.Class` or a branded field, and a field with a constructor default can be left out. The
+ * wire form is the schema's encoded side. The library passes the value through the schema once and
+ * sends what the schema writes; it does not take the value apart. A value that fits the
+ * application form is read as that. Anything else is decoded as the wire form. Either way the
+ * schema then encodes it, so a wire-form value is validated and written in the schema's own
+ * spelling. Mixing the two forms field by field is not supported.
  *
- * Preparation tries the decoded side first, then the decoder as a whole, then, for an object that
- * is not a list, the decoder field by field. If all fail, it reports the decoded side's error, a
- * `SchemaError` before dispatch. Each route validates the values it consumes. The last route never
- * copies a list into an object keyed by its indexes, so a record or struct member cannot take such
- * a copy; Effect's own readings, such as an empty `Schema.Class`, still apply. A weak schema can
- * accept more values: `Schema.NumberFromString` turns `"many"` into `NaN` and
- * `Schema.FiniteFromString` refuses it.
+ * Input goes through the schema with the parse options in {@link ParseOptions}, which refuse a key
+ * the schema does not state. Effect's own default leaves such a key out. A value that fits neither
+ * form is a `SchemaError` before dispatch, reporting why it does not fit the application form.
  *
- * On plain data each route accounts for what it was given, so a default never takes the place of a
- * supplied field. A constructor that lost a field gives way to a route that loses less, and what is
- * still lost is a `SchemaError` naming the field. A field given under both its names refuses, and so
- * does a list whose items are on different sides. A key a decoder adds is not
- * the caller's. Defaults, checks, decoders and their services can run more than once, and the value
- * has to stay unchanged until preparation ends. A value held behind an accessor, a class instance, and a schema
- * that uses a name every object has, such as `toString`, read as Effect reads them.
- *
- * A value that fits the decoded side is read as decoded. Under a schema whose two sides share a
- * type, such as one from text to text, an already encoded value fits the decoded side, so it is
- * encoded again, with no error. The type retains whole constructor and encoded input shapes,
- * including nested aliases in objects, lists, tuples and classes. Mixing by field stays one level
- * deep in the type; it does not recursively rebuild nested fields.
- *
- * A helper accepting `Input` must handle nested encoded alternatives too, or declare its own
- * decoded-only input shape. Opaque values use their schema's own reading; supply decoded contents
- * when constructor priority would otherwise lose an inner alias.
- *
- * See https://viell-dev.github.io/slop-effect-schema-http/schema-input for the complete current
- * reading order, preservation rules and limits.
- * https://viell-dev.github.io/slop-effect-schema-http/schema-groups covers raw defaults and stacking.
- *
- * Under a union, a member that keeps every field wins over an earlier one that would strip one, on
- * both sides and at any depth. A field no member can keep beside the others is a `SchemaError` that
- * names it, because the types allow that value and any member would lose a field the schema states.
- * Beside a visible object or list candidate in an any-of union, the strict read declines built-in
- * `Schema.Void` for defined enumerable own fields and defined own array cells. The strict write
- * declines Void for every object and array, including when it retries without strict excess
- * checking. That retry selects members by kind and literal tags as the installed Effect does, and
- * a struct member it takes has to state every supplied field it was given.
- * Otherwise the first member that could not write the value gives its own `SchemaError`. The
- * guard includes annotated and checked Void and unencoded any-of member unions.
- * The read keeps first-fit order when it sees no defined fields or cells. A union of Void and
- * plain, unchecked empty structs keeps first-fit object reading unless grouped inside an enclosing
- * guarded union. A defined own list cell still declines Void. Some mixed-side inputs refuse in
- * either order.
- * Avoid Void in input schemas that rely on classes, opaque or suspended values, encoded member
- * unions, other union modes, standalone Void or custom discarding transformations.
- * Closed structs strip keys no member states and keys a tag rules out. Where every alternative at a
- * value is a struct, a record, a list or a tuple, a member that cannot read the caller's container,
- * such as a record beside a list or a list beside an object, states none of its keys, and an empty
- * struct keeps every key of what it reads, at any depth, so beside members that state fields it is
- * the member that keeps them all. What it keeps goes to the writer as given, which refuses a value
- * it would leave out or replace. Beside a class, a declaration, an open schema, middleware or
- * another codec, a value and every value inside it keep 0.18.0's reading, and so does a value a
- * guarded Void would take because the container rule left every field the caller gave unstated.
- * A required literal tag can choose by its decoded or encoded name. Both views must rule a member
- * out before its fields go; a constructor default is not guessed to make that choice.
- * A key set to `undefined` is no field, and an accessor on a class is one, as it is to a struct. In a
- * header or query group, a field a schema stacked with the union takes is not lost. Inside text given
- * as text, a `Schema.ReadonlyMap`, a `Schema.Option` or a declaration with no struct behind it, the
- * schema's own reading applies.
+ * Under a schema whose two forms have the same type, such as `Schema.StringFromBase64`, a value
+ * that is already in the wire form fits the application form too, so it is encoded again. Pass the
+ * application form there.
  */
 export type Input<S extends Schema.Top> = Inputs.Input<S>;
+
+/**
+ * The Effect parse options that request input goes through its schema with.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect";
+ * import { Request } from "viell-effect-schema-http";
+ * const search = Request.get("https://api.example.test/users").pipe(
+ *   Request.query(Schema.Struct({ page: Schema.FiniteFromString })),
+ * );
+ * const lenient = Request.compile(search, { query: { page: 2 } }).pipe(
+ *   Effect.provideService(Request.ParseOptions, { onExcessProperty: "ignore" }),
+ * );
+ * ```
+ *
+ * @remarks
+ * The default is `{ onExcessProperty: "error" }`, which refuses a key the schema does not state.
+ * **This differs from Effect's own default**, which leaves such a key out. Provide another value
+ * around a request's compilation or an operation's execution to choose Effect's options for its
+ * path values, query, headers and body; `{}` gives Effect's defaults. Responses are decoded with
+ * Effect's own defaults, so a field a service adds does not fail the response.
+ */
+export const ParseOptions: Context.Reference<SchemaAST.ParseOptions> =
+  InputOptions.ParseOptions;
 
 /**
  * The whole input of a request: the object its call takes, assembled from its bindings.
@@ -174,8 +161,7 @@ export type Input<S extends Schema.Top> = Inputs.Input<S>;
  * This takes a request, and {@link Input} takes a schema. `Input` is what one binding takes, such
  * as the value under `query`, and this is the object that holds them all, which is what
  * {@link mapInput} has to return. A query or header key is optional when that binding's `Input`
- * accepts `{}`; stacked bindings intersect their contributions. `Operation.InputOf` gives the
- * same for an operation.
+ * accepts `{}`. `Operation.InputOf` gives the same for an operation.
  */
 export type InputOf<R> =
   R extends Request<infer I, unknown, unknown> ? I : never;
@@ -206,37 +192,12 @@ export interface Declaration {
   readonly emptyQuery: boolean;
   /** Lowercase header names the request removed, so the library adds no automatic value. */
   readonly removedHeaders: ReadonlySet<string>;
-  /** The schemas bound to the header group, which together state its shape. */
-  readonly headerShapes: ReadonlyArray<Shape>;
-  /** The schemas bound to the query group, which together state its shape. */
-  readonly queryShapes: ReadonlyArray<Shape>;
-  /** Raw edits, after a schema, of a name it always writes, which could never reach the client. */
-  readonly conflicts: ReadonlyArray<
-    readonly [group: "query" | "headers", name: string]
-  >;
+  /** The groups a {@link query} or {@link headers} schema states, which hold no raw values. */
+  readonly boundGroups: ReadonlySet<SchemaGroup>;
 }
 
-/**
- * What one header or query schema says about its group: the names it allows, whether it allows
- * others, the names it always writes, and whether a union in it can lose a field.
- *
- * @remarks
- * This is a low-level extension type, read from the schema's encoded side and its fields' own
- * encodings when it is bound. Header names are lowercase.
- */
-export type Shape = Shapes.Shape;
-
-/**
- * What the schemas stacked on a group have told each other during preparation.
- *
- * @remarks
- * This is a low-level extension type. A field a union would lose is not lost if another schema in
- * the group took it, and `settled` is never an answer to that: a schema can allow a name it did not
- * take. Optional `certificates` records actual claims per applied binding, allowing a union to
- * replace its claim without removing another binding's evidence. Custom drafts with only `fields`
- * and `settled` keep the earlier behavior and skip union recovery.
- */
-export type Taken = Shapes.Taken;
+/** A group that one schema can state as a whole, so it holds raw values or that schema's output. */
+export type SchemaGroup = "query" | "headers";
 
 /** A part of a request that a binding can supply, and that {@link unbind} can clear. */
 export type Group = "path" | "query" | "headers" | "body";
@@ -266,25 +227,10 @@ export interface Draft {
   readonly bareKeys: ReadonlySet<UrlParam>;
   /** Native query entries that keep their written text. Replacing an entry loses that text. */
   readonly queryText: ReadonlyMap<UrlParam, string>;
-  /**
-   * Native query entries the request declared, which a bound schema checks. A native edit makes a
-   * new entry, so {@link mapEffect} stays outside the check.
-   */
-  readonly declaredQuery: ReadonlySet<UrlParam>;
   /** Lowercase header names the request removed, so the library adds no automatic value. */
   readonly removedHeaders: ReadonlySet<string>;
-  /** The groups a later {@link unbind} cleared, so their earlier bindings skip themselves. */
+  /** The groups a later {@link unbind} or binding cleared, so their earlier bindings skip themselves. */
   readonly unbound: ReadonlySet<Group>;
-  /**
-   * What the schemas stacked on the query group took from the caller, and which raw values are
-   * theirs to settle. `undefined` where the group needs no record, because no stacked schema can lose
-   * a field.
-   */
-  readonly takenQuery: Taken | undefined;
-  /** The same for the header group, as in {@link takenQuery}. */
-  readonly takenHeaders: Taken | undefined;
-  /** Raw names edited after each binding, recorded before that binding prepares its input. */
-  readonly editedFields: ReadonlyMap<Shape, ReadonlySet<string>>;
 }
 
 /**
@@ -339,10 +285,9 @@ const readSegment = (segment: string): Fields.Field<string | null> => {
  * A constructor query is passed to the client as written until something edits that entry, so
  * `?a=1;b=2`, `?q=a+b` and `?a=%41` keep their spelling, as do empty `&` segments and a lone `?`.
  * Each entry also has a form-decoded name and value, which {@link setQuery} and {@link removeQuery}
- * compare against. An entry that is edited, or added, is rendered through `UrlEncoding.query`. An
- * entry under a name a {@link query} schema allows goes through that schema, and one under a name
- * no bound schema allows is an incompatible shape. A written empty segment has no name, so it is
- * not a field, and it stays as written.
+ * compare against. An entry that is edited, or added, is rendered through `UrlEncoding.query`. A
+ * constructor query is raw values, so a {@link query} schema cannot be bound beside it. A written
+ * empty segment has no name, so it is not a field, and it stays as written.
  *
  * A fragment stays on the request, exactly as written, in the native request's `hash` field. It
  * survives {@link path} and query edits, and wins over a fragment in path output or a base URL.
@@ -362,9 +307,7 @@ export const make = (method: string, url: string): Request<unknown> => {
       query: written === "" ? [] : written.split("&").map(readSegment),
       emptyQuery: start >= 0 && written === "",
       removedHeaders: new Set(),
-      headerShapes: [],
-      queryShapes: [],
-      conflicts: [],
+      boundGroups: new Set(),
     },
     (_, draft) => Effect.succeed(draft),
   );
@@ -500,41 +443,11 @@ export const mapBaseUrl =
 /** Header names compare without case; each line keeps the spelling it was given. */
 const foldHeader: Fields.Fold = (name) => name.toLowerCase();
 
-/** Query names compare exactly. */
-const foldQuery: Fields.Fold = (name) => name;
-
 /** A raw edit: a request's fields change, and its input, errors and services stay. */
 type Edit = <I, E, R>(self: Request<I, E, R>) => Request<I, E, R>;
 
-/** Copy provenance for this evaluation; a binding snapshots it before earlier steps run. */
-const editing = (
-  draft: Draft,
-  shapes: ReadonlyArray<Shape>,
-  names: ReadonlyArray<string>,
-  fold: Fields.Fold,
-): Draft =>
-  shapes.length === 0
-    ? draft
-    : {
-        ...draft,
-        editedFields: new Map([
-          ...draft.editedFields,
-          ...shapes.map(
-            (shape) =>
-              [
-                shape,
-                new Set([
-                  ...(draft.editedFields.get(shape) ?? []),
-                  ...names.map(fold),
-                ]),
-              ] as const,
-          ),
-        ]),
-      };
-
 const editHeaders =
   (
-    edited: ReadonlyArray<string>,
     edit: (fields: Fields.Fields) => Fields.Fields,
     removed: (names: ReadonlySet<string>) => ReadonlySet<string> = (names) =>
       names,
@@ -545,48 +458,20 @@ const editHeaders =
         ...self.declaration,
         headers: edit(self.declaration.headers),
         removedHeaders: removed(self.declaration.removedHeaders),
-        conflicts: [
-          ...self.declaration.conflicts,
-          ...Shapes.required(
-            edited,
-            self.declaration.headerShapes,
-            foldHeader,
-          ).map((name) => ["headers", name] as const),
-        ],
       },
-      (input, draft) =>
-        self.prepare(
-          input,
-          editing(draft, self.declaration.headerShapes, edited, foldHeader),
-        ),
+      self.prepare,
     );
 
 const editQuery =
   (
-    names: ReadonlyArray<string>,
     edit: (
       fields: Fields.Fields<string | null>,
     ) => Fields.Fields<string | null>,
   ): Edit =>
   (self) =>
     construct(
-      {
-        ...self.declaration,
-        query: edit(self.declaration.query),
-        conflicts: [
-          ...self.declaration.conflicts,
-          ...Shapes.required(
-            names,
-            self.declaration.queryShapes,
-            foldQuery,
-          ).map((name) => ["query", name] as const),
-        ],
-      },
-      (input, draft) =>
-        self.prepare(
-          input,
-          editing(draft, self.declaration.queryShapes, names, foldQuery),
-        ),
+      { ...self.declaration, query: edit(self.declaration.query) },
+      self.prepare,
     );
 
 /**
@@ -606,11 +491,9 @@ const editQuery =
  * `Accept`, `Content-Type` or `Content-Length` replaces the automatic value, before or after the
  * body.
  *
- * With a {@link headers} schema bound, in either order, the name has to be one a schema allows, and
- * the value is a default that goes through the schema. Setting a name the schema always writes,
- * after that schema, is an {@link InvalidRequest}, because the value could never reach the client.
- * A direct struct's schema-supplied optional field is also refused when this preparation
- * supplies and encodes it after the caller leaves it out, as {@link headers} describes.
+ * A raw header cannot sit beside a {@link headers} schema: the group holds raw values or one
+ * schema's output, and a request with both fails with {@link InvalidRequest} before anything is
+ * read. Use {@link unbind} to turn a schema-backed group back into raw values.
  *
  * In the object form each key replaces its name as above, in key order, and other names stay. A key
  * set to `undefined` removes that name's declarations and stops no automatic value, which is what
@@ -627,19 +510,17 @@ export const setHeader: {
     typeof first === "string"
       ? [[first, value] as const]
       : Object.entries(first);
-  return editHeaders(
-    entries.map(([name]) => name),
-    (fields) =>
-      entries.reduce(
-        (result, [name, entry]) =>
-          Fields.replace(
-            result,
-            name,
-            entry === undefined ? [] : [entry],
-            foldHeader,
-          ),
-        fields,
-      ),
+  return editHeaders((fields) =>
+    entries.reduce(
+      (result, [name, entry]) =>
+        Fields.replace(
+          result,
+          name,
+          entry === undefined ? [] : [entry],
+          foldHeader,
+        ),
+      fields,
+    ),
   );
 };
 
@@ -647,22 +528,19 @@ export const setHeader: {
  * Add a raw header line after the existing lines, preserving repetition.
  *
  * @remarks
- * Each line keeps the spelling of its call. A bound {@link headers} schema checks it as it does
- * {@link setHeader}. Sending separate lines requires a provider that supports them; Fetch may
- * combine or restrict headers.
+ * Each line keeps the spelling of its call. It is a raw value, so it cannot sit beside a
+ * {@link headers} schema, as {@link setHeader} describes. Sending separate lines requires a provider
+ * that supports them; Fetch may combine or restrict headers.
  */
 export const appendHeader = (name: string, value: FieldValue) =>
-  editHeaders([name], (fields) => Fields.append(fields, name, value));
+  editHeaders((fields) => Fields.append(fields, name, value));
 
 /**
  * Remove a raw header, or only its declarations with the supplied fixed value.
  *
  * @remarks
- * Names compare without case. Value functions are never evaluated to compare with `value`. Removing
- * a name a {@link headers} schema always writes, after that schema, is an {@link InvalidRequest},
- * because the schema puts the value back. Removing an optional field clears its default.
- * A schema-supplied optional field can also put it back and be refused, as {@link headers}
- * describes.
+ * Names compare without case. Value functions are never evaluated to compare with `value`. It adds
+ * no value, so it can be used beside a {@link headers} schema, which still writes what it writes.
  *
  * Without a value, this also stops the library's automatic value for that name: an operation's
  * `Accept`, or a body's `Content-Type` and `Content-Length`. It stops only that. A value that a
@@ -672,7 +550,6 @@ export const appendHeader = (name: string, value: FieldValue) =>
  */
 export const removeHeader = (name: string, value?: string) =>
   editHeaders(
-    [name],
     (fields) => Fields.remove(fields, name, value, foldHeader),
     (names) =>
       value === undefined ? new Set([...names, foldHeader(name)]) : names,
@@ -706,11 +583,9 @@ const computedQueryValue =
  * with an entry's decoded name, so this can replace an entry written in the constructor; other
  * entries stay as written.
  *
- * With a {@link query} schema bound, in either order, the name has to be one a schema allows, and
- * the value is a default that goes through the schema. Setting a name the schema always writes,
- * after that schema, is an {@link InvalidRequest}, because the value could never reach the client.
- * A direct struct's schema-supplied optional field is also refused when this preparation
- * supplies and encodes it after the caller leaves it out, as {@link query} describes.
+ * A raw query field cannot sit beside a {@link query} schema: the group holds raw values or one
+ * schema's output, and a request with both fails with {@link InvalidRequest} before anything is
+ * read. Use {@link unbind} to turn a schema-backed group back into raw values.
  *
  * The object form takes {@link QueryFields}. Each key replaces its name as above, in key order, and
  * other names stay. Both forms throw `TypeError` when a fixed value cannot be written, as
@@ -725,22 +600,18 @@ export const setQuery: {
   if (typeof first !== "string") GroupEncoding.checkRecordNames("query", first);
   const entries: ReadonlyArray<readonly [string, QueryFields[string]]> =
     typeof first === "string" ? [[first, value]] : Object.entries(first);
-  return editQuery(
-    entries.map(([name]) => name),
-    (fields) =>
-      entries.reduce(
-        (result, [name, entry]) =>
-          Fields.replace(
-            result,
-            name,
-            typeof entry === "function"
-              ? [computedQueryValue(name, entry)]
-              : UrlEncoding.queryEntries([[name, entry]]).map(
-                  ([, text]) => text,
-                ),
-          ),
-        fields,
-      ),
+  return editQuery((fields) =>
+    entries.reduce(
+      (result, [name, entry]) =>
+        Fields.replace(
+          result,
+          name,
+          typeof entry === "function"
+            ? [computedQueryValue(name, entry)]
+            : UrlEncoding.queryEntries([[name, entry]]).map(([, text]) => text),
+        ),
+      fields,
+    ),
   );
 };
 
@@ -748,11 +619,11 @@ export const setQuery: {
  * Append a raw query entry, preserving order and repeated names.
  *
  * @remarks
- * Uses the same value rules as {@link setQuery}, and a bound {@link query} schema checks it the
- * same way.
+ * Uses the same value rules as {@link setQuery}. It is a raw value, so it cannot sit beside a
+ * {@link query} schema.
  */
 export const appendQuery = (name: string, value: FieldValue<string | null>) =>
-  editQuery([name], (fields) => {
+  editQuery((fields) => {
     const entry =
       typeof value === "function"
         ? computedQueryValue(name, value)
@@ -765,14 +636,11 @@ export const appendQuery = (name: string, value: FieldValue<string | null>) =>
  *
  * @remarks
  * Names compare with case, and both names and values compare with an entry's decoded form. Value
- * functions are not evaluated for comparison. Removing a name a {@link query} schema always writes,
- * after that schema, is an {@link InvalidRequest}, because the schema puts the value back. Removing
- * an optional field clears its default.
- * A schema-supplied optional field can also put it back and be refused, as {@link query}
- * describes.
+ * functions are not evaluated for comparison. It adds no value, so it can be used beside a
+ * {@link query} schema, which still writes what it writes.
  */
 export const removeQuery = (name: string, value?: string | null) =>
-  editQuery([name], (fields) => Fields.remove(fields, name, value));
+  editQuery((fields) => Fields.remove(fields, name, value));
 
 /** Put entries after the existing ones, in place of every entry under the `keys` names. */
 const replaceQuery = (
@@ -789,10 +657,6 @@ const replaceQuery = (
   const queryText = new Map(
     Array.from(draft.queryText).filter(([[key]]) => !keys.has(key)),
   );
-  const declaredQuery = new Set([
-    ...Array.from(draft.declaredQuery).filter(([key]) => !keys.has(key)),
-    ...added,
-  ]);
   entries.forEach(([, value, written], index) => {
     if (value === null) bareKeys.add(added[index]!);
     if (written !== undefined) queryText.set(added[index]!, written);
@@ -814,7 +678,6 @@ const replaceQuery = (
     ),
     bareKeys,
     queryText,
-    declaredQuery,
   };
 };
 
@@ -829,34 +692,10 @@ const queryValue = (draft: Draft, param: UrlParam): string | null =>
 const listNames = (names: ReadonlyArray<string>): string =>
   Array.from(new Set(names), (name) => JSON.stringify(name)).join(", ");
 
-/** Names only: a default's value may be a credential, and a schema's error would repeat it. */
-const misfit = (
-  group: string,
-  defaults: ReadonlyArray<readonly [string, unknown]>,
-): InvalidRequest =>
-  new InvalidRequest({
-    message: `The ${group} group cannot be built against its schema with these declared values: ${listNames(defaults.map(([name]) => name))}.`,
-  });
-
 const invalidHeaderFields = (cause: TypeError) =>
   new InvalidRequest({
     message: cause.message,
     cause,
-  });
-
-/** Names only, and only those that would go: what the schema kept fits it. */
-const lostFields = (
-  group: string,
-  names: ReadonlyArray<string>,
-): InvalidRequest =>
-  new InvalidRequest({
-    message: `The ${group} group cannot be built against its schema: with the rest of the group, these fields would be lost: ${listNames(names)}.`,
-  });
-
-/** Names only: schema preparation supplied the caller's omitted fields and wrote them. */
-const preparationConflict = (group: string, names: ReadonlyArray<string>) =>
-  new InvalidRequest({
-    message: `Schema preparation supplied and wrote these omitted ${group} fields, so a later raw edit would be lost: ${listNames(names)}. Supply the value as input, set it with Request.mapInput, or use Request.unbind("${group}") first.`,
   });
 
 /** Fields a body's encoder supplies unless the request says otherwise. */
@@ -888,284 +727,126 @@ type GroupInput<K extends "query" | "headers", A> =
     ? { readonly [P in K]?: A }
     : { readonly [P in K]: A };
 
-/** Read, recover and settle one binding before its adapter writes native header/query fields. */
-const prepareGroup = <
-  S extends Schema.Top &
-    Schema.ConstraintCodec<unknown, object, unknown, unknown>,
->(
-  contract: S,
-  group: "headers" | "query",
-  fold: Fields.Fold,
-) => {
-  const read = Inputs.reader(contract);
-  const recover = Groups.recovery(contract);
-  const { shape, settle, taken, candidates, filled } = Shapes.bind(
-    contract,
-    fold,
-  );
-  const takenKey = group === "headers" ? "takenHeaders" : "takenQuery";
-  const label = group === "headers" ? "header" : "query";
+/** The input a group binding replaces: the request's own, without that group's property. */
+type Rebound<I, K extends SchemaGroup, A> = Unbound<I, K> & GroupInput<K, A>;
+
+/**
+ * Bind one schema to a group, in place of any earlier binding of it, and write what the schema
+ * writes with `write`.
+ */
+const bindGroup =
+  <S extends Schema.Top, K extends SchemaGroup>(
+    contract: S,
+    group: K,
+    write: (
+      draft: Draft,
+      output: unknown,
+    ) => Effect.Effect<Draft, InvalidRequest>,
+  ) =>
+  <I, E, R>(
+    self: Request<I, E, R>,
+  ): Request<
+    Rebound<I, K, Input<S>>,
+    E | Schema.SchemaError | InvalidRequest,
+    R | S["EncodingServices"] | S["DecodingServices"]
+  > => {
+    const encode = Inputs.encoder(contract, contract);
+    return construct(
+      {
+        ...self.declaration,
+        boundGroups: new Set([...self.declaration.boundGroups, group]),
+      },
+      Effect.fnUntraced(function* (input: never, draft: Draft) {
+        if (draft.unbound.has(group)) return yield* self.prepare(input, draft);
+        const given: unknown = (input as Record<SchemaGroup, unknown>)[group];
+        const options = yield* InputOptions.ParseOptions;
+        const output = yield* encode(
+          (given === undefined ? {} : given) as Input<S>,
+          options,
+        );
+        const prepared = yield* self.prepare(input, {
+          ...draft,
+          unbound: new Set([...draft.unbound, group]),
+        });
+        return yield* write(prepared, output);
+      }),
+    ) as never;
+  };
+
+/** Read a group's output as fields, or fail as the schema not encoding a group. */
+const groupFields = (group: "header" | "query", output: unknown) => {
   const invalidOutput = (cause?: TypeError) =>
     new InvalidRequest({
-      message: `The ${label} schema must encode a field record or field pairs${cause === undefined ? "" : `: ${cause.message}`}`,
+      message: `The ${group} schema must encode a field record or field pairs${cause === undefined ? "" : `: ${cause.message}`}`,
       ...(cause === undefined ? {} : { cause }),
     });
-  const takeSnapshot = (source: object) =>
-    checkGroup(
-      () => Shapes.snapshot(source),
-      FieldPairs.isMalformedPair,
-      invalidOutput,
-    );
-  const writtenBefore = (draft: Draft) =>
-    group === "headers"
-      ? draft.headerLines
-      : draft.request.urlParams.params.map(
-          (param) => [param[0], queryValue(draft, param)] as const,
-        );
-  const takenElsewhere = (
-    draft: Draft,
-    token: object,
-    output?: Shapes.Output,
-  ) =>
-    Shapes.takenElsewhere(
-      shape,
-      draft[takenKey],
-      token,
-      output === undefined ? [] : GroupEncoding.entriesOf(group, output),
-      writtenBefore(draft),
-      fold,
-    );
-  return {
-    shape,
-    // Delegate directly so extraction adds no Effect boundary between the original steps.
-    *evaluate<I, E, R>(
-      self: Request<I, E, R>,
-      input: I,
-      value: Input<S>,
-      draft: Draft,
-      token: object,
-      defaultsFrom: (
-        prepared: Draft,
-        names: ReadonlySet<string>,
-        elsewhere: ReadonlySet<PropertyKey>,
-      ) => ReadonlyArray<readonly [string, unknown]>,
-    ) {
-      const edited = candidates(value, draft.editedFields.get(shape));
-      const initial = yield* read(value);
-      const { output } = initial;
-      let reading: Inputs.Written<unknown> = initial;
-      // An invalid output claims no fields. Another binding can still claim a root loss.
-      const refuseInvalidOutput = (error: InvalidRequest) =>
-        reading.lost.length === 0
-          ? Effect.fail(error)
-          : Effect.flatMap(self.prepare(input, draft), (prepared) =>
-              Effect.andThen(
-                Inputs.refuseLost(
-                  contract,
-                  reading,
-                  takenElsewhere(prepared, token),
-                ),
-                Effect.fail(error),
-              ),
-            );
-      if (!Predicate.isObjectKeyword(output))
-        return yield* refuseInvalidOutput(invalidOutput());
-      let snapshot = yield* Effect.catch(
-        takeSnapshot(output),
-        refuseInvalidOutput,
-      );
-      let conflicts = filled(edited, snapshot);
-      const own = draft[takenKey] && taken(value, snapshot, reading.lost);
-      let prepared = yield* self.prepare(
-        input,
-        own === undefined
-          ? draft
-          : {
-              ...draft,
-              [takenKey]: Shapes.taking(draft[takenKey], own, token),
-            },
-      );
-      if (reading.lost.length > 0) {
-        const recovered = yield* recover(
-          value,
-          { output, lost: reading.lost, snapshot },
-          prepared[takenKey],
-          token,
-          taken,
-        );
-        if (recovered !== undefined) {
-          reading = recovered.reading;
-          snapshot = recovered.snapshot;
-          conflicts = filled(edited, snapshot);
-          prepared = { ...prepared, [takenKey]: recovered.taken };
-        }
-        yield* Inputs.refuseLost(
-          contract,
-          reading,
-          takenElsewhere(prepared, token, snapshot),
-        );
-      }
-      if (conflicts.length > 0)
-        return yield* preparationConflict(group, conflicts);
-      const names = Shapes.written(snapshot, fold);
-      const elsewhere = Shapes.others(shape, prepared[takenKey], fold);
-      const defaults = defaultsFrom(prepared, names, elsewhere);
-      // With no defaults there is no schema round trip or second output to read.
-      let writable = snapshot;
-      if (defaults.length > 0) {
-        const settled = yield* Effect.mapError(settle(snapshot, defaults), () =>
-          misfit(label, defaults),
-        );
-        if (!Predicate.isObjectKeyword(settled)) return yield* invalidOutput();
-        writable = yield* takeSnapshot(settled);
-      }
-      // A field the schema does not write back would be lost, as a union member can lose one.
-      const lost = Shapes.lost(snapshot, defaults, writable, fold);
-      if (lost.length > 0) return yield* lostFields(label, lost);
-      if (defaults.length > 0) {
-        const symbol = GroupEncoding.lostSymbol(snapshot, writable);
-        if (symbol !== undefined)
-          return yield* new InvalidRequest({
-            message: `The ${label} group lost the field [${String(symbol)}] while applying declared values`,
-          });
-      }
-      return { prepared, writable, names, defaults };
-    },
-  };
+  return Predicate.isObjectKeyword(output)
+    ? checkGroup(
+        () => FieldPairs.read(output),
+        FieldPairs.isMalformedPair,
+        invalidOutput,
+      )
+    : Effect.fail(invalidOutput());
 };
 
 /**
  * Bind a schema to the call's `{ headers }` input.
  *
+ * @example
+ * ```ts
+ * import { Schema } from "effect";
+ * import { Request } from "viell-effect-schema-http";
+ * const Credentials = Schema.Struct({ authorization: Schema.String });
+ * const listThings = Request.get("https://api.example.test/things").pipe(
+ *   Request.headers(Credentials),
+ * );
+ * // Input: { headers: { authorization: "Bearer token" } }
+ * ```
+ *
  * @remarks
- * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct
- * or a union with one such member. An absent or `undefined` group is read as `{}` and still goes
- * through the schema, including its refinements and constructor defaults. Other explicit values,
- * including `null`, are validated as given. With exact optional property types, an explicit
- * `undefined` still has to fit `Input`. Stacked schemas allow omission only when each one does;
- * a raw default does not make a required group optional. The invocation object is still required.
+ * The schema states the whole header group. The input is an {@link Input} of the schema, and the
+ * schema's output, a record of text values or a list of name and value pairs, becomes the header
+ * lines in its order and spelling. A raw header from {@link setHeader} or {@link appendHeader}
+ * cannot sit beside it: a request with both fails with {@link InvalidRequest} before anything is
+ * read. Binding another header schema replaces this one, and its input replaces this input. To
+ * share headers across requests, compose the schemas with Effect, as in
+ * `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the result.
  *
- * In a direct struct, schema preparation can supply an omitted optional field. A raw edit after
- * that binding is an {@link InvalidRequest} when successful preparation writes an own enumerable
- * data property with a non-`undefined` value under that name in a non-iterable record. This reads
- * the preparation's result without repeating schema work. A finite union of closed structs has
- * the same omission proof when no group node has an encoding. Transformed groups also qualify
- * when their decoded and encoded shapes are closed structs or finite unions of closed structs,
- * the ordinary or null-prototype caller object has no own keys of any kind and no endpoint name
- * exists on its prototype chain. Only an edited, declared encoded string name is checked.
- * Nonempty transformed groups, classes, open/suspended alternatives and iterable output remain
- * outside the additional proof.
+ * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct. An
+ * absent or `undefined` group is read as `{}` and still goes through the schema, including its
+ * checks and constructor defaults. The invocation object is still required.
  *
- * The input is an {@link Input} of the schema. Encoding produces ordered header lines. The schema
- * states the shape of the group, whatever the order of the calls: once any schema is bound, every
- * header the request declares must be a name some schema allows. A raw header under such a name
- * is a default: what the schema writes replaces it, and otherwise it goes through the schema,
- * which writes its value, spelling and order. An omitted optional field therefore leaves the
- * default in place. A raw header under a name no schema allows is an {@link InvalidRequest} before
- * anything is sent. A record or `Schema.StructWithRest` allows any name. Names compare without
- * case.
- *
- * Under a union, the defaults and what the schema wrote have to fit one member together. A field
- * that would be lost otherwise is an {@link InvalidRequest}, which names that field. The caller's
- * own value is read before that, as {@link Input} describes. An encoded array of pairs is read by
- * position. A malformed field pair fails with {@link InvalidRequest} before dispatch.
- *
- * Header schemas stack: a second one adds its fields, and together they state the shape. A field
- * one of them takes stays with it, whatever a union beside it leaves out. Use {@link unbind} to
- * start again.
- *
- * If an eligible anyOf union would otherwise refuse uncovered root fields, it can retry the whole
- * union with each member first, using the complete original input. Recovery needs actual sibling
- * claims for remaining losses and preserves every previously certified name. Parent checks,
- * encoding checks, context/defaults and annotations are retained. Group encoding,
- * transformed/open/iterable members, nested losses and joint backtracking are excluded. A final
- * read/write error does not start recovery. Successful reads do not retry. Recovery adds at most one
- * whole-union read per other member; those attempts can repeat schema effects and can fail.
- *
- * A field the schema produces wins over an automatic `Accept`, `Content-Type` or `Content-Length`,
- * whether the schema is bound before or after the body, and so does a default. An optional field
- * left out with no default declares nothing, so the automatic value still applies.
- *
- * Header values are text, so a schema writes its own. A query schema can encode to a `Date`, but
- * HTTP date headers are not ISO text, and `Schema.DateTimeUtcFromHttpDate` writes them.
+ * A header value the schema writes has to be text, and a field pair has to be a two-position array
+ * with a string name; anything else fails with {@link InvalidRequest} before dispatch. A field the
+ * schema produces wins over an automatic `Accept`, `Content-Type` or `Content-Length`, whether the
+ * schema is bound before or after the body. An optional field left out declares nothing, so the
+ * automatic value still applies. Header values are text, so a schema writes its own: HTTP date
+ * headers are not ISO text, and `Schema.DateTimeUtcFromHttpDate` writes them.
  */
 export const headers = <
   S extends Schema.Top &
     Schema.ConstraintCodec<unknown, Transport.HeaderInput, unknown, unknown>,
 >(
   contract: S,
-) => {
-  const { shape, evaluate } = prepareGroup(contract, "headers", foldHeader);
-  return <I, E, R>(
-    self: Request<I, E, R>,
-  ): Request<
-    I & GroupInput<"headers", Input<S>>,
-    E | Schema.SchemaError | InvalidRequest,
-    R | S["EncodingServices"] | S["DecodingServices"]
-  > => {
-    const token = {};
-    return construct(
-      {
-        ...self.declaration,
-        headerShapes: [...self.declaration.headerShapes, shape],
-      },
-      Effect.fnUntraced(function* (
-        input: I & GroupInput<"headers", Input<S>>,
-        draft: Draft,
-      ) {
-        if (draft.unbound.has("headers"))
-          return yield* self.prepare(input, draft);
-        const value = (
-          input.headers === undefined ? {} : input.headers
-        ) as Input<S>;
-        const { prepared, writable, names, defaults } = yield* evaluate(
-          self,
-          input,
-          value,
-          draft,
-          token,
-          (prepared, names, elsewhere) =>
-            prepared.headerLines.filter(
-              ([name]) =>
-                !names.has(foldHeader(name)) &&
-                !elsewhere.has(foldHeader(name)) &&
-                Shapes.allows(shape, foldHeader(name)),
-            ),
-        );
-        const lines = yield* checkGroup(
-          () => GroupEncoding.headerEntries(writable),
-          GroupEncoding.isInvalidHeaderValue,
-          invalidHeaderFields,
-        );
-        const replaced = new Set([
-          ...names,
-          ...defaults.map(([name]) => foldHeader(name)),
-        ]);
-        const cleared = HttpClientRequest.updateHeaders(
+) =>
+  bindGroup(contract, "headers", (prepared, output) =>
+    Effect.gen(function* () {
+      const fields = yield* groupFields("header", output);
+      const lines = yield* checkGroup(
+        () => GroupEncoding.headerEntries(fields),
+        GroupEncoding.isInvalidHeaderValue,
+        invalidHeaderFields,
+      );
+      return {
+        ...prepared,
+        request: HttpClientRequest.setHeaders(
           prepared.request,
-          (fields) =>
-            prepared.headerLines
-              .map(([name]) => foldHeader(name))
-              .filter((name) => replaced.has(name))
-              .reduce((result, name) => Headers.remove(result, name), fields),
-        );
-        return {
-          ...prepared,
-          request: HttpClientRequest.setHeaders(
-            cleared,
-            Transport.toHeaders(lines),
-          ),
-          headerLines: [
-            ...prepared.headerLines.filter(
-              ([name]) => !replaced.has(foldHeader(name)),
-            ),
-            ...lines,
-          ],
-        };
-      }),
-    );
-  };
-};
+          Transport.toHeaders(lines),
+        ),
+        headerLines: [...prepared.headerLines, ...lines],
+      };
+    }),
+  );
 
 /**
  * Bind a schema to the call's `{ query }` input.
@@ -1181,120 +862,39 @@ export const headers = <
  * ```
  *
  * @remarks
- * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct
- * or a union with one such member. An absent or `undefined` group is read as `{}` and still goes
- * through the schema, including its refinements and constructor defaults. Other explicit values,
- * including `null`, are validated as given. With exact optional property types, an explicit
- * `undefined` still has to fit `Input`. Stacked schemas allow omission only when each one does;
- * a raw default does not make a required group optional. The invocation object is still required.
+ * The schema states the whole query group. The input is an {@link Input} of the schema, and the
+ * schema encodes to `UrlEncoding.QueryInput`: a record or a list of field pairs. A raw query field,
+ * including one written in the constructor, cannot sit beside it: a request with both fails with
+ * {@link InvalidRequest} before anything is read. Binding another query schema replaces this one,
+ * and its input replaces this input, which is how a definition's query is adjusted where it is
+ * used. Use {@link unbind} to turn the group back into raw values.
  *
- * In a direct struct, schema preparation can supply an omitted optional field. A raw edit after
- * that binding is an {@link InvalidRequest} when successful preparation writes an own enumerable
- * data property with a non-`undefined` value under that name in a non-iterable record. This reads
- * the preparation's result without repeating schema work. A finite union of closed structs has
- * the same omission proof when no group node has an encoding. Transformed groups also qualify
- * when their decoded and encoded shapes are closed structs or finite unions of closed structs,
- * the ordinary or null-prototype caller object has no own keys of any kind and no endpoint name
- * exists on its prototype chain. Only an edited, declared encoded string name is checked.
- * Nonempty transformed groups, classes, open/suspended alternatives and iterable output remain
- * outside the additional proof.
+ * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct. An
+ * absent or `undefined` group is read as `{}` and still goes through the schema, including its
+ * checks and constructor defaults. The invocation object is still required.
  *
- * The input is an {@link Input} of the schema. The schema encodes to `UrlEncoding.QueryInput` and
- * states the shape of the group, whatever the order of the calls: once any schema is bound, every
- * query field the request declares must be a name some schema allows. A raw entry under such a
- * name is a default, including one written in the constructor: what the schema writes replaces
- * it, and otherwise it goes through the schema, which writes its value and order. An omitted
- * optional field therefore leaves the default in place. A raw entry under a name no schema allows
- * is an {@link InvalidRequest} before anything is sent. A record, `Schema.StructWithRest` or a list
- * of pairs allows any name.
- *
- * Under a union, the defaults and what the schema wrote have to fit one member together. A field
- * that would be lost otherwise is an {@link InvalidRequest}, which names that field. The caller's
- * own value is read before that, as {@link Input} describes. An encoded array of pairs is read by
- * position. A malformed field pair fails with {@link InvalidRequest} before dispatch.
- *
- * An encoded field must be a query scalar or a list of query scalars. Preparation reports an
- * unsupported value as {@link InvalidRequest} with the field's name.
- *
- * A field can encode to a `Date`, which is written as ISO text. Text under a field that encodes to
- * a number, boolean, bigint or `Date` is read as one first, and a single value under a list field
- * fits it. Date text is read as `Schema.DateFromString` reads it. The check is as strict as the
- * schema. A `?` in a base URL or path output is text in the URL, not a field, so it is outside this
- * check.
- *
- * Query schemas stack: a second one adds its fields, and together they state the shape. A field one
- * of them takes stays with it, whatever a union beside it leaves out. Use {@link unbind} to start
- * again, and {@link mapInput} to supply a required field's value.
- *
- * If an eligible anyOf union would otherwise refuse uncovered root fields, it can retry the whole
- * union with each member first, using the complete original input. Recovery needs actual sibling
- * claims for remaining losses and preserves every previously certified name. Parent checks,
- * encoding checks, context/defaults and annotations are retained. Group encoding,
- * transformed/open/iterable members, nested losses and joint backtracking are excluded. A final
- * read/write error does not start recovery. Successful reads do not retry. Recovery adds at most one
- * whole-union read per other member; those attempts can repeat schema effects and can fail.
+ * An encoded field must be a query scalar or a list of query scalars, as `UrlEncoding.QueryValue`
+ * describes; a `Date` is written as ISO text and `null` as a bare key. Anything else fails with
+ * {@link InvalidRequest} naming the field. A `?` in a base URL or path output is text in the URL,
+ * not a field, so it is outside the group.
  */
 export const query = <
   S extends Schema.Top &
     Schema.ConstraintCodec<unknown, UrlEncoding.QueryInput, unknown, unknown>,
 >(
   contract: S,
-) => {
-  const { shape, evaluate } = prepareGroup(contract, "query", foldQuery);
-  return <I, E, R>(
-    self: Request<I, E, R>,
-  ): Request<
-    I & GroupInput<"query", Input<S>>,
-    E | Schema.SchemaError | InvalidRequest,
-    R | S["EncodingServices"] | S["DecodingServices"]
-  > => {
-    const token = {};
-    return construct(
-      {
-        ...self.declaration,
-        queryShapes: [...self.declaration.queryShapes, shape],
-      },
-      Effect.fnUntraced(function* (
-        input: I & GroupInput<"query", Input<S>>,
-        draft: Draft,
-      ) {
-        if (draft.unbound.has("query"))
-          return yield* self.prepare(input, draft);
-        const value = (
-          input.query === undefined ? {} : input.query
-        ) as Input<S>;
-        const { prepared, writable, names, defaults } = yield* evaluate(
-          self,
-          input,
-          value,
-          draft,
-          token,
-          (prepared, names, elsewhere) =>
-            prepared.request.urlParams.params
-              .filter(
-                (param) =>
-                  prepared.declaredQuery.has(param) &&
-                  !isEmptySegment(prepared, param) &&
-                  !names.has(param[0]) &&
-                  !elsewhere.has(param[0]) &&
-                  Shapes.allows(shape, param[0]),
-              )
-              .map((param) => [param[0], queryValue(prepared, param)] as const),
-        );
-        const entries = yield* checkGroup(
-          () => GroupEncoding.queryEntries(writable),
-          GroupEncoding.isInvalidQueryValue,
-          (cause) => new InvalidRequest({ message: cause.message, cause }),
-        );
-        return replaceQuery(
-          prepared,
-          entries,
-          new Set([...names, ...defaults.map(([name]) => name)]),
-        );
-      }),
-    );
-  };
-};
+) =>
+  bindGroup(contract, "query", (prepared, output) =>
+    Effect.gen(function* () {
+      const fields = yield* groupFields("query", output);
+      const entries = yield* checkGroup(
+        () => GroupEncoding.queryEntries(fields),
+        GroupEncoding.isInvalidQueryValue,
+        (cause) => new InvalidRequest({ message: cause.message, cause }),
+      );
+      return replaceQuery(prepared, entries);
+    }),
+  );
 
 /** A renderer: what to add to the path, from the encoded value and the path-value encoder. */
 type PathRenderer<A> = (
@@ -1314,7 +914,10 @@ const extendPath = (draft: Draft, text: string): Draft => ({
 /** Add to the path what `render` makes of the encoded `{ path }` input. */
 const bindPath =
   <In, A, E2, R2>(
-    encode: (input: In) => Effect.Effect<A, E2, R2>,
+    encode: (
+      input: In,
+      options: SchemaAST.ParseOptions,
+    ) => Effect.Effect<A, E2, R2>,
     render: PathRenderer<A>,
   ) =>
   <I, E, R>(
@@ -1327,7 +930,10 @@ const bindPath =
         draft: Draft,
       ) {
         if (draft.unbound.has("path")) return yield* self.prepare(input, draft);
-        const encoded = yield* encode(input.path);
+        const encoded = yield* encode(
+          input.path,
+          yield* InputOptions.ParseOptions,
+        );
         const encoding = yield* UrlEncoding.UrlEncoding;
         const prepared = yield* self.prepare(input, draft);
         const added = yield* Effect.try({
@@ -1412,25 +1018,36 @@ const isPathScalar = (value: unknown): value is PathScalar =>
   ["string", "number", "bigint", "boolean"].includes(typeof value);
 
 /**
+ * The one field a path value reads from a `path` that holds others, so its schema sees only that
+ * field and names it in an error. Anything that is not an object holds no field.
+ */
+const picked = (path: unknown, name: string): object =>
+  Predicate.isObjectKeyword(path) && Object.hasOwn(path, name)
+    ? { [name]: (path as Record<string, unknown>)[name] }
+    : {};
+
+/**
  * Read one value from a `{ path }` input and write it as text.
  *
  * @remarks
- * A struct takes the one field from a `path` that holds others, and names it in an error. An
- * optional key or `Schema.Any` gets past the type of {@link PathSchema}, so the value is checked
- * here rather than written as `undefined` or `[object Object]`.
+ * The value goes through a struct of its one field, so an error names it. An optional key or
+ * `Schema.Any` gets past the type of {@link PathSchema}, so the value is checked here rather than
+ * written as `undefined` or `[object Object]`.
  */
 const pathValueEncoder = ({ name, schema }: PathValue) => {
   const contract = Schema.Struct({ [name]: schema });
   const encode = Inputs.encoder(contract, contract);
-  return (input: never) =>
-    Effect.flatMap(encode(input), ({ [name]: value }) =>
-      isPathScalar(value)
-        ? Effect.succeed(String(value))
-        : Effect.fail(
-            new InvalidRequest({
-              message: `The path value ${JSON.stringify(name)} did not encode to one value`,
-            }),
-          ),
+  return (path: never, options: SchemaAST.ParseOptions) =>
+    Effect.flatMap(
+      encode(picked(path, name) as never, options),
+      ({ [name]: value }) =>
+        isPathScalar(value)
+          ? Effect.succeed(String(value))
+          : Effect.fail(
+              new InvalidRequest({
+                message: `The path value ${JSON.stringify(name)} did not encode to one value`,
+              }),
+            ),
     );
 };
 
@@ -1443,7 +1060,8 @@ const templatePath = (
   return encoders.length === 0
     ? fixedPath(text.raw[0]!)
     : bindPath(
-        (input: never) => Effect.forEach(encoders, (encode) => encode(input)),
+        (input: never, options) =>
+          Effect.forEach(encoders, (encode) => encode(input, options)),
         (encoded, encode) =>
           encoded.reduce(
             (added, value, index) =>
@@ -1646,10 +1264,11 @@ export type Unbound<I, K extends Group> = K extends keyof I
  * ```
  *
  * @remarks
- * Takes `"path"`, `"query"`, `"headers"` or `"body"`, and affects only bindings before it. To
- * replace a binding, unbind the group and bind again. Raw declarations stay, and go out unchecked
- * once no schema states the group's shape. A constructor path and query are declarations, so they
- * stay too. For `"path"`, the text of earlier {@link path} calls goes with their values, and
+ * Takes `"path"`, `"query"`, `"headers"` or `"body"`, and affects only bindings before it. A
+ * {@link query} or {@link headers} binding already replaces an earlier one of its group; use this to
+ * turn the group back into raw values, or to clear a path or body binding. Raw declarations stay,
+ * and go out once no schema states the group. A constructor path and query are declarations, so
+ * they stay too. For `"path"`, the text of earlier {@link path} calls goes with their values, and
  * {@link setPath} is what changes the constructor's path.
  *
  * Other steps stay as well. A {@link mapEffect} finds the removed property `undefined`, and where
@@ -1663,10 +1282,10 @@ export const unbind =
     construct(
       {
         ...self.declaration,
-        headerShapes: group === "headers" ? [] : self.declaration.headerShapes,
-        queryShapes: group === "query" ? [] : self.declaration.queryShapes,
-        conflicts: self.declaration.conflicts.filter(
-          ([owner]) => owner !== group,
+        boundGroups: new Set(
+          Array.from(self.declaration.boundGroups).filter(
+            (bound) => bound !== group,
+          ),
         ),
       },
       (input, draft) =>
@@ -1738,20 +1357,6 @@ export interface Compiled {
   readonly removedHeaders: ReadonlySet<string>;
 }
 
-/** A record to start from where a schema in the group can lose a field to another one. */
-const takenRecord = (shapes: ReadonlyArray<Shape>): Taken | undefined =>
-  shapes.length > 1
-    ? {
-        fields: new Set(),
-        certificates: new Map(),
-        settled: new Set(
-          shapes.flatMap(({ chooses, names }) =>
-            chooses ? [] : Array.from(names),
-          ),
-        ),
-      }
-    : undefined;
-
 const initialDraft = (declaration: Declaration): Draft => {
   // Custom method strings pass through at runtime; the method union is narrower than the transport.
   const native = HttpClientRequest.make(
@@ -1770,12 +1375,8 @@ const initialDraft = (declaration: Declaration): Draft => {
       headerLines,
       bareKeys: new Set(),
       queryText: new Map(),
-      declaredQuery: new Set(),
       removedHeaders: declaration.removedHeaders,
       unbound: new Set(),
-      takenQuery: takenRecord(declaration.queryShapes),
-      takenHeaders: takenRecord(declaration.headerShapes),
-      editedFields: new Map(),
     },
     declaration.query.flatMap((field) =>
       Fields.resolve([field]).map(
@@ -1845,7 +1446,7 @@ const finalize = (
   };
 };
 
-/** Why a request's fields cannot be built against their schemas, by name and never by value. */
+/** Raw values in a group a schema states, by name and never by value. */
 const fieldProblems = (
   declaration: Declaration,
   draft: Draft,
@@ -1857,34 +1458,16 @@ const fieldProblems = (
         draft.request.urlParams.params
           .filter((param) => !isEmptySegment(draft, param))
           .map(([name]) => name),
-        declaration.queryShapes,
-        foldQuery,
       ],
-      [
-        "headers",
-        draft.headerLines.map(([name]) => name),
-        declaration.headerShapes,
-        foldHeader,
-      ],
+      ["headers", draft.headerLines.map(([name]) => name)],
     ] as const
-  ).flatMap(([group, names, shapes, fold]) => {
-    const conflicts = declaration.conflicts
-      .filter(([owner]) => owner === group)
-      .map(([, name]) => name);
-    const stray = Shapes.outside(names, shapes, fold);
-    return [
-      ...(conflicts.length === 0
-        ? []
-        : [
-            `A schema bound to the ${group} group always writes these names, so a raw edit could never reach the client: ${listNames(conflicts)}. Supply the value as input, set it with Request.mapInput, or use Request.unbind("${group}") first.`,
-          ]),
-      ...(stray.length === 0
-        ? []
-        : [
-            `No schema bound to the ${group} group allows these declared names: ${listNames(stray)}. Add them to a schema, remove them, or use Request.unbind("${group}") first.`,
-          ]),
-    ];
-  });
+  ).flatMap(([group, names]) =>
+    declaration.boundGroups.has(group) && names.length > 0
+      ? [
+          `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. Supply them through the schema's input, or use Request.unbind("${group}") first.`,
+        ]
+      : [],
+  );
 
 /**
  * Prepare a request and its header lines without sending it.
@@ -1902,9 +1485,8 @@ const fieldProblems = (
  * @remarks
  * Each evaluation resolves computed fields, encodes input and resolves the base URL once, in that
  * order. The returned Effect requires any services used by the input schemas, preparation or the
- * base URL. A declared field that does not fit the schemas bound to its group fails here with
- * {@link InvalidRequest}, whatever the input. Use {@link materialize} when only the native request
- * is needed.
+ * base URL. A raw field in a group a schema states fails here with {@link InvalidRequest}, whatever
+ * the input. Use {@link materialize} when only the native request is needed.
  */
 export const compile = Effect.fnUntraced(function* <I, E, R>(
   self: Request<I, E, R>,

@@ -233,7 +233,7 @@ describe("the path is joined exactly", () => {
       const request = Request.get("/a").pipe(
         Request.path`/b`,
         Request.path(
-          Schema.Struct({ section: Schema.String }),
+          Schema.Struct({ section: Schema.String, id: Schema.String }),
           ({ section }, encode) => `/${encode(section)}`,
         ),
         Request.path`/c/${id}`,
@@ -906,12 +906,12 @@ describe("a path template", () => {
   });
 
   describe("shares the path input with other bindings", () => {
-    it.effect("mixes with a struct renderer", () =>
+    it.effect("mixes with a struct renderer that states every field", () =>
       Effect.gen(function* () {
         const request = Request.get("").pipe(
           Request.path`/a/${thing}`,
           Request.path(
-            Schema.Struct({ rest: Schema.String }),
+            Schema.Struct({ id: Schema.String, rest: Schema.String }),
             ({ rest }, encode) => `/${rest.split("/").map(encode).join("/")}`,
           ),
         );
@@ -921,9 +921,34 @@ describe("a path template", () => {
       }),
     );
 
+    it.effect(
+      "refuses a template's field a struct renderer does not state",
+      () =>
+        Effect.gen(function* () {
+          // The renderer reads the whole `path` input, so its strict pass sees `id` as excess.
+          const request = Request.get("").pipe(
+            Request.path`/a/${thing}`,
+            Request.path(
+              Schema.Struct({ rest: Schema.String }),
+              ({ rest }, encode) => `/${encode(rest)}`,
+            ),
+          );
+          const error = yield* Effect.flip(
+            compile(request, { path: { id: "x", rest: "b" } }),
+          );
+          expect(error).toBeInstanceOf(Schema.SchemaError);
+          expect(
+            yield* urlOf(request, { path: { id: "x", rest: "b" } }).pipe(
+              Effect.provideService(Request.ParseOptions, {}),
+            ),
+          ).toBe("/a/x/b");
+        }),
+    );
+
     it.effect("mixes with a class renderer", () =>
       Effect.gen(function* () {
         class Rest extends Schema.Class<Rest>("Rest")({
+          id: Schema.String,
           rest: Schema.String,
         }) {}
         const request = Request.get("").pipe(
