@@ -292,8 +292,10 @@ write left one out. So no encoder runs more often there than Effect runs it wher
 keeps the whole value. A union with a member that can leave its key out stays Effect's own, because
 a declaration in its place cannot pass the omission up to the struct; a codec in such a union with a
 scalar, inside a codec followed only through its decoded payload, still takes its payload's first
-fit there ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)). The noted
-unions of codecs followed before cannot pass it up either
+fit there ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)). The noted
+unions of codecs followed before cannot pass it up either, and a member that is a suspension is not
+resolved to find out whether it can, so such a union with a suspended member that can leave its key
+out is tried member by member too
 ([#415](https://github.com/viell-dev/slop-effect-schema-http/issues/415)). Where the codec refuses
 what the read kept, the write fails and the request is refused rather than sent without the field.
 Inside the payload, a union with no member that can write the whole value still takes Effect's first

@@ -881,11 +881,13 @@ the schema does with it. These are the places where it cannot, and what happens 
   loosely, so `limit` can be lost there with no error. That union stays Effect's own, because only
   Effect's union can leave the key out for a `None`. Use the built-in outer codec, or a codec that
   writes a value, such as `OptionFromNullOr`, in that union
-  ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)).
+  ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)).
 - Beside a field whose strict write fails, a `None` in an optional field that holds a union with
   such a codec is refused with `Expected a valid value` where Effect leaves the key out, because the
-  loose writer tries the union's members as whole values. Without the failing field it is left out
-  ([#415](https://github.com/viell-dev/slop-effect-schema-http/issues/415)).
+  loose writer tries the union's members as whole values. Without the failing field it is left out.
+  The same holds inside a codec followed only through its decoded payload where the codec is a union
+  member through `Schema.suspend`, which the writer does not resolve to find out that it can leave
+  its key out ([#415](https://github.com/viell-dev/slop-effect-schema-http/issues/415)).
 - A Void on an Option codec's wire side, first in a union or alone, takes the codec's encoded
   payload given in its place, through a built-in or a hand-written codec. With
   `Wide = Struct({ owner: String, limit: String })`, `{ held: { owner, limit } }` under

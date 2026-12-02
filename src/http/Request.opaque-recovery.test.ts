@@ -3385,7 +3385,7 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
     s: { a: "a" },
   } as never;
 
-  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/416
   it.effect(
     "currently loses what the read kept through a codec that can leave its key out beside a scalar inside such a codec",
     () =>
@@ -3399,7 +3399,7 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
       }),
   );
 
-  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/416
   it.effect.fails(
     "keeps or refuses what the read kept through a codec that can leave its key out beside a scalar inside such a codec",
     () =>

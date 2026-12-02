@@ -377,14 +377,22 @@
   so every encoder there runs as often as in 0.20.1 where Effect's own write kept the whole value; a
   later member that states every key is tried only after an earlier member's write left one out. A
   codec that can leave its key out, in a union with a scalar inside such a codec, still loses
-  `limit` there, as in 0.20.1. A codec whose own encoder refuses what the read kept, such as an
-  effectful one that refuses a `Some` holding `limit: "l"`, sent the value without `limit` in
-  0.20.1, even with no failing field beside it. It now fails naming the field, as
-  `["inner"]["value"]["limit"]` for `Struct({ inner: codec })`, so such a request now fails with a
-  `SchemaError`. Given that codec's encoded payload, the request was refused naming `limit`; it is
-  now refused with the encoder's own message, or with `Expected Option` where the codec is the whole
-  value ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). A payload member
-  that cannot write the value at all still loses `limit` through such a codec, as before
+  `limit` there, as in 0.20.1
+  ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)). Such a union is left to
+  Effect so that a `None` can leave the key out, but the writer does not resolve a `Schema.suspend`
+  member to find out whether it can: through a suspended one, in an optional union field inside a
+  codec with an effectful encoder, a `None` sent without the key in 0.20.1 beside a field whose
+  strict write fails, and is now refused with `Expected a valid value`, as a union the writer
+  already followed refuses it
+  ([#415](https://github.com/viell-dev/slop-effect-schema-http/issues/415)). A codec whose own
+  encoder refuses what the read kept, such as an effectful one that refuses a `Some` holding
+  `limit: "l"`, sent the value without `limit` in 0.20.1, even with no failing field beside it. It
+  now fails naming the field, as `["inner"]["value"]["limit"]` for `Struct({ inner: codec })`, so
+  such a request now fails with a `SchemaError`. Given that codec's encoded payload, the request was
+  refused naming `limit`; it is now refused with the encoder's own message, or with
+  `Expected Option` where the codec is the whole value
+  ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). A payload member that
+  cannot write the value at all still loses `limit` through such a codec, as before
   ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)).
 
 ## 0.20.1 — 2026-11-28
