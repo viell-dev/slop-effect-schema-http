@@ -840,7 +840,8 @@ const groupFields = (group: "header" | "query", output: unknown) => {
  * lines in its order and spelling. A raw header from {@link setHeader} or {@link appendHeader}
  * cannot sit beside it: a request with both fails with {@link InvalidRequest} before anything is
  * read. One schema states the group, so a second header schema fails the same way until
- * {@link unbind} removes the first. To share headers across requests, compose the schemas with
+ * {@link unbind} removes the first. The input type shows only the second schema, so such a call
+ * compiles and is refused when it is prepared. To share headers across requests, compose the schemas with
  * Effect, as in `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the
  * result.
  *
@@ -898,8 +899,9 @@ export const headers = <
  * schema encodes to `UrlEncoding.QueryInput`: a record or a list of field pairs. A raw query field,
  * including one written in the constructor, cannot sit beside it: a request with both fails with
  * {@link InvalidRequest} before anything is read. One schema states the group, so a second query
- * schema fails the same way: compose the fields into one schema, or adjust a definition where it is
- * used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
+ * schema fails the same way. The input type shows only the second schema, so such a call compiles
+ * and is refused when it is prepared. Compose the fields into one schema, or adjust a definition
+ * where it is used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
  * values.
  *
  * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct. A
