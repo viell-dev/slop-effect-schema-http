@@ -142,7 +142,12 @@ describe("writer protection for open schemas", () => {
       // JSON.stringify writes no text for these, so the body is empty, as the limits page says.
       for (const v of [() => 1, Symbol("v")]) {
         yield* writesAsEffect(Schema.Any, v);
-        expect(textOf(yield* Body.jsonSchema(Schema.Any).encode(v))).toBe("");
+        const body = yield* Body.jsonSchema(Schema.Any).encode(v);
+        expect(body).toMatchObject({
+          _tag: "Uint8Array",
+          contentType: "application/json",
+          body: { length: 0 },
+        });
       }
     }),
   );
@@ -176,7 +181,17 @@ describe("writer protection for open schemas", () => {
             unknown
           >,
         );
+        // Effect's link dies here; compare how the run ended as well as what ended it.
         expect(Exit.isFailure(expected)).toBe(true);
+        expect(Exit.isFailure(actual)).toBe(true);
+        if (Exit.isFailure(expected) && Exit.isFailure(actual))
+          expect([
+            Cause.hasDies(actual.cause),
+            Cause.hasFails(actual.cause),
+          ]).toEqual([
+            Cause.hasDies(expected.cause),
+            Cause.hasFails(expected.cause),
+          ]);
         expect(outcome(actual)).toEqual(outcome(expected));
       }
     }),

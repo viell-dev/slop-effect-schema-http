@@ -741,16 +741,106 @@ describe("a value is found where Effect finds a struct's field", () => {
   const withDefault = Schema.String.pipe(
     Schema.withConstructorDefault(Effect.succeed("default")),
   );
+  const template = (name: string, schema: Schema.Top) =>
+    Request.get("").pipe(
+      Request.path`/x/${Request.pathValue(name, schema as never)}`,
+    ) as Request.Request<unknown, unknown, never>;
+
+  it.effect("keeps a path getter's defect, as Effect does", () =>
+    Effect.gen(function* () {
+      const sentinel = new Error("getter");
+      const path = () => ({
+        get id(): number {
+          throw sentinel;
+        },
+      });
+      const plain = yield* Effect.exit(
+        plainWrites(
+          Schema.Struct({ id: Schema.FiniteFromString }) as Schema.Codec<
+            unknown,
+            unknown
+          >,
+          path(),
+        ),
+      );
+      const actual = yield* Effect.exit(
+        urlOf(template("id", Schema.FiniteFromString), { path: path() }),
+      );
+      for (const exit of [plain, actual]) {
+        expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
+        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(sentinel);
+      }
+    }),
+  );
+
+  // A path Effect does not read as an object is refused as Effect refuses it, not read as empty.
+  for (const [name, path] of [
+    ["an array with the field", Object.assign([], { id: "7" })],
+    ["null", null],
+    ["text", "7"],
+  ] as const)
+    it.effect(`refuses ${name} as a path, as Effect does`, () =>
+      Effect.gen(function* () {
+        const contract = Schema.Struct({ id: withDefault });
+        const plain = yield* Effect.flip(
+          Schema.decodeUnknownEffect(contract)(path, strict),
+        );
+        const error = yield* Effect.flip(
+          urlOf(template("id", withDefault), { path }),
+        );
+        expect(error).toBeInstanceOf(Schema.SchemaError);
+        expect((error as Schema.SchemaError).message).toContain(plain.message);
+      }),
+    );
+
+  it.effect("reads a getter once for a name the template repeats", () =>
+    Effect.gen(function* () {
+      let reads = 0;
+      const url = yield* urlOf(
+        Request.get("").pipe(
+          Request.path`/x/${Request.pathValue("id", Schema.FiniteFromString)}/${Request.pathValue("id", Schema.FiniteFromString)}`,
+        ) as Request.Request<unknown, unknown, never>,
+        {
+          path: {
+            get id() {
+              reads += 1;
+              return reads;
+            },
+          },
+        },
+      );
+      expect(url).toBe("/x/1/1");
+      expect(reads).toBe(1);
+    }),
+  );
+
+  // Effect 4.0.7 finds a field named after an Object.prototype member through the prototype, and
+  // later versions need it to be the object's own. Either way the value's schema sees what plain
+  // Effect sees in the path, not what an ordinary object would inherit.
+  it.effect("reads a name on Object.prototype as Effect reads the path", () =>
+    Effect.gen(function* () {
+      const path = Object.create(null) as object;
+      const written = (yield* plainWrites(
+        Schema.Struct({ toString: withDefault }) as Schema.Codec<
+          unknown,
+          unknown
+        >,
+        path,
+      )) as { readonly toString: string };
+      const url = yield* urlOf(template("toString", withDefault), { path });
+      expect(url).toBe(`/x/${written.toString}`);
+    }),
+  );
   it.effect("reads a query group the input inherits", () =>
     Effect.gen(function* () {
       const Filter = Schema.Struct({ k: withDefault });
       const input = Object.create({ query: { k: "provided" } });
       expect(
         yield* plainWrites(
-          Filter as Schema.Codec<unknown, unknown>,
-          input.query,
+          Schema.Struct({ query: Filter }) as Schema.Codec<unknown, unknown>,
+          input,
         ),
-      ).toEqual({ k: "provided" });
+      ).toEqual({ query: { k: "provided" } });
       const url = yield* urlOf(
         Request.get("/x").pipe(Request.query(Filter)),
         input,
@@ -765,10 +855,10 @@ describe("a value is found where Effect finds a struct's field", () => {
       const input = Object.create({ headers: { "x-tenant": "provided" } });
       expect(
         yield* plainWrites(
-          Tenant as Schema.Codec<unknown, unknown>,
-          input.headers,
+          Schema.Struct({ headers: Tenant }) as Schema.Codec<unknown, unknown>,
+          input,
         ),
-      ).toEqual({ "x-tenant": "provided" });
+      ).toEqual({ headers: { "x-tenant": "provided" } });
       const compiled = yield* compile(
         Request.get("/x").pipe(Request.headers(Tenant)),
         input,
