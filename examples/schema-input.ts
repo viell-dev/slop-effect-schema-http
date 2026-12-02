@@ -59,7 +59,7 @@ const outcome = async (
 };
 const loose = <A, E>(effect: Effect.Effect<A, E>) =>
   effect.pipe(Effect.provideService(Request.ParseOptions, lenient));
-// Takes any value, even one TypeScript refuses; a cast stands for one from elsewhere.
+// Takes any object, even one TypeScript refuses; a cast stands for one from elsewhere.
 const page = (body: object) => Request.compile(sendPage, { body } as never);
 
 assert.equal(
