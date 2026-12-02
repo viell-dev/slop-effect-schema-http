@@ -13,8 +13,11 @@ const Page = Schema.Struct({
   ),
 }).pipe(Schema.encodeKeys({ limit: "page_size" }));
 
+// Effect's excess-property check skips non-enumerable own properties, by design since
+// https://github.com/Effect-TS/effect/pull/8423, so the constructor never sees this alias and its
+// default fills the field. The request sends what Effect writes.
 it.live(
-  "[EXT-78a] currently a non-enumerable wire alias can lose to a constructor default",
+  "[EXT-78a] a non-enumerable wire alias is left to the constructor default, as Effect reads it",
   () =>
     Effect.gen(function* () {
       const backend = yield* lane.backend("echo", undefined, {
@@ -66,6 +69,7 @@ it.live(
     }),
 );
 
+// Reported upstream as https://github.com/Effect-TS/effect/issues/11348.
 it.live(
   "[EXT-78b] currently an Effect class can construct an instance that strict encoding rejects",
   () =>
@@ -164,6 +168,7 @@ it.live(
     }),
 );
 
+// Reported upstream as https://github.com/Effect-TS/effect/issues/11343.
 it.live(
   "[EXT-78d] currently Effect reports a wire alias validation error at the decoded key",
   () =>
