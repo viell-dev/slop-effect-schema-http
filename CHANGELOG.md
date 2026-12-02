@@ -39,6 +39,11 @@ breaking change with a checked migration.
   with `Body.encodeSchema` still does. A `bigint` fails with Effect's `HttpBodyError`, its `cause`
   holding the `TypeError`. Below `Schema.ObjectKeyword` or a string-keyed record, a built-in such as
   a `Map` or a `Date` is written as `{}`, where 0.20.1 refused it.
+- **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
+  own links. A field that is neither text nor a file, such as a number, a boolean, `null` or a
+  `Redacted`, is left out with no error, as Effect writes it. 0.20.1 refused it with an
+  `HttpBodyError` naming the field. Encode such fields to text with `Schema.toCodecStringTree`. The
+  direct `Body.formData` and `Body.urlEncoded` encoders keep their checks.
 - Document the Effect behaviour the library does not correct in
   [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct),
   each case with its issue, and report the ones that look like defects in Effect:

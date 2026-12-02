@@ -215,13 +215,14 @@ decoding error. Choose `Body.jsonSchema` to validate the application shape, or `
 response with no useful body.
 
 Use `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` when a schema supplies the
-form entries. The form writer accepts text, files and blobs, including repeated values and nested
-fields using bracket paths. An empty list or plain object writes no entries. If a value cannot
-supply a form entry, it refuses with `HttpBodyError` naming the field. For example, a number needs a
-schema that encodes it to text, and a `Redacted` value one that reveals its text. A prepared
-`FormData` can go directly to `Body.formData`, including one from another realm or implementation,
-such as the `undici` package used with its own `fetch`. Anything that is not a form fails with
-`HttpBodyError`.
+form entries. Effect's form link writes text, files and blobs, including repeated values and nested
+fields using bracket paths, and an empty list or plain object writes no entries. It leaves out a
+field that is neither text nor a file, such as a number, a boolean, `null` or a `Redacted`, with no
+error. Encode such fields to text in the schema, as
+`Schema.fromFormData(Schema.toCodecStringTree(fields))` does; `Schema.fromURLSearchParams` works the
+same way. A prepared `FormData` can go directly to `Body.formData`, including one from another realm
+or implementation, such as the `undici` package used with its own `fetch`. Anything that is not a
+form fails with `HttpBodyError`.
 
 A schema supplies a URL-encoded form the same way, through `Body.encodeSchema`:
 
