@@ -2611,6 +2611,13 @@ interface SomePayload {
    * the same keys reuses them, and go from the first position where a value or key differs.
    */
   readonly levels: Array<SomeLevel>;
+  /**
+   * How many of {@link SomePayload.levels} hold for the comparison's current position: those found
+   * for the very values and keys from the payload down to it. {@link within} extends it by one as it
+   * enters a position where the level kept there holds, and cuts it back as it leaves, so a lookup
+   * finds what holds without walking from the payload again.
+   */
+  held: number;
 }
 
 /** The schemas at one position in a `Some`'s payload, and the caller's value and key they hold for. */
@@ -2734,7 +2741,8 @@ const lostHiddenContent = (
 
 /**
  * Descend one position, keeping the shared path stack balanced, and in a `Some`'s payload the stack
- * of the caller's values along it.
+ * of the caller's values along it and how far the levels kept for them hold
+ * ({@link SomePayload.held}).
  */
 const within = (
   check: RebuildCheck,
@@ -2748,9 +2756,18 @@ const within = (
   const some = found.some;
   if (some === undefined) check(supplied, result, path, found);
   else {
-    some.values.push(supplied);
+    const level = some.values.push(supplied) - 1;
+    const kept = some.levels[level];
+    if (
+      some.held === level &&
+      kept !== undefined &&
+      kept.value === supplied &&
+      kept.key === key
+    )
+      some.held++;
     check(supplied, result, path, found);
     some.values.pop();
+    if (some.held > level) some.held = level;
   }
   path.pop();
 };
@@ -2772,15 +2789,8 @@ const sidesInSome = (
   path: ReadonlyArray<PropertyKey>,
 ): ReadonlyArray<Ast> => {
   const { values, levels } = some;
-  const kept = Math.min(levels.length, values.length);
-  let same = 0;
-  while (
-    same < kept &&
-    levels[same]!.value === values[same] &&
-    levels[same]!.key === path[some.depth + same - 1]
-  )
-    same++;
-  if (same < kept) levels.length = same;
+  if (some.held < Math.min(levels.length, values.length))
+    levels.length = some.held;
   for (let level = levels.length; level < values.length; level++) {
     const key = path[some.depth + level - 1]!;
     const types =
@@ -2789,6 +2799,7 @@ const sidesInSome = (
     for (const type of distinct(types)) collect(type, values[level], into);
     levels.push({ value: values[level], key, sides: distinct(into.sides) });
   }
+  some.held = values.length;
   return levels[values.length - 1]?.sides ?? [];
 };
 
@@ -3355,6 +3366,7 @@ function rebuildCheck(
             depth: path.length + 1,
             values: [],
             levels: [],
+            held: 0,
           };
           within(payload, some.value, result.value, path, "value", found);
           found.some = outer;
