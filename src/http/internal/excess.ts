@@ -1685,6 +1685,18 @@ const unwrapsOption = (ast: Ast): boolean =>
   optionSource(ast, true) !== undefined;
 
 /**
+ * The payload schema an Option codec unwraps its `Some` into with Effect's own getters, as its
+ * built-in codecs do, found on the wire side; undefined for any other codec, whose links can write
+ * anything.
+ */
+export const unwrappedPayloadSource = (
+  ast: SchemaAST.Declaration,
+): Ast | undefined =>
+  readsOptionPayload(ast) && ast.typeParameters.length === 1
+    ? optionSource(ast, true)
+    : undefined;
+
+/**
  * Whether a frame is one only because a codec without a source, such as a hand-written one, may
  * omit its key there: a key rename that {@link isOptionFrame} takes and that would not be a frame
  * if only codecs {@link unwrapsOption} could omit their keys. Call it only on a frame: any other

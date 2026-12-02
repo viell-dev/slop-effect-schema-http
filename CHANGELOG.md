@@ -293,11 +293,12 @@
   still refuses `{ n, inner: Some({ owner, limit }), b }`, as on 0.20.1, and now sends it with
   `inner: None`. So does a member whose encoding link, or a field's, leads to a schema that could
   take such a `Some`, whatever the value holds, since the link's transformation can build it: as
-  `Struct({ n, inner: Any }).pipe(encodeTo(Struct({ n, inner: codec }), passthrough()))` does, or a
-  link that makes the `Some`. Below a parent, where the reading takes `narrow` first, for a value
-  given under a wire name, and under `oneOf` where the member that holds the value first fails its
-  strict write in a union below it, as in a recursive union whose list comes before such a step, the
-  step still refuses, as the input reference's limits describe.
+  `Struct({ n, inner: Any }).pipe(encodeTo(Struct({ n, inner: codec }), passthrough()))` does, a
+  link that makes the `Some`, or a hand-written codec's own link, which can make one from text or
+  from a `None`. Below a parent, where the reading takes `narrow` first, for a value given under a
+  wire name, and under `oneOf` where the member that holds the value first fails its strict write in
+  a union below it, as in a recursive union whose list comes before such a step, the step still
+  refuses, as the input reference's limits describe.
   `Request.query(Union([Struct({ a: keyed }), other]))` given `{ a: { foo: 1 } }` refused with a
   `SchemaError`; the query writer now refuses its nested object with `InvalidRequest`.
 - **Breaking:** such a union now writes the value through the member that holds it in three places
