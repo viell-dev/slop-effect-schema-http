@@ -308,7 +308,7 @@ const createNote = Request.post("/notes").pipe(
   Request.body(Body.jsonSchema(Note)),
 );
 
-// A struct reads an object by its own fields, and a Date has none: {}.
+// A struct reads an object by its fields, and a Date has none the struct states: {}.
 const fromDate = Request.compile(createNote, { body: new Date(0) as never });
 
 // A prepared form under a schema whose application form takes any object is

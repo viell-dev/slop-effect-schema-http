@@ -217,15 +217,17 @@ report.
   `readonly kind = "ticket"`, is refused whenever it is encoded, even an instance the class built
   itself ([Effect#11348](https://github.com/Effect-TS/effect/issues/11348)). Make such a value a
   getter or a method.
-- **A struct reads an object only by its own fields.** A `Date`, `Map`, `FormData`, `Response`,
-  `Error` or other built-in given where a struct, a `Schema.Class` or a record reads it is sent as
-  the fields the schema states. That is `{}`, an empty query or an empty form when they are all
-  optional, or the constructor's defaults, such as a `TaggedStruct`'s tag. A `URLSearchParams`,
-  `Headers` or `Map` given as a whole query or header group sends no fields, with no error. A native
-  `Option` is read the same way: a `None` has no own fields, so where the wire side reads a struct
-  whose fields are all optional it is sent as `{}`, even under the strict default, while the strict
-  default refuses a `Some`, whose `value` the struct does not state. The strict default refuses a
-  built-in only when it has own fields the schema does not state
+- **A struct reads an object only by its fields.** Effect reads each field the schema states as a
+  property, own or inherited, and the strict default checks only enumerable own keys. A `Date`,
+  `Map`, `FormData`, `Response`, `Error` or other built-in keeps its content outside such fields, so
+  where a struct, a `Schema.Class` or a record reads it, it is sent as the fields the schema states.
+  That is `{}`, an empty query or an empty form when they are all optional, or the constructor's
+  defaults, such as a `TaggedStruct`'s tag. A `URLSearchParams`, `Headers` or `Map` given as a whole
+  query or header group sends no fields, with no error. A native `Option` is read the same way: a
+  `None` has no own fields, so where the wire side reads a struct whose fields are all optional it
+  is sent as `{}`, even under the strict default, while the strict default refuses a `Some`, whose
+  `value` the struct does not state. The strict default refuses a built-in only when it has own
+  fields the schema does not state
   ([#330](https://github.com/viell-dev/slop-effect-schema-http/issues/330),
   [#337](https://github.com/viell-dev/slop-effect-schema-http/issues/337),
   [#360](https://github.com/viell-dev/slop-effect-schema-http/issues/360),
@@ -239,7 +241,9 @@ report.
 - **A form link leaves out a field that is neither text nor a file.** Under `Schema.fromFormData` or
   `Schema.fromURLSearchParams`, a number, a boolean, `null` or a `Redacted` field is sent as no
   entry, with no error; Effect documents its bracket-path flattener as lossy. Encode such fields to
-  text first, as `Schema.toCodecStringTree` does.
+  text first, as `Schema.toCodecStringTree` does. A cyclic value makes the encoding die with a
+  `RangeError`, a defect rather than a failure
+  ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)).
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
   such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)).
@@ -257,9 +261,10 @@ report.
   ([#388](https://github.com/viell-dev/slop-effect-schema-http/issues/388)).
 - **`Body.jsonSchema` writes what `JSON.stringify` writes** where the JSON codec hands a value on,
   as `Schema.Any` and the keys `Schema.Struct({})` keeps do: `NaN` becomes `null`, a `Map` becomes
-  `{}`, a function is left out, and a `bigint` fails with `HttpBodyError`. `Schema.Unknown` and its
-  records refuse such values with `Expected JSON value`. Use `Body.json` with `Body.encodeSchema`
-  for the checks `Body.json` makes.
+  `{}`, a function is left out, and a `bigint` fails with `HttpBodyError`. A function or a symbol
+  given as the whole value leaves the body empty, still marked `application/json`. `Schema.Unknown`
+  and its records refuse such values with `Expected JSON value`. Use `Body.json` with
+  `Body.encodeSchema` for the checks `Body.json` makes.
 - **One property declared as both `1` and `"1"`** is accepted by `Schema.StructWithRest`, though
   both name one JavaScript property. The declaration that comes last decides how the value is read,
   and no value encodes ([Effect#11346](https://github.com/Effect-TS/effect/issues/11346)). Declare
