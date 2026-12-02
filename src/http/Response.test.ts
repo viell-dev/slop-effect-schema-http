@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Context, Effect, flow, identity, Option, Schema } from "effect";
-import { HttpClientError } from "effect/http";
+import { Cookies, HttpClientError } from "effect/http";
 import { empty, json, probeBody, response, text } from "../../test/support.js";
 import * as Body from "./Body.js";
 import * as Response from "./Response.js";
@@ -23,8 +23,13 @@ describe("Response.metadata", () => {
     );
     expect(metadata.status).toBe(201);
     expect(metadata.headers["x-request-id"]).toBe("r1");
-    expect(metadata.cookies.cookies["session"]?.value).toBe("abc");
-    expect(metadata.cookies.cookies["csrf"]?.value).toBe("xyz");
+    // Read by name: Effect 4.2 holds the cookies in a list, where 4.0 and 4.1 keyed them by name.
+    expect(Cookies.getValue(metadata.cookies, "session")).toStrictEqual(
+      Option.some("abc"),
+    );
+    expect(Cookies.getValue(metadata.cookies, "csrf")).toStrictEqual(
+      Option.some("xyz"),
+    );
     expect(metadata.headerLines).toStrictEqual(Option.none());
   });
 
