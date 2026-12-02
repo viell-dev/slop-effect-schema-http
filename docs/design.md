@@ -191,15 +191,14 @@ engine and its stack. Node 24 on Windows stops at about 4,700 levels, while Node
 over a million. Refusals and engine failures are `HttpBodyError` with the position. Exceptions from
 getters, proxies and `toJSON` remain defects.
 
-The Effect form schema links are checked where they flatten the encoded tree into form entries. The
-same pass validates leaves and writes the entries with Effect's bracket paths and repeated names. An
-empty list or plain object writes no entries, as in Effect. A value the links would skip, including
-an object of another kind with no own fields such as a `Redacted` value, is refused with
-`HttpBodyError` naming its field, as the direct `Body.formData` and `Body.urlEncoded` encoders do. A
-prepared form that an open form schema keeps retains its entries. A prepared `FormData` is
-recognized by its tag and `append` method, so one from another realm or implementation is sent as it
-is. Prepared forms carry the values already chosen by their creator, so an earlier custom conversion
-controls what those values are.
+`Schema.fromFormData` and `Schema.fromURLSearchParams` are Effect's links, and they write the
+entries as Effect does, with its bracket paths and repeated names. A leaf they skip, such as a
+number or a `Redacted` value, is left out, as in Effect. The direct `Body.formData` and
+`Body.urlEncoded` encoders keep their own checks and refuse a value they cannot write with
+`HttpBodyError` naming its field. A prepared form that an open form schema keeps retains its
+entries. A prepared `FormData` is recognized by its tag and `append` method, so one from another
+realm or implementation is sent as it is. Prepared forms carry the values already chosen by their
+creator, so an earlier custom conversion controls what those values are.
 
 `Body.urlEncoded` writes `UrlParams` pairs and reads anything else as Effect's `UrlParams.fromInput`
 does, which is what 0.18.0 sent: records with bracket names for nested records, lists as repeated

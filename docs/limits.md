@@ -219,6 +219,10 @@ report.
   prepared `FormData` given to `Schema.fromFormData(Schema.Struct({}))` is therefore read as the
   application form and written again from its own fields, which it does not have. Pass plain data to
   such a schema, or a prepared form to `Body.formData` directly.
+- **A form link leaves out a field that is neither text nor a file.** Under `Schema.fromFormData` or
+  `Schema.fromURLSearchParams`, a number, a boolean, `null` or a `Redacted` field is sent as no
+  entry, with no error; Effect documents its bracket-path flattener as lossy. Encode such fields to
+  text first, as `Schema.toCodecStringTree` does.
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
   such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)).
