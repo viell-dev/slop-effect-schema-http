@@ -670,17 +670,20 @@ const noting = (
 
 /**
  * A union that tries its members as Effect's union does, but keeps the whole value where a member
- * can.
+ * can, and refuses it where only a member that drops part of it can write it.
  *
  * @remarks
  * The members are pre-selected and ordered as Effect selects them, and each is tried at most once,
- * with the write's own options, in that order, as Effect tries them. A member that states every key
- * the value holds writes it as soon as it succeeds, which is Effect's own result where its first
- * success is such a member. Where an earlier member's write would leave a key out, it is kept aside
- * and only the members after it that state every key are tried; the first of those that writes
- * replaces it, or else it stands, as Effect's own write. A one-of union is tried exactly as Effect
- * tries it. Nothing is tried twice, so no member's steps run more often than Effect runs them where
- * its write keeps the whole value. The union's checks, encoding and context stay with it.
+ * with the write's own options, in that order, as Effect tries them. A member that provably states
+ * every key the value holds ({@link provesEveryKey}, decided from the schemas alone, so that no
+ * schema callback runs to answer it) writes it as soon as it succeeds, which is Effect's own result
+ * where its first success is such a member. Where an earlier member's write would leave a key out,
+ * only the members after it that provably state every key are tried, and the first that writes
+ * replaces it. Where no member that states every key could write the value, before that write or
+ * after it, the union fails with their failures rather than write the value without the key. So a
+ * member Effect would not try runs only where its attempt changes the result, to the whole value or
+ * to a refusal; where no member states every key, Effect's own write stands. A one-of union is tried
+ * exactly as Effect tries it. The union's checks, encoding and context stay with it.
  */
 const preferring = (
   original: SchemaAST.Union,
@@ -725,23 +728,31 @@ const preferring = (
       const successes: Array<SchemaAST.AST> = [];
       /** The first write, kept aside where it leaves a key out. */
       let aside: { readonly output: unknown } | undefined;
+      /** The failures of the members that state every key the value holds. */
+      const keeping: Array<SchemaIssue.Issue> = [];
       const holds = (index: number) =>
-        statesEveryKey(original.types[index]!, input);
+        provesEveryKey(original.types[index]!, input);
       const attempt = (
         position: number,
       ): Effect.Effect<unknown, SchemaIssue.Issue> => {
         if (position === order.length)
-          return aside === undefined
-            ? Effect.fail(
-                new SchemaIssue.AnyOf(asParsed, issues, input, options),
-              )
-            : Effect.succeed(aside.output);
+          return aside !== undefined && keeping.length === 0
+            ? Effect.succeed(aside.output)
+            : Effect.fail(
+                new SchemaIssue.AnyOf(
+                  asParsed,
+                  aside === undefined ? issues : keeping,
+                  input,
+                  options,
+                ),
+              );
         const index = order[position]!;
         if (!oneOf && aside !== undefined && !holds(index))
           return attempt(position + 1);
         return Effect.matchEffect(encoders[index]!()(input, options), {
           onFailure: (issue) => {
             issues.push(issue);
+            if (!oneOf && holds(index)) keeping.push(issue);
             return attempt(position + 1);
           },
           onSuccess: (output) => {
@@ -803,11 +814,11 @@ function mapSame<A>(
  *
  * Effect parses a `Some`'s payload against the codec's decoded payload before the codec's encoder
  * runs, so a union there would take its first fit and hand the encoder only part of what the read
- * kept. That side runs no encoder, so its unions note their members there. On a wire side the
- * writer did not reach before, inside a codec it follows only through its decoded payload or in a
- * union of such codecs and scalars, a union is tried as Effect tries it, each member at most once
- * ({@link preferring}), so no encoder there runs more often than Effect runs it where its write
- * keeps the whole value. `contract`, the schema `root` was made from, if any, finds a codec nested
+ * kept. A codec whose payload is found on the wire is followed as before, its unions noting their
+ * members. On both sides of a codec the writer follows only through its decoded payload, and in a
+ * union of such codecs and scalars on a wire side, which Effect wrote alone before, a union is
+ * tried as Effect tries it, each member at most once ({@link preferring}), so no encoder or check
+ * there runs more often than Effect runs it where its write keeps the whole value. `contract`, the schema `root` was made from, if any, finds a codec nested
  * in a decoded payload below a suspension the JSON codec rebuilt.
  */
 export const recordingWriter = (
@@ -862,10 +873,10 @@ export const recordingWriter = (
     const { inPayload, within, prefer = false } = walk;
     if (!prefer && inPayload && source._tag === "Union") {
       // A synthetic strict attempt would change which member Effect writes inside a tagged
-      // Option. On a decoded side, which runs no encoder, an Option the writer follows into its
-      // payload is not opaque. On a wire side only one whose payload is found there is, as
-      // before; a union of the others and scalars is tried as Effect tries it, so their encoders
-      // run no more often than Effect runs them.
+      // Option. On a codec's decoded payload walked from its wire source, which runs no encoder,
+      // an Option the writer follows into its payload is not opaque. On a wire side only one whose
+      // payload is found there is, as before; a union of the others and scalars is tried as
+      // Effect tries it, so their encoders run no more often than Effect runs them.
       const wire = within === undefined && source === ast;
       if (
         choosesOpaqueOption(
@@ -1043,14 +1054,16 @@ export const recordingWriter = (
       ? visit
       : undefined;
   };
-  // One walk serves every decoded payload: it runs no encoder, and a decoded node reads the same
-  // under any codec. Its codecs are found in the contract the schema was made from, where a
-  // suspension's decoded side is Schema.toType of the suspension itself, and in the schema.
+  // One walk serves every decoded payload the writer reaches only through that side: a decoded node
+  // reads the same under any codec, and its unions are tried as Effect tries them. Its codecs are
+  // found in the contract the schema was made from, where a suspension's decoded side is
+  // Schema.toType of the suspension itself, and in the schema.
   let decoded: Visit | undefined;
   const visitDecoded = () =>
     (decoded ??= walker({
       inPayload: true,
       within: decodedCodecs(contract === root ? [root] : [contract, root]),
+      prefer: true,
     }));
   const visitPayload = walker({ inPayload: true });
   const visitWire = walker({ inPayload: true, prefer: true });
@@ -1209,7 +1222,7 @@ const statesKeys = (
  * schema at that place, in any union around it, reads the `Some` another way
  * ([#312](https://github.com/viell-dev/slop-effect-schema-http/issues/312)), and never where the
  * codec has no source
- * ([#378](https://github.com/viell-dev/slop-effect-schema-http/issues/378)). Elsewhere, Effect
+ * ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)). Elsewhere, Effect
  * reads the decoded payload as it writes it and takes its first member that fits, so a field that
  * member does not state is sent nowhere and nothing reports it. A union cannot tell which of these
  * holds at a place, so any such `Some` counts.
@@ -1359,6 +1372,72 @@ const partsOf = (ast: SchemaAST.AST): ReadonlyArray<SchemaAST.AST> => {
 /** Whether a schema states every key a value holds, at each place whose structure it shows. */
 const statesEveryKey = (ast: SchemaAST.AST, value: unknown): boolean =>
   statesKeys(ast, value, undefined, false);
+
+/**
+ * Whether an index signature's parameter takes a key, where that can be told without running a
+ * check a schema's author wrote: true or false, or undefined where only such a check could say.
+ */
+const takesWithoutChecks = (
+  parameter: SchemaAST.AST,
+  key: PropertyKey,
+): boolean | undefined => {
+  if (parameter._tag === "Union") {
+    const answers = parameter.types.map((type) =>
+      takesWithoutChecks(type, key),
+    );
+    return answers.includes(true)
+      ? true
+      : answers.includes(undefined)
+        ? undefined
+        : false;
+  }
+  const checked =
+    parameter.checks !== undefined ||
+    (parameter._tag === "TemplateLiteral" &&
+      parameter.parts.some((part) => part.checks !== undefined));
+  return checked ? undefined : takes(parameter, key);
+};
+
+/**
+ * Whether a schema states every key a value holds, at each place whose structure it shows, decided
+ * from the schemas alone: a record key that only its check could accept counts as not stated, so
+ * no check runs to answer it, as {@link statesEveryKey} would run one.
+ */
+const provesEveryKey = (ast: SchemaAST.AST, value: unknown): boolean => {
+  if (!isKeyed(value)) return true;
+  if (ast._tag === "Suspend") return provesEveryKey(ast.thunk(), value);
+  if (ast._tag === "Union")
+    return ast.types.some((member) => provesEveryKey(member, value));
+  if (stageRefuses(ast, Array.isArray(value) ? "array" : "record"))
+    return false;
+  if (ast._tag === "Objects")
+    return Reflect.ownKeys(value).every((key) => {
+      if (
+        !Object.prototype.propertyIsEnumerable.call(value, key) ||
+        value[key] === undefined
+      )
+        return true;
+      const field = fieldTypesOf(ast).get(key);
+      const types = field === undefined ? [] : [field];
+      for (const { parameter, type } of ast.indexSignatures) {
+        const taken = takesWithoutChecks(parameter, key);
+        if (taken === undefined) return false;
+        if (taken) types.push(type);
+      }
+      if (types.length === 0)
+        return (
+          ast.propertySignatures.length === 0 &&
+          ast.indexSignatures.length === 0
+        );
+      return types.every((type) => provesEveryKey(type, value[key]));
+    });
+  if (ast._tag === "Arrays" && Array.isArray(value))
+    return value.every((item, index) => {
+      const type = itemType(ast, index, value.length);
+      return type === undefined || provesEveryKey(type, item);
+    });
+  return true;
+};
 
 /**
  * Whether a schema would strip a field the caller supplied: a key the value holds that the schema

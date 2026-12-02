@@ -373,13 +373,17 @@
   `Schema.Unknown` or `Schema.Option` field, a codec that writes `undefined`, or a suspension. It
   now keeps `limit`, as `OptionFromNullOr` does, also through a codec nested in that payload below a
   suspension, and where such a codec sits in a union with a scalar inside another `Some`. A union on
-  the wire side the writer reaches only now is tried as Effect tries it, each member at most once,
-  so every encoder there runs as often as in 0.20.1 where Effect's own write kept the whole value; a
-  later member that states every key is tried only after an earlier member's write left one out. A
-  codec that can leave its key out, in a union with a scalar inside such a codec, still loses
-  `limit` there, as in 0.20.1
-  ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)). Such a union is left to
-  Effect so that a `None` can leave the key out, but the writer does not resolve a `Schema.suspend`
+  either side of such a codec, which the writer reaches only now, is tried as Effect tries it, each
+  member at most once, so a one-of union refuses where 0.20.1 refused it, and every encoder and
+  check there runs as often as in 0.20.1 where Effect's own write kept the whole value. A later
+  member that states every key is tried only after an earlier member's write left one out, and where
+  no member that states every key can write the value, the union refuses: through an effectful codec
+  over a payload whose wider member's encoder refuses `limit`, `Some({ owner, limit })` sent only
+  `owner` in 0.20.1 and is now refused, as through `OptionFromNullOr`. A union with a member whose
+  encoded side can leave its key out, such as `OptionFromOptionalKey` beside a scalar or any codec
+  beside `optionalKey(Number)`, stays Effect's own there and still loses `limit` inside such a
+  codec, as in 0.20.1 ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)).
+  That keeps a `None` that leaves the key out, but the writer does not resolve a `Schema.suspend`
   member to find out whether it can: through a suspended one, in an optional union field inside a
   codec with an effectful encoder, a `None` sent without the key in 0.20.1 beside a field whose
   strict write fails, and is now refused with `Expected a valid value`, as a union the writer
@@ -391,9 +395,9 @@
   such a request now fails with a `SchemaError`. Given that codec's encoded payload, the request was
   refused naming `limit`; it is now refused with the encoder's own message, or with
   `Expected Option` where the codec is the whole value
-  ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). A payload member that
-  cannot write the value at all still loses `limit` through such a codec, as before
-  ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)).
+  ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)). Through a codec whose
+  payload is found on the wire, a payload member that cannot write the value at all still loses
+  `limit`, as before ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)).
 
 ## 0.20.1 — 2026-11-28
 

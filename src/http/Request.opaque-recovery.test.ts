@@ -3298,6 +3298,190 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/378
   it.effect(
+    "decides which member states every key without running a record key's check",
+    () =>
+      Effect.gen(function* () {
+        // 0.20.1 and main ran the key's check 32 times for this request and kept `limit`.
+        let calls = 0;
+        let budget = Number.POSITIVE_INFINITY;
+        const Key = Schema.String.check(
+          Schema.makeFilter(() => {
+            calls += 1;
+            return calls <= budget;
+          }),
+        );
+        const schema = Schema.Struct({
+          held: effectful(
+            Schema.Union([Schema.Record(Key, Schema.String), Owner]),
+          ),
+          s: Adds,
+        });
+        for (const limit of [Number.POSITIVE_INFINITY, 32]) {
+          budget = limit;
+          calls = 0;
+          expect(
+            yield* json(schema, {
+              held: Option.some(wide),
+              s: { a: "a" },
+            } as never),
+          ).toEqual({ held: wide, s: { a: "a" } });
+          expect(calls).toBe(32);
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "tries a union in such a codec's payload as Effect does, refusing where only a narrower member writes",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const encoded = <A>(
+          schema: Schema.Codec<A>,
+          encode: (value: A) => Effect.Effect<A, SchemaIssue.Issue>,
+        ) =>
+          schema.pipe(
+            Schema.encodeTo(
+              schema,
+              new SchemaTransformation.Transformation(
+                SchemaGetter.transform<A, A>((value) => value),
+                SchemaGetter.transformEffect<A, A>((value) => {
+                  calls += 1;
+                  return encode(value);
+                }),
+              ),
+            ),
+          );
+        const Failing = encoded(Wide, () =>
+          Effect.fail(
+            new SchemaIssue.InvalidValue({ message: "wide refused" }),
+          ),
+        );
+        const CountedWide = encoded(Wide, Effect.succeed);
+        const CountedOwner = encoded(Owner, Effect.succeed);
+        type Row = readonly [
+          members: readonly [Codec, Codec],
+          mode: "anyOf" | "oneOf",
+          beside: boolean,
+          // The bytes sent, or a fragment of the refusal, and how often the member encoders ran.
+          outcome: { readonly sent: object } | { readonly refused: string },
+          runs: number,
+        ];
+        const rows: ReadonlyArray<Row> = [
+          // As 0.20.1 and main: the decoded union finds two members that take the value.
+          ...(
+            [
+              [Owner, Failing],
+              [Failing, Owner],
+            ] as const
+          ).flatMap((members) =>
+            [false, true].map((beside): Row => [
+              members,
+              "oneOf",
+              beside,
+              { refused: "Expected exactly one member to match" },
+              1,
+            ]),
+          ),
+          // main sent only `owner`: the member that states `limit` cannot write it.
+          [
+            [Owner, Failing],
+            "anyOf",
+            false,
+            { refused: '["held"]["value"]["limit"]' },
+            2,
+          ],
+          [
+            [Owner, Failing],
+            "anyOf",
+            true,
+            { refused: '["held"]["value"]["limit"]' },
+            2,
+          ],
+          [[Failing, Owner], "anyOf", false, { refused: "wide refused" }, 4],
+          [[Failing, Owner], "anyOf", true, { refused: "wide refused" }, 4],
+          // As main, member by member.
+          [
+            [CountedOwner, CountedWide],
+            "oneOf",
+            false,
+            { sent: { held: wide } },
+            1,
+          ],
+          [
+            [CountedOwner, CountedWide],
+            "oneOf",
+            true,
+            { refused: "Expected exactly one member to match" },
+            1,
+          ],
+          [
+            [CountedWide, CountedOwner],
+            "oneOf",
+            false,
+            { sent: { held: wide } },
+            1,
+          ],
+          [
+            [CountedWide, CountedOwner],
+            "oneOf",
+            true,
+            { refused: "Expected exactly one member to match" },
+            1,
+          ],
+          [
+            [CountedOwner, CountedWide],
+            "anyOf",
+            false,
+            { sent: { held: wide } },
+            1,
+          ],
+          [
+            [CountedWide, CountedOwner],
+            "anyOf",
+            false,
+            { sent: { held: wide } },
+            1,
+          ],
+          [
+            [CountedWide, CountedOwner],
+            "anyOf",
+            true,
+            { sent: { held: wide, s: { a: "a" } } },
+            3,
+          ],
+          // main sent only `owner` with four runs; the run that keeps `limit` is the fifth.
+          [
+            [CountedOwner, CountedWide],
+            "anyOf",
+            true,
+            { sent: { held: wide, s: { a: "a" } } },
+            5,
+          ],
+        ];
+        for (const [members, mode, beside, outcome, runs] of rows) {
+          const held = effectful(Schema.Union(members, { mode }));
+          const schema = beside
+            ? Schema.Struct({ held, s: Adds })
+            : Schema.Struct({ held });
+          const value = {
+            held: Option.some(wide),
+            ...(beside && { s: { a: "a" } }),
+          } as never;
+          calls = 0;
+          if ("sent" in outcome)
+            expect(yield* json(schema, value)).toEqual(outcome.sent);
+          else
+            expect((yield* Effect.flip(json(schema, value))).message).toContain(
+              outcome.refused,
+            );
+          expect(calls).toBe(runs);
+        }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
     "keeps what the read kept through a codec nested below a suspension in such a codec's payload",
     () =>
       Effect.gen(function* () {
@@ -3372,14 +3556,21 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
       }),
   );
 
-  /** A codec that can leave its key out, beside a scalar, inside a codec followed only now. */
-  const omittingBesideScalar = (codec: (payload: Codec) => Codec) =>
+  /** A union with a member that can leave its key out, inside a codec followed only now. */
+  const omittingBesideScalar = (members: readonly [Codec, Codec]) =>
     Schema.Struct({
-      outer: effectful(
-        Schema.Struct({ inner: Schema.Union([codec(Filter), Schema.Number]) }),
-      ),
+      outer: effectful(Schema.Struct({ inner: Schema.Union(members) })),
       s: Adds,
     });
+  /**
+   * An Option codec that can leave its key out beside a scalar, and a codec that writes a value
+   * beside an optional scalar: any member whose encoded side can leave its key out.
+   */
+  const omittingUnions: ReadonlyArray<readonly [Codec, Codec]> = [
+    [optionalKey(Filter), Schema.Number],
+    [Schema.OptionFromOptionalKey(Filter), Schema.Number],
+    [Schema.OptionFromNullOr(Filter), Schema.optionalKey(Schema.Number)],
+  ];
   const someInOuter = {
     outer: Option.some({ inner: Option.some(wide) }),
     s: { a: "a" },
@@ -3387,32 +3578,35 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/416
   it.effect(
-    "currently loses what the read kept through a codec that can leave its key out beside a scalar inside such a codec",
+    "currently loses what the read kept through a union with a member that can leave its key out inside such a codec",
     () =>
       Effect.gen(function* () {
         // Effect writes that union, so that a None can leave the key out, and takes the first
         // payload member that fits inside the codec.
-        for (const codec of omittingCodecs)
-          expect(yield* json(omittingBesideScalar(codec), someInOuter)).toEqual(
-            { outer: { inner: owner }, s: { a: "a" } },
-          );
+        for (const members of omittingUnions)
+          expect(
+            yield* json(omittingBesideScalar(members), someInOuter),
+          ).toEqual({ outer: { inner: owner }, s: { a: "a" } });
       }),
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/416
   it.effect.fails(
-    "keeps or refuses what the read kept through a codec that can leave its key out beside a scalar inside such a codec",
+    "keeps or refuses what the read kept through a union with a member that can leave its key out inside such a codec",
     () =>
       Effect.gen(function* () {
-        for (const codec of omittingCodecs)
-          yield* Effect.match(json(omittingBesideScalar(codec), someInOuter), {
-            onSuccess: (body) =>
-              expect(body).toEqual({ outer: { inner: wide }, s: { a: "a" } }),
-            onFailure: (failure) =>
-              expect(failure.message).toContain(
-                '["outer"]["value"]["inner"]["value"]["limit"]',
-              ),
-          });
+        for (const members of omittingUnions)
+          yield* Effect.match(
+            json(omittingBesideScalar(members), someInOuter),
+            {
+              onSuccess: (body) =>
+                expect(body).toEqual({ outer: { inner: wide }, s: { a: "a" } }),
+              onFailure: (failure) =>
+                expect(failure.message).toContain(
+                  '["outer"]["value"]["inner"]["value"]["limit"]',
+                ),
+            },
+          );
       }),
   );
 
@@ -3514,8 +3708,10 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
     "currently loses a stated field whose own member cannot write it through a codec whose write is not compared",
     () =>
       Effect.gen(function* () {
+        // The writer follows these codecs' payloads on the wire, as before, and notes the unions
+        // there; the first that fits writes where the wider member fails.
         for (const payload of unwritableLimit) {
-          for (const codec of [fromNull, effectful, optionalKey])
+          for (const codec of [fromNull, optionalKey])
             expect(
               yield* json(Schema.Struct({ held: codec(payload) }), {
                 held: Option.some(wide),
@@ -3538,7 +3734,7 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
     () =>
       Effect.gen(function* () {
         for (const payload of unwritableLimit)
-          for (const codec of [fromNull, effectful, optionalKey]) {
+          for (const codec of [fromNull, optionalKey]) {
             const failure = yield* Effect.flip(
               json(Schema.Struct({ held: codec(payload) }), {
                 held: Option.some(wide),
@@ -3546,6 +3742,24 @@ describe("a codec whose payload preparation cannot find on the wire keeps or ref
             );
             expect(failure.message).toContain('["held"]["value"]["limit"]');
           }
+      }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/378
+  it.effect(
+    "refuses a stated field whose own member cannot write it through a codec reached through its decoded side",
+    () =>
+      Effect.gen(function* () {
+        // A union on a wire side the writer reaches only now does not take a narrower member's
+        // write where a member that states every key could not write the value.
+        for (const payload of unwritableLimit) {
+          const failure = yield* Effect.flip(
+            json(Schema.Struct({ held: effectful(payload) }), {
+              held: Option.some(wide),
+            } as never),
+          );
+          expect(failure.message).toContain('["held"]["value"]["limit"]');
+        }
       }),
   );
 

@@ -655,14 +655,15 @@ an index-like name such as `"0"`. The writer reaches the payload of any Option c
 this way, whatever its encoder does: a hand-written codec with an effectful encoder or more than one
 transformation, and one over a payload that `Body.jsonSchema` rebuilds, as below. Effect reads the
 `Some`'s payload against the codec's decoded side before the encoder runs, so without this a union
-there took its first fit and the encoder never saw `limit`. On the wire side of such a codec, a
-union is tried as Effect tries it, each member at most once, so its encoders run as often as before
-where Effect's write keeps the whole value, and a later member that states every key is tried only
-after an earlier member's write left one out. Where the encoder or the codec's wire side refuses
-what the read kept, the request is refused instead: given a `Some`, naming the field; given the
-codec's encoded payload, with the encoder's own message, or with `Expected Option` where the wire
-side refuses it or the codec is the whole value
-([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)).
+there took its first fit and the encoder never saw `limit`. On both sides of such a codec, a union
+is tried as Effect tries it, each member at most once, so a one-of union refuses where Effect's does
+and its encoders and checks run as often as before where Effect's write keeps the whole value. A
+later member that states every key is tried only after an earlier member's write left one out, and
+where no member that states every key can write the value, the union refuses rather than send it
+without the key. Where the encoder or the codec's wire side refuses what the read kept, the request
+is refused instead: given a `Some`, naming the field; given the codec's encoded payload, with the
+encoder's own message, or with `Expected Option` where the wire side refuses it or the codec is the
+whole value ([#413](https://github.com/viell-dev/slop-effect-schema-http/issues/413)).
 
 For some codecs that unwrap a `Some`, preparation cannot find the payload schema on the wire: a
 hand-written codec, whatever its encoder writes or leaves out, a built-in one behind middleware or
@@ -863,24 +864,25 @@ the schema does with it. These are the places where it cannot, and what happens 
   `limit`, where Effect's own encoding keeps it under `anyOf`; beside a stray key in an opaque
   sibling it refuses under either form instead. Leave out the unstated key
   ([#341](https://github.com/viell-dev/slop-effect-schema-http/issues/341)).
-- Through an Option codec whose payload preparation cannot find on the wire, such as a hand-written
-  one, a payload union whose wider member cannot write the value, strictly or loosely, takes its
-  narrower member when the value is written loosely, and nothing compares what such a codec wrote.
-  With `Wide` holding a `limit` whose own encoder, or a check on its encoded side, refuses `"l"`,
-  `Some({ owner, limit: "l" })` sends only `owner`, with no failing sibling, where
-  `OptionFromNullOr` and the union with no codec around it refuse naming `limit`. Use the built-in
-  codec, or give a `limit` the member can write
+- Through a hand-written Option codec whose payload is found on the wire, such as one with a single
+  synchronous transformation over a payload the JSON codec leaves as it is, a payload union whose
+  wider member cannot write the value, strictly or loosely, takes its narrower member when the value
+  is written loosely, and nothing compares what such a codec wrote. With `Wide` holding a `limit`
+  whose own encoder, or a check on its encoded side, refuses `"l"`, `Some({ owner, limit: "l" })`
+  sends only `owner`, with no failing sibling, where `OptionFromNullOr` and the union with no codec
+  around it refuse naming `limit`, and so does a codec reached only through its decoded side, such
+  as one with an effectful encoder. Use the built-in codec, or give a `limit` the member can write
   ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)).
 - Inside another `Some`, such a codec over a union with a `Schema.Class` member loses `limit` where
   the caller gives plain data the class member cannot take, and `OptionFromNullOr` refuses. Give the
   class instance, or use the built-in codec
   ([#412](https://github.com/viell-dev/slop-effect-schema-http/issues/412)).
-- An Option codec that can leave its key out, such as `OptionFromOptionalKey`, in a union with a
-  scalar or `null`, inside a codec followed only through its decoded payload, such as one with an
-  effectful encoder, still takes its payload's first member that fits when the value is written
-  loosely, so `limit` can be lost there with no error. That union stays Effect's own, because only
-  Effect's union can leave the key out for a `None`. Use the built-in outer codec, or a codec that
-  writes a value, such as `OptionFromNullOr`, in that union
+- A union with a member whose encoded side can leave its key out, such as `OptionFromOptionalKey`
+  beside a scalar, or `OptionFromNullOr` beside `optionalKey(Number)`, inside a codec followed only
+  through its decoded payload, such as one with an effectful encoder, stays Effect's own, because
+  only Effect's union can leave the key out. A codec in it still takes its payload's first member
+  that fits when the value is written loosely, so `limit` can be lost there with no error. Use the
+  built-in outer codec, or keep every member of that union one whose key is always written
   ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)).
 - Beside a field whose strict write fails, a `None` in an optional field that holds a union with
   such a codec is refused with `Expected a valid value` where Effect leaves the key out, because the

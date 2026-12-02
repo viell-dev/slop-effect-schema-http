@@ -274,55 +274,61 @@ kept, so preparation can refuse input even when `Schema.catchDecoding` supplies 
 The loose writer follows every Option codec that reads a payload into that payload, on its decoded
 side and on its wire side. Effect parses a `Some`'s payload against the codec's decoded payload
 before the codec's encoder runs, so a union there would otherwise take its first fit and hand the
-encoder only part of what the read kept. The decoded side runs no encoder, so every union the writer
-reaches there notes its members and can try one that holds the whole payload, including beneath an
-index-like rename whose field names cannot be paired by position. Where the payload schema is found
-on the wire, as for a built-in codec or a plain transformation that exposes it directly, in a field
-of a single-field struct, or as the optional copy an encoder that can omit the key writes, it gives
-the provenance of the codecs nested in the decoded payload, and the codec's wire side is noted as
-before. Elsewhere, as for an effectful encoder, more than one transformation, or a payload the JSON
-codec has rebuilt, a nested codec is found by identity, as the check below finds it: `Schema.toType`
-of a codec the JSON codec rebuilt is the decoded side of the codec it was built from. Behind a
-suspension the JSON codec rebuilt, it is found in the contract the schema was made from, where
-`toType` of the suspension is its decoded side. A wire side the writer did not reach before, inside
-such a codec or in a union of such codecs and scalars that it left to Effect, is tried as Effect
-tries it: each member at most once, in Effect's order, taking the first that writes a value whose
-keys it all states, and trying the later members that state them all only after an earlier member's
-write left one out. So no encoder runs more often there than Effect runs it where Effect's own write
-keeps the whole value. A union with a member that can leave its key out stays Effect's own, because
-a declaration in its place cannot pass the omission up to the struct; a codec in such a union with a
-scalar, inside a codec followed only through its decoded payload, still takes its payload's first
-fit there ([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)). The noted
-unions of codecs followed before cannot pass it up either, and a member that is a suspension is not
-resolved to find out whether it can, so such a union with a suspended member that can leave its key
-out is tried member by member too
+encoder only part of what the read kept. Where the payload schema is found on the wire, as for a
+built-in codec or a plain transformation that exposes it directly, in a field of a single-field
+struct, or as the optional copy an encoder that can omit the key writes, the unions on both sides
+note their members, as before, and the payload gives the provenance of the codecs nested in the
+decoded payload, including beneath an index-like rename whose field names cannot be paired by
+position. Elsewhere, as for an effectful encoder, more than one transformation, or a payload the
+JSON codec has rebuilt, a nested codec is found by identity, as the check below finds it:
+`Schema.toType` of a codec the JSON codec rebuilt is the decoded side of the codec it was built
+from. Behind a suspension the JSON codec rebuilt, it is found in the contract the schema was made
+from, where `toType` of the suspension is its decoded side. Such a codec's decoded side and wire
+side, which the writer did not reach before, and a union of such codecs and scalars that it left to
+Effect, are tried as Effect tries them: each member at most once, in Effect's order, so a one-of
+union refuses where Effect's does. The first success whose member provably states every key the
+value holds is taken. "Provably" is decided from the schemas alone, so a record key only its check
+could accept counts as not stated and no check runs to answer it. After a success that left a key
+out, only the later members that state every key are tried, and the first that writes replaces it.
+Where no member that states every key could write the value, before that success or after it, the
+union refuses rather than take the narrower write. So a member Effect would not try runs only where
+its attempt changes the result, and no encoder or check runs more often than Effect runs it where
+Effect's own write keeps the whole value. A union with a member whose encoded side can leave its key
+out, such as `OptionFromOptionalKey` or `optionalKey(Number)`, stays Effect's own, because a
+declaration in its place cannot pass the omission up to the struct; inside such a codec, a codec in
+that union still takes its payload's first fit there
+([#416](https://github.com/viell-dev/slop-effect-schema-http/issues/416)). The noted unions of
+codecs followed before cannot pass it up either, and a member that is a suspension is not resolved
+to find out whether it can, so such a union with a suspended member that can leave its key out is
+tried member by member too
 ([#415](https://github.com/viell-dev/slop-effect-schema-http/issues/415)). Where the codec refuses
 what the read kept, the write fails and the request is refused rather than sent without the field.
-Inside the payload, a union with no member that can write the whole value still takes Effect's first
-fit, and nothing compares what a codec without a known payload wrote, so a field that member leaves
-out is lost there ([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)). The
-relaxed route checks what the read held. Through a codec that unwraps a `Some` whose payload
-preparation cannot find on the wire, such as a hand-written one whatever its encoder writes, a
-built-in one behind middleware, or a JSON codec that rebuilds its payload, it does so on the decoded
-payload, after a strict write as well as a loose one, and it never compares what that codec wrote.
-Its key missing from the output is its own only where every frame there states the field: a union
-member that does not may have written the struct without running the codec, so a missing `Some`
-there is a loss. A key rename holding such a codec is a frame for the check and pairs its names for
-output comparison, as one holding `OptionFromOptional` does, also where the codec's wire key is
-optional. Preparation does not count it as one where only such a codec makes it a frame: nothing is
-left out below it, also where it is a union member its tag rules out. A stray key there then still
-takes the value to the relaxed read, which refuses what a Void takes at any depth, where the strict
-read of the value without that key could send it as nothing. `Schema.toType` leaves a codec nested
-in that decoded payload with no encoding, as `Schema.Option` has none, so the check finds it by
-identity: as `toType` of a codec in the outer codec's own schema, which Effect memoizes. That needs
-the decoded side to be built from the same payload schema, and it cannot tell the codec from its own
-decoded side placed beside it, which is the same node, so both are compared. It is compared on its
-own decoded payload the same way, and a `Schema.Option` there keeps Effect's reading. A suspension
-in that schema is followed only where the check resolves it on the decoded side. Output comparison
-uses candidate wire names where they can be paired. An unpairable rename supplies no output
-evidence, and the writer can still select a wider member. A value that Void reads as nothing in
-place still holds its field. `Schema.Option(X)` uses Effect's own reading and member selection for
-its contents on every write route. A narrower member can drop a field there.
+Inside a payload found on the wire, a noted union with no member that can write the whole value
+still takes Effect's first fit, and nothing compares what a codec without a known payload wrote, so
+a field that member leaves out is lost there
+([#411](https://github.com/viell-dev/slop-effect-schema-http/issues/411)). The relaxed route checks
+what the read held. Through a codec that unwraps a `Some` whose payload preparation cannot find on
+the wire, such as a hand-written one whatever its encoder writes, a built-in one behind middleware,
+or a JSON codec that rebuilds its payload, it does so on the decoded payload, after a strict write
+as well as a loose one, and it never compares what that codec wrote. Its key missing from the output
+is its own only where every frame there states the field: a union member that does not may have
+written the struct without running the codec, so a missing `Some` there is a loss. A key rename
+holding such a codec is a frame for the check and pairs its names for output comparison, as one
+holding `OptionFromOptional` does, also where the codec's wire key is optional. Preparation does not
+count it as one where only such a codec makes it a frame: nothing is left out below it, also where
+it is a union member its tag rules out. A stray key there then still takes the value to the relaxed
+read, which refuses what a Void takes at any depth, where the strict read of the value without that
+key could send it as nothing. `Schema.toType` leaves a codec nested in that decoded payload with no
+encoding, as `Schema.Option` has none, so the check finds it by identity: as `toType` of a codec in
+the outer codec's own schema, which Effect memoizes. That needs the decoded side to be built from
+the same payload schema, and it cannot tell the codec from its own decoded side placed beside it,
+which is the same node, so both are compared. It is compared on its own decoded payload the same
+way, and a `Schema.Option` there keeps Effect's reading. A suspension in that schema is followed
+only where the check resolves it on the decoded side. Output comparison uses candidate wire names
+where they can be paired. An unpairable rename supplies no output evidence, and the writer can still
+select a wider member. A value that Void reads as nothing in place still holds its field.
+`Schema.Option(X)` uses Effect's own reading and member selection for its contents on every write
+route. A narrower member can drop a field there.
 
 The second rule: an empty struct, an open schema without a check, or, for a value that is not a
 list, an empty class keeps every key of the value it reads, at every depth, as an alternative of its
