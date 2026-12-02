@@ -7,7 +7,6 @@ export interface RecordFields {
   readonly kind: "record";
   readonly entries: ReadonlyArray<Pair>;
   readonly record: object;
-  readonly definedDataFields: ReadonlySet<string>;
   readonly symbols: ReadonlyArray<symbol> | undefined;
 }
 
@@ -38,10 +37,7 @@ const readPair = (pair: unknown, index: number): Pair => {
 const readRecord = (input: object, iterator: unknown): RecordFields => {
   const entries: Pair[] = [];
   const record = {};
-  const definedDataFields = new Set<string>();
   let symbols: symbol[] | undefined;
-  // Function outputs supply wire fields, but no generated-field evidence, as in 0.18.0.
-  const canProveGeneratedFields = typeof input === "object";
   for (const key of Reflect.ownKeys(input)) {
     const descriptor = Object.getOwnPropertyDescriptor(input, key);
     if (descriptor?.enumerable !== true) continue;
@@ -49,14 +45,8 @@ const readRecord = (input: object, iterator: unknown): RecordFields => {
       const value: unknown = Reflect.get(input, key);
       entries.push([key, value]);
       Object.defineProperty(record, key, { value, enumerable: true });
-      if (
-        canProveGeneratedFields &&
-        "value" in descriptor &&
-        descriptor.value !== undefined
-      )
-        definedDataFields.add(key);
     } else {
-      // Keep symbols visible to schema settlement. The writer decides whether it can send them.
+      // Keep symbol fields for the group writer, which refuses one that holds a value.
       (symbols ??= []).push(key);
       if (key === Symbol.iterator) {
         Object.defineProperty(record, key, {
@@ -79,7 +69,7 @@ const readRecord = (input: object, iterator: unknown): RecordFields => {
       }
     }
   }
-  return { kind: "record", entries, record, definedDataFields, symbols };
+  return { kind: "record", entries, record, symbols };
 };
 
 const invalidIterator = () =>
@@ -110,12 +100,9 @@ const checkedIterator = (iterator: unknown): Iterator<unknown> => {
   };
 };
 
-/** Read one output. The record-only route leaves arrays and iterables unread during recovery. */
-export function read(input: object): Reading;
-export function read(input: object, mode: "record"): RecordFields | undefined;
-export function read(input: object, mode?: "record"): Reading | undefined {
+/** Read a query or header group: a record of fields, or field pairs from a list or iterable. */
+export function read(input: object): Reading {
   if (Array.isArray(input)) {
-    if (mode === "record") return undefined;
     const entries: Pair[] = [];
     const length = input.length;
     const extra = extraArrayField(input, length);
@@ -129,7 +116,6 @@ export function read(input: object, mode?: "record"): Reading | undefined {
   }
   const iterator: unknown = Reflect.get(input, Symbol.iterator);
   if (typeof iterator === "function") {
-    if (mode === "record") return undefined;
     const iterable = {
       [Symbol.iterator]: () =>
         checkedIterator(Reflect.apply(iterator, input, [])),

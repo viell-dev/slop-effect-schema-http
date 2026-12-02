@@ -44,56 +44,35 @@ describe("Fields.replace", () => {
       ["x-a", "2"],
       ["x-a", "3"],
     ]);
-  });
-});
-
-describe("Fields.set", () => {
-  it("appends a new name", () => {
-    expect(Fields.set([["a", "1"]], "b", "2")).toEqual([
-      ["a", "1"],
-      ["b", "2"],
-    ]);
-  });
-
-  it("replaces at the first position and drops later entries of the name", () => {
-    const fields: Fields.Fields = [
-      ["a", "1"],
-      ["b", "2"],
-      ["a", "3"],
-      ["c", "4"],
-      ["a", "5"],
-    ];
-    expect(Fields.set(fields, "a", "x")).toEqual([
-      ["a", "x"],
-      ["b", "2"],
-      ["c", "4"],
-    ]);
-  });
-
-  // Query keys are case-sensitive; header combinators supply a fold.
-  it("compares names exactly by default", () => {
-    expect(Fields.set([["A", "1"]], "a", "2")).toEqual([
-      ["A", "1"],
-      ["a", "2"],
-    ]);
-  });
-
-  it("compares folded names and takes the spelling it was given", () => {
-    const fields: Fields.Fields = [
-      ["X-A", "1"],
-      ["b", "2"],
-      ["x-a", "3"],
-    ];
-    expect(Fields.set(fields, "X-a", "new", lowercase)).toEqual([
+    expect(
+      Fields.replace(
+        [
+          ["X-A", "1"],
+          ["b", "2"],
+          ["x-a", "3"],
+        ],
+        "X-a",
+        ["new"],
+        lowercase,
+      ),
+    ).toEqual([
       ["X-a", "new"],
       ["b", "2"],
     ]);
   });
 
+  // Query keys are case-sensitive; header combinators supply a fold.
+  it("compares names exactly by default", () => {
+    expect(Fields.replace([["A", "1"]], "a", ["2"])).toEqual([
+      ["A", "1"],
+      ["a", "2"],
+    ]);
+  });
+
   it("does not mutate its input", () => {
     const fields: Fields.Fields = [["a", "1"]];
-    Fields.set(fields, "a", "2");
-    Fields.set(fields, "b", "2");
+    Fields.replace(fields, "a", ["2"]);
+    Fields.replace(fields, "b", ["2"]);
     expect(fields).toEqual([["a", "1"]]);
   });
 });
@@ -104,8 +83,8 @@ describe("written text", () => {
     ["d", "e", "d=%65"],
   ];
 
-  it("falls away from an entry that set replaces", () => {
-    expect(Fields.set(written, "a", "new")).toEqual([
+  it("falls away from a replaced entry", () => {
+    expect(Fields.replace(written, "a", ["new"])).toEqual([
       ["a", "new"],
       ["d", "e", "d=%65"],
     ]);

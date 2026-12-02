@@ -35,14 +35,6 @@ export const replace = <A>(
   );
 };
 
-/** Replace a name with one value. */
-export const set = <A>(
-  fields: Fields<A>,
-  name: string,
-  value: Value<A>,
-  fold: Fold = exact,
-): Fields<A> => replace(fields, name, [value], fold);
-
 export const append = <A>(
   fields: Fields<A>,
   name: string,

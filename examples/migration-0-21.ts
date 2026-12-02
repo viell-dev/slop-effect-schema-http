@@ -84,6 +84,47 @@ for (const pending of [application, wire])
   );
 assert.match(await failure(mixed), /SchemaError/);
 
+// #region constructor-default
+const Counted = Schema.Struct({
+  label: Schema.FiniteFromString,
+  count: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(7)),
+  ),
+});
+const sendCounted = Request.post("/counts").pipe(
+  Request.body(Body.jsonSchema(Counted)),
+);
+
+// The application form gets the constructor default: {"label":"1","count":"7"}.
+const constructed = Request.compile(sendCounted, { body: { label: 1 } });
+
+// The wire form is decoded instead, so the missing count is refused.
+const decoded = Request.compile(sendCounted, {
+  body: { label: "1" } as never,
+});
+
+// A decoding default fills the wire form too: {"label":"1","count":"7"}.
+const DecodingDefault = Schema.Struct({
+  label: Schema.FiniteFromString,
+  count: Schema.FiniteFromString.pipe(
+    Schema.withDecodingDefault(Effect.succeed("7")),
+  ),
+});
+const decodedWithDefault = Request.compile(
+  Request.post("/counts").pipe(Request.body(Body.jsonSchema(DecodingDefault))),
+  { body: { label: "1" } },
+);
+// #endregion constructor-default
+assert.equal(
+  jsonText(await Effect.runPromise(constructed)),
+  '{"label":"1","count":"7"}',
+);
+assert.match(await failure(decoded), /Missing key/);
+assert.equal(
+  jsonText(await Effect.runPromise(decodedWithDefault)),
+  '{"label":"1","count":"7"}',
+);
+
 // #region one-schema
 const Paging = Schema.Struct({ page: Schema.FiniteFromString });
 const Sorting = Schema.Struct({ sort: Schema.String });
@@ -260,3 +301,42 @@ const checkedWriter = Request.compile(
 // #endregion json-writer
 assert.equal(jsonText(await Effect.runPromise(effectWriter)), '{"value":null}');
 assert.match(await failure(checkedWriter), /\$\["value"\] must be a finite/);
+
+// #region built-ins
+const Note = Schema.Struct({ title: Schema.optionalKey(Schema.String) });
+const createNote = Request.post("/notes").pipe(
+  Request.body(Body.jsonSchema(Note)),
+);
+
+// A struct reads an object by its own fields, and a Date has none: {}.
+const fromDate = Request.compile(createNote, { body: new Date(0) as never });
+
+// A prepared form under a schema whose application form takes any object is
+// read as that object and written again from its own fields: an empty form.
+const anyForm = Request.post("/forms").pipe(
+  Request.body(
+    Body.formData.pipe(
+      Body.encodeSchema(Schema.fromFormData(Schema.Struct({}))),
+    ),
+  ),
+);
+const prepared = new FormData();
+prepared.append("title", "Ada");
+const emptied = Request.compile(anyForm, { body: prepared });
+
+// Pass a prepared form to Body.formData directly instead.
+const sent = Request.compile(
+  Request.post("/forms").pipe(Request.body(Body.formData)),
+  { body: prepared },
+);
+// #endregion built-ins
+assert.equal(jsonText(await Effect.runPromise(fromDate)), "{}");
+const formEntries = async (
+  pending: Effect.Effect<Request.Compiled, unknown>,
+) => {
+  const body = (await Effect.runPromise(pending)).request.body;
+  if (body._tag !== "FormData") throw new Error("Expected a form");
+  return [...body.formData.entries()];
+};
+assert.deepEqual(await formEntries(emptied), []);
+assert.deepEqual(await formEntries(sent), [["title", "Ada"]]);

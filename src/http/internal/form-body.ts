@@ -80,43 +80,46 @@ function pairsOf(input: Iterable<unknown>, refuse: PairRefusal): Field[] {
 /** A named field to write at the root, from a pair rather than a record. */
 type Field = readonly [string, unknown];
 
-interface Rules<A> {
-  readonly medium: "Multipart" | "URL-encoded";
-  readonly isLeaf: (value: unknown) => value is A;
-  /** The refusal for a value that is neither a leaf nor a container. */
-  readonly leaves: string;
-  /**
-   * The refusal for a list item that is no leaf, where a list holds leaves only, as
-   * `UrlParams.fromInput` converts each item to text. Effect's form links write any other item
-   * under an indexed name instead, so they leave this out.
-   */
-  readonly listItems?: string;
-  /** Whether an iterable that is not a list holds field pairs, as `UrlParams.fromInput` reads it. */
-  readonly iterablePairs: boolean;
-  readonly append: (key: string, value: A) => void;
-}
+/** A value `UrlParams` writes as its text: text, a number, a bigint, a boolean, or one redacted. */
+type Param = string | number | bigint | boolean | Redacted.Redacted;
+
+const isScalar = (
+  value: unknown,
+): value is string | number | bigint | boolean =>
+  typeof value === "string" ||
+  typeof value === "number" ||
+  typeof value === "bigint" ||
+  typeof value === "boolean";
+
+const isParam = (value: unknown): value is Param =>
+  isScalar(value) ||
+  (Redacted.isRedacted(value) && isScalar(Redacted.value(value)));
+
+/** The refusal for a list item that is not a value, as `UrlParams.fromInput` writes each as text. */
+const notItem = "must be text, a number, a bigint or a boolean";
+
+/** The refusal for a field that is neither a value nor a container of them. */
+const notValue =
+  "must be text, a number, a bigint, a boolean, or a record of them";
+
+/** What a form starts from: a record's fields, or the pairs read from an iterable. */
+type Root =
+  | { readonly kind: "record"; readonly record: object }
+  | { readonly kind: "pairs"; readonly fields: ReadonlyArray<Field> };
 
 /**
- * Flatten a form tree into entries with the bracket paths and repeated names of Effect's form
- * links, refusing what those links would silently skip.
+ * Flatten a form into URL-encoded pairs as `UrlParams.fromInput` reads it, refusing what that
+ * reading would drop or write as something else.
  *
  * @remarks
  * Each value is read once, in Effect's order: all fields of an object, then each field's
- * entries. A list of leaves repeats its name, and any other list uses indexed names. An empty
- * list or plain object writes no entries, as in Effect. The traversal keeps its own stack, so an
- * exception thrown while it runs came from caller code.
+ * entries. Nested records and iterables of pairs write under bracket names, and a list of values
+ * repeats its name. An empty list or plain object writes no entries, as in Effect. The traversal
+ * keeps its own stack, so an exception thrown while it runs came from caller code.
  */
-function writeTree<A>(
-  input: unknown,
-  {
-    medium,
-    isLeaf,
-    leaves: notLeaf,
-    listItems,
-    iterablePairs,
-    append,
-  }: Rules<A>,
-  fields?: ReadonlyArray<Field>,
+function writeTree(
+  root: Root,
+  append: (key: string, value: Param) => void,
 ): void {
   const refuse = (
     step: Step | undefined,
@@ -125,7 +128,7 @@ function writeTree<A>(
   ): never => {
     const path = pathOf(step);
     throw new BodyWriteError(
-      medium,
+      "URL-encoded",
       field === undefined ? path : [...path, field],
       reason,
     );
@@ -181,46 +184,32 @@ function writeTree<A>(
     }
   };
 
+  /** Repeat the name for each value of a list, which holds values only. */
   const list = (values: ReadonlyArray<unknown>, name: string, step: Step) => {
     const length = values.length;
     const extra = extraArrayField(values, length);
     if (extra !== undefined)
       refuse(step, "cannot encode an extra array field", extra);
-    const items: Array<readonly [number, unknown]> = [];
-    let leaves = true;
+    const items: Param[] = [];
     for (let index = 0; index < length; index++) {
       // A hole supplies nothing, as an undefined field does.
       if (!(index in values)) continue;
       const item: unknown = values[index];
       if (item === undefined)
         refuse(step, "cannot encode undefined in a list", index);
-      leaves &&= isLeaf(item);
-      if (!leaves && listItems !== undefined)
+      if (isParam(item)) items.push(item);
+      else
         refuse(
           step,
           typeof item === "object" &&
             item !== null &&
             !Redacted.isRedacted(item)
             ? "cannot encode a list or an object inside a list"
-            : listItems,
+            : notItem,
           index,
         );
-      items.push([index, item]);
     }
-    if (leaves) {
-      for (const [, item] of items) append(name, item as A);
-      return;
-    }
-    enter(values, step);
-    for (let at = items.length - 1; at >= 0; at--) {
-      const [index, item] = items[at]!;
-      tasks.push({
-        kind: "write",
-        value: item,
-        name: `${name}[${index}]`,
-        step: { key: index, parent: step },
-      });
-    }
+    for (const item of items) append(name, item);
   };
 
   /** Write an iterable's pairs as fields under its name, in the order it yields them. */
@@ -244,23 +233,26 @@ function writeTree<A>(
   };
 
   const write = (value: unknown, name: string, step: Step) => {
-    if (isLeaf(value)) append(name, value);
+    if (isParam(value)) append(name, value);
     else if (Array.isArray(value)) list(value, name, step);
     else if (
-      iterablePairs &&
       typeof value === "object" &&
       value !== null &&
       typeof Reflect.get(value, Symbol.iterator) === "function"
     )
       pairs(value, name, step);
-    // A redacted value is a leaf when its value is one; its own object holds no fields.
-    else if (Redacted.isRedacted(value)) refuse(step, notLeaf);
-    else if (typeof value === "object" && value !== null)
+    // A redacted value is a value when what it holds is one; its own object holds no fields.
+    else if (
+      typeof value === "object" &&
+      value !== null &&
+      !Redacted.isRedacted(value)
+    )
       object(value, name, step);
-    else refuse(step, notLeaf);
+    else refuse(step, notValue);
   };
 
-  if (fields !== undefined) {
+  if (root.kind === "pairs") {
+    const { fields } = root;
     for (let index = fields.length - 1; index >= 0; index--) {
       const [name, value] = fields[index]!;
       // A pair's undefined value supplies nothing, as Effect's reading of field pairs skips it.
@@ -272,9 +264,7 @@ function writeTree<A>(
           step: { key: name, parent: undefined },
         });
     }
-  } else if (typeof input !== "object" || input === null)
-    refuse(undefined, "must be a form object");
-  else object(input, "", undefined);
+  } else object(root.record, "", undefined);
   while (tasks.length > 0) {
     const task = tasks.pop()!;
     if (task.kind === "leave") active.delete(task.container);
@@ -294,21 +284,6 @@ const refuseParams = (path: Path, reason: string): never => {
   throw new BodyWriteError("URL-encoded", path, reason);
 };
 
-/** A value `UrlParams` writes as its text: text, a number, a bigint, a boolean, or one redacted. */
-type Param = string | number | bigint | boolean | Redacted.Redacted;
-
-const isScalar = (
-  value: unknown,
-): value is string | number | bigint | boolean =>
-  typeof value === "string" ||
-  typeof value === "number" ||
-  typeof value === "bigint" ||
-  typeof value === "boolean";
-
-const isParam = (value: unknown): value is Param =>
-  isScalar(value) ||
-  (Redacted.isRedacted(value) && isScalar(Redacted.value(value)));
-
 const paramText = (value: Param): string =>
   String(Redacted.isRedacted(value) ? Redacted.value(value) : value);
 
@@ -322,22 +297,15 @@ const atPair: PairRefusal = (position, reason, field) =>
  * `UrlParams` values write their pairs as they are. Anything else is read as Effect's
  * `UrlParams.fromInput` reads it, which is what 0.18.0 sent: a record by its fields, with nested
  * records under bracket names and lists as repeated names, and an iterable, such as
- * `URLSearchParams` or a `Map`, by its pairs, at the root or nested. Every value is then checked as the form writers check theirs:
+ * `URLSearchParams` or a `Map`, by its pairs, at the root or nested. Every value is then checked:
  * text and the scalars `UrlParams` writes as text are kept, and a value Effect would drop or write
  * as something else, such as `null`, a `Date` or a list inside a list, is refused.
  */
 export const encodeUrlParams = (input: unknown) =>
   checkedBody(() => {
     const params = new URLSearchParams();
-    const rules: Rules<Param> = {
-      medium: "URL-encoded",
-      isLeaf: isParam,
-      leaves:
-        "must be text, a number, a bigint, a boolean, or a record of them",
-      listItems: "must be text, a number, a bigint or a boolean",
-      iterablePairs: true,
-      append: (key, value) => params.append(key, paramText(value)),
-    };
+    const append = (key: string, value: Param) =>
+      params.append(key, paramText(value));
     const value: unknown = input;
     if (UrlParams.isUrlParams(value)) {
       const pairs: unknown = value.params;
@@ -352,9 +320,8 @@ export const encodeUrlParams = (input: unknown) =>
       );
       // `UrlParams` writes each value with no nesting, so a value has to be text already.
       for (const [name, param] of pairsOf(positions, atPair))
-        if (isParam(param)) rules.append(name, param);
-        else
-          refuseParams([name], "must be text, a number, a bigint or a boolean");
+        if (isParam(param)) append(name, param);
+        else refuseParams([name], notItem);
     } else if (typeof value !== "object" || value === null)
       refuseParams([], "must be UrlParams, a record or field pairs");
     else if (typeof Reflect.get(value, Symbol.iterator) === "function") {
@@ -364,8 +331,11 @@ export const encodeUrlParams = (input: unknown) =>
         if (extra !== undefined)
           refuseParams([extra], "cannot encode an extra array field");
       }
-      writeTree(value, rules, pairsOf(value as Iterable<unknown>, atPair));
-    } else writeTree(value, rules);
+      writeTree(
+        { kind: "pairs", fields: pairsOf(value as Iterable<unknown>, atPair) },
+        append,
+      );
+    } else writeTree({ kind: "record", record: value }, append);
     return HttpBody.text(
       params.toString(),
       "application/x-www-form-urlencoded",

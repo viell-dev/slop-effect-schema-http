@@ -20,7 +20,12 @@ export interface Metadata {
   readonly status: number;
   /** The normalized headers: lowercase names, with repeated lines joined. */
   readonly headers: Headers.Headers;
-  /** The cookies the response set, as far as the provider shows them. */
+  /**
+   * The cookies the response set, as far as the provider shows them, in Effect's own `Cookies`.
+   * From Effect 4.2.0 it holds every cookie, including cookies of one name on different paths;
+   * earlier versions keep the last cookie of each name. `Cookies.getValue` reads one by name in
+   * both.
+   */
   readonly cookies: Cookies.Cookies;
   /** Provider-observed lines, when the provider supplied them. Normalized headers are always available. */
   readonly headerLines: Option.Option<Transport.Lines>;

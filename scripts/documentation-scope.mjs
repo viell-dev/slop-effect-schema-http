@@ -17,6 +17,8 @@ const examples = new Set([
     `examples/${name}.ts`,
     `examples/archive/${name}.ts`,
   ]),
+  // The 0.2 article's recipe, as it stood at 0.2.0.
+  "examples/archive/adjust-a-definition-0-2.ts",
   ...Array.from({ length: 19 }, (_, index) => [
     `examples/migration-0-${index + 2}.ts`,
     `examples/archive/migration-0-${index + 2}.ts`,

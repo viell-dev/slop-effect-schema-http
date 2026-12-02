@@ -111,7 +111,9 @@ assert.equal(nominalInput.read(), "token");
 assert.equal(nestedNominalInput.token.read(), "token");
 
 // https://github.com/viell-dev/slop-effect-schema-http/issues/170
-const fieldwiseFilters = Schema.Struct({
+// Each binding reads a value whole, in one form: a value that mixes the forms is refused before
+// dispatch, and a whole wire value is decoded and written again.
+const oneFormFilters = Schema.Struct({
   limit: Schema.optionalKey(Schema.FiniteFromString).pipe(
     Schema.withConstructorDefault(Effect.succeed(25)),
   ),
@@ -119,11 +121,11 @@ const fieldwiseFilters = Schema.Struct({
   offset: Schema.FiniteFromString,
 }).pipe(Schema.encodeKeys({ limit: "page_size" }));
 for (const schema of [
-  fieldwiseFilters,
-  Schema.Union([fieldwiseFilters, Schema.Struct({ cursor: Schema.String })]),
+  oneFormFilters,
+  Schema.Union([oneFormFilters, Schema.Struct({ cursor: Schema.String })]),
 ]) {
   for (const group of ["query", "headers", "path", "body"]) {
-    const base = root.Request.get("https://api.test/fieldwise");
+    const base = root.Request.get("https://api.test/one-form");
     const request =
       group === "query"
         ? base.pipe(root.Request.query(schema))
@@ -135,7 +137,7 @@ for (const schema of [
                   "page_size" in value ? `/${value.page_size}` : "/cursor",
                 ),
               )
-            : root.Request.post("https://api.test/fieldwise").pipe(
+            : root.Request.post("https://api.test/one-form").pipe(
                 root.Request.body(root.Body.jsonSchema(schema)),
               );
     const operation = root.Operation.make(
@@ -167,7 +169,7 @@ for (const schema of [
         ["offset", "9"],
       ]);
     else if (group === "path")
-      assert.equal(prepared.request.url, "https://api.test/fieldwise/5");
+      assert.equal(prepared.request.url, "https://api.test/one-form/5");
     else {
       assert.equal(prepared.request.body._tag, "Uint8Array");
       assert.equal(

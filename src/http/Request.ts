@@ -30,8 +30,8 @@ import * as UrlEncoding from "./UrlEncoding.js";
  *
  * @remarks
  * Covers computed-field failures, URL-rendering and {@link mapBaseUrl} exceptions, a path value
- * that does not encode to one value, a raw value in a query or header group that a schema states,
- * and group schema output the group cannot write. Schema failures of the caller's input remain
+ * that does not encode to one value, a second schema for a query or header group, a raw value in a
+ * group that a schema states, and group schema output the group cannot write. Schema failures of the caller's input remain
  * separate `SchemaError` values. A refusal names fields and leaves out their values, which may be
  * credentials.
  */
@@ -1298,8 +1298,9 @@ export type Unbound<I, K extends Group> = K extends keyof I
  * {@link query} or {@link headers} schema states its whole group, so use this before binding another
  * one, as above, or to turn the group back into raw values. It also clears a path or body binding.
  * Raw declarations stay, and go out once no schema states the group; a schema bound again refuses
- * them until they are removed. A constructor path and query are declarations, so they stay too. For `"path"`, the text of earlier {@link path} calls goes with their values, and
- * {@link setPath} is what changes the constructor's path.
+ * them until they are removed. A constructor path and query are declarations, so they stay too.
+ * For `"path"`, the text of earlier {@link path} calls goes with their values, and {@link setPath}
+ * is what changes the constructor's path.
  *
  * Other steps stay as well. A {@link mapEffect} finds the removed property `undefined`, and where
  * no other input is left the whole input is `undefined`, so reading the property there is a defect.
