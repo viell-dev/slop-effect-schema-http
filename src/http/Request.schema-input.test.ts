@@ -77,18 +77,16 @@ describe("one strict pass through the schema", () => {
     }),
   );
 
-  it.effect(
-    "refuses a value the schema rejects, with each form's reason",
-    () =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          sent(Person, { name: "Ada", age: "many" }),
-        );
-        expect(error).toBeInstanceOf(Schema.SchemaError);
-        expect((error as Schema.SchemaError).message).toBe(
-          'Expected number\n  at ["age"]\nExpected a finite number\n  at ["age"]',
-        );
-      }),
+  it.effect("refuses a value the schema rejects, with each form's reason", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        sent(Person, { name: "Ada", age: "many" }),
+      );
+      expect(error).toBeInstanceOf(Schema.SchemaError);
+      expect((error as Schema.SchemaError).message).toBe(
+        'Expected number\n  at ["age"]\nExpected a finite number\n  at ["age"]',
+      );
+    }),
   );
 
   it.effect(
@@ -448,10 +446,9 @@ describe("never worse than plain Effect", () => {
     for (const [escaping, escape] of escapes)
       it.effect(`${name}, after ${escaping}`, () =>
         Effect.gen(function* () {
-          const written = (yield* effectWrites(
-            Schema.Struct({ id: schema }),
-            { id: input },
-          )) as { readonly id: string };
+          const written = (yield* effectWrites(Schema.Struct({ id: schema }), {
+            id: input,
+          })) as { readonly id: string };
           const url = yield* urlOf(
             Request.get("").pipe(
               Request.path`/x/${Request.pathValue("id", schema as never)}`,

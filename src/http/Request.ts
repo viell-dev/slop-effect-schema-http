@@ -109,7 +109,20 @@ export type QueryFields = Readonly<
  * that is already in the wire form fits the application form too, so it is encoded again. Pass the
  * application form there.
  */
-export type Input<S extends Schema.Top> = Inputs.Input<S>;
+export type Input<S extends Schema.Top> =
+  Identical<S["~type.make.in"], S["Encoded"]> extends true
+    ? S["~type.make.in"]
+    : S["~type.make.in"] | S["Encoded"];
+
+/**
+ * Tell identical types apart from types that are only assignable to each other, so different forms
+ * that are assignable to each other stay a union and neither loses a nominal identity or a nested
+ * name to the other.
+ */
+type Identical<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+    ? true
+    : false;
 
 /**
  * The Effect parse options that request input goes through its schema with.
@@ -775,7 +788,10 @@ const bindGroup =
       Effect.fnUntraced(function* (input: never, draft: Draft) {
         if (draft.unbound.has(group)) return yield* self.prepare(input, draft);
         const options = yield* InputOptions.current;
-        const output = yield* encode(groupInput(input, group) as Input<S>, options);
+        const output = yield* encode(
+          groupInput(input, group) as Input<S>,
+          options,
+        );
         const prepared = yield* self.prepare(input, {
           ...draft,
           unbound: new Set([...draft.unbound, group]),
@@ -944,10 +960,7 @@ const bindPath =
         draft: Draft,
       ) {
         if (draft.unbound.has("path")) return yield* self.prepare(input, draft);
-        const encoded = yield* encode(
-          input.path,
-          yield* InputOptions.current,
-        );
+        const encoded = yield* encode(input.path, yield* InputOptions.current);
         const encoding = yield* UrlEncoding.UrlEncoding;
         const prepared = yield* self.prepare(input, draft);
         const added = yield* Effect.try({

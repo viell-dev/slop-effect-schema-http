@@ -1,26 +1,11 @@
 import { Effect, Schema, type SchemaAST, SchemaIssue } from "effect";
+import type { Input } from "../Request.js";
 
-/** What a schema's constructor takes. This is the one place that names the `~`-prefixed key. */
+/** What a schema's constructor takes, the application form of `Request.Input`. */
 type ConstructorInput<S extends Schema.Top> = S["~type.make.in"];
 
-/** Tell identical types apart from types that are only assignable to each other. */
-type Identical<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
-    ? true
-    : false;
-
-/**
- * What a schema-backed input takes: one whole value, in the schema's application form or its wire
- * form.
- *
- * @remarks
- * Different forms that are assignable to each other stay a union, so a nominal identity or a
- * nested name on either side is not lost to the other.
- */
-export type Input<S extends Schema.Top> =
-  Identical<ConstructorInput<S>, S["Encoded"]> extends true
-    ? ConstructorInput<S>
-    : ConstructorInput<S> | S["Encoded"];
+/** What a schema-backed input takes. The public definition is `Request.Input`. */
+export type { Input };
 
 /**
  * Read a value in either form into the schema's application type.
