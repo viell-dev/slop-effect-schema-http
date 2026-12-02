@@ -745,22 +745,19 @@ describe("automatic body fields", () => {
     >();
   });
 
-  // https://github.com/viell-dev/slop-effect-schema-http/issues/87
-  it.effect(
-    "refuses a removal after a schema that always writes the name",
-    () =>
-      Effect.gen(function* () {
-        const error = yield* Effect.flip(
-          compile(
-            post.pipe(
-              Request.headers(Schema.Struct({ "Content-Type": Schema.String })),
-              Request.removeHeader("content-type"),
-            ),
-            { headers: { "Content-Type": "application/weird" } },
-          ),
-        );
-        expect(error).toBeInstanceOf(Request.InvalidRequest);
-      }),
+  it.effect("leaves a removed name to a header schema that writes it", () =>
+    Effect.gen(function* () {
+      const compiled = yield* compile(
+        post.pipe(
+          Request.headers(Schema.Struct({ "Content-Type": Schema.String })),
+          Request.removeHeader("content-type"),
+        ),
+        { headers: { "Content-Type": "application/weird" } },
+      );
+      expect(compiled.request.headers["content-type"]).toBe(
+        "application/weird",
+      );
+    }),
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/87

@@ -1,12 +1,7 @@
 import type { Lines } from "../Transport.js";
 import type { Query } from "../UrlEncoding.js";
 import type { Reading } from "./field-pairs.js";
-import {
-  extraArrayField,
-  isWriterError,
-  textPath,
-  WriterError,
-} from "./writer-error.js";
+import { extraArrayField, textPath, WriterError } from "./writer-error.js";
 
 /** Expand present positions, including inherited positions, as array map would. */
 const forEachValue = (
@@ -86,21 +81,6 @@ class InvalidArrayField extends InvalidGroupField {
   }
 }
 
-export function lostSymbol(
-  before: Reading,
-  after: Reading,
-): symbol | undefined {
-  if (before.kind !== "record" || before.symbols === undefined)
-    return undefined;
-  return before.symbols.find(
-    (key) =>
-      Reflect.get(before.record, key) !== undefined &&
-      (after.kind === "pairs" ||
-        !after.symbols?.includes(key) ||
-        Reflect.get(after.record, key) === undefined),
-  );
-}
-
 export function checkRecordNames(
   group: "query" | "header",
   input: object,
@@ -166,17 +146,4 @@ export const headerEntries = (reading: Reading): Lines => {
     else lines.push(headerLine(name, value));
   }
   return lines;
-};
-
-/** What a group would write, or nothing where its writer refuses the output itself. */
-export const entriesOf = (
-  group: "query" | "headers",
-  reading: Reading,
-): ReadonlyArray<readonly [string, string | null]> => {
-  try {
-    return group === "query" ? queryEntries(reading) : headerEntries(reading);
-  } catch (error) {
-    if (isWriterError(error)) return [];
-    throw error;
-  }
 };

@@ -1,75 +1,12 @@
-import {
-  Redacted,
-  Schema,
-  SchemaAST,
-  SchemaGetter,
-  SchemaIssue,
-  SchemaTransformation,
-} from "effect";
+import { Redacted } from "effect";
 import { HttpBody, UrlParams } from "effect/http";
-import { isBlob, isBox, stateOf } from "./object-brand.js";
-import { replaceEncoding } from "./schema-ast.js";
+import { isBox, stateOf } from "./object-brand.js";
 import {
   BodyWriteError,
-  bodyError,
-  checked,
   checkedBody,
   extraArrayField,
-  isBodyWriteError,
   type Path,
 } from "./writer-error.js";
-
-/** Effect's internal child traversal also maps a suspended thunk without forcing it. */
-type Recurring = SchemaAST.AST & {
-  recur?: (map: (child: SchemaAST.AST) => SchemaAST.AST) => SchemaAST.AST;
-};
-
-/** Writer refusals raised inside Effect's encoding, which Effect carries as schema issues. */
-const refusals = new WeakMap<SchemaIssue.Issue, BodyWriteError>();
-
-const issueOf = (error: BodyWriteError): SchemaIssue.Issue => {
-  const reason = new SchemaIssue.InvalidValue({ message: error.explanation });
-  const issue =
-    error.path.length === 0
-      ? reason
-      : new SchemaIssue.Pointer(error.path, reason);
-  refusals.set(issue, error);
-  return issue;
-};
-
-/**
- * Report a form writer's refusal as the `HttpBodyError` the direct encoders give, with the path
- * from the body's root. Any other schema failure stays a `SchemaError`.
- */
-export function encodingError(
-  error: Schema.SchemaError,
-): Schema.SchemaError | HttpBody.HttpBodyError {
-  const find = (
-    issue: SchemaIssue.Issue,
-    path: Path,
-  ): BodyWriteError | undefined => {
-    const refusal = refusals.get(issue);
-    if (refusal !== undefined)
-      return path.length === 0
-        ? refusal
-        : new BodyWriteError(
-            refusal.medium,
-            [...path, ...refusal.path],
-            refusal.explanation,
-          );
-    if (issue._tag === "Pointer")
-      return find(issue.issue, [...path, ...issue.path]);
-    if ("issue" in issue) return find(issue.issue, path);
-    if ("issues" in issue)
-      for (const child of issue.issues) {
-        const found = find(child, path);
-        if (found !== undefined) return found;
-      }
-    return undefined;
-  };
-  const refusal = find(error.issue, []);
-  return refusal === undefined ? error : bodyError(refusal);
-}
 
 const tagOf = (value: object): string => Object.prototype.toString.call(value);
 
@@ -83,14 +20,6 @@ const isFormData = (value: unknown): value is FormData =>
   tagOf(value) === "[object FormData]" &&
   typeof Reflect.get(value, "append") === "function";
 
-const isSearchParams = (value: unknown): value is URLSearchParams =>
-  typeof value === "object" &&
-  value !== null &&
-  tagOf(value) === "[object URLSearchParams]" &&
-  typeof Reflect.get(value, "append") === "function";
-
-const isText = (value: unknown): value is string => typeof value === "string";
-
 /** A record from any realm: its prototype is `null` or a realm's `Object.prototype`. */
 const isPlain = (value: object): boolean => {
   const prototype: unknown = Object.getPrototypeOf(value);
@@ -99,14 +28,6 @@ const isPlain = (value: object): boolean => {
     (typeof prototype === "object" && Object.getPrototypeOf(prototype) === null)
   );
 };
-
-/** Text or a Blob, including a File. The tag keeps the throwing brand test off ordinary objects. */
-const isPart = (value: unknown): value is string | Blob =>
-  typeof value === "string" ||
-  (typeof value === "object" &&
-    value !== null &&
-    (tagOf(value) === "[object Blob]" || tagOf(value) === "[object File]") &&
-    isBlob(value));
 
 /** A position in the tree, linked to its parent so deep values share their path. */
 interface Step {
@@ -360,92 +281,6 @@ function writeTree<A>(
     else write(task.value, task.name, task.step);
   }
 }
-
-const multipart = new SchemaTransformation.Transformation(
-  SchemaTransformation.fromFormData.decode,
-  SchemaGetter.transformEffect((input: unknown) =>
-    checked(
-      () => {
-        // A schema can keep an already prepared form, from any implementation.
-        if (isFormData(input)) return input;
-        const form = new FormData();
-        writeTree(input, {
-          medium: "Multipart",
-          isLeaf: isPart,
-          leaves: "must be text, a Blob or File, or a form container",
-          iterablePairs: false,
-          append: (key, value) => form.append(key, value),
-        });
-        return form;
-      },
-      isBodyWriteError,
-      issueOf,
-    ),
-  ),
-);
-
-const searchParams = new SchemaTransformation.Transformation(
-  SchemaTransformation.fromURLSearchParams.decode,
-  SchemaGetter.transformEffect((input: unknown) =>
-    checked(
-      () => {
-        if (isSearchParams(input)) return input;
-        const params = new URLSearchParams();
-        writeTree(input, {
-          medium: "URL-encoded",
-          isLeaf: isText,
-          leaves: "must be text or a form container",
-          iterablePairs: false,
-          append: (key, value) => params.append(key, value),
-        });
-        return params;
-      },
-      isBodyWriteError,
-      issueOf,
-    ),
-  ),
-);
-
-const preparedForm = Schema.declare(isFormData).ast;
-const preparedSearchParams = Schema.declare(isSearchParams).ast;
-
-/** Put checked versions of Effect's form writers where Effect's own encoding invokes them. */
-export const codec = <S extends Schema.Top>(schema: S): S => {
-  const cache = new WeakMap<SchemaAST.AST, SchemaAST.AST>();
-  const replace = (ast: SchemaAST.AST): SchemaAST.AST => {
-    const existing = cache.get(ast);
-    if (existing !== undefined) return existing;
-    const encoding =
-      ast.encoding &&
-      (SchemaAST.mapOrSame(ast.encoding, (link) => {
-        if (link.transformation === SchemaTransformation.fromFormData)
-          return new SchemaAST.Link(
-            link.to === Schema.FormData.ast ? preparedForm : replace(link.to),
-            multipart,
-          );
-        if (link.transformation === SchemaTransformation.fromURLSearchParams)
-          return new SchemaAST.Link(
-            link.to === Schema.URLSearchParams.ast
-              ? preparedSearchParams
-              : replace(link.to),
-            searchParams,
-          );
-        const target = replace(link.to);
-        return target === link.to
-          ? link
-          : new SchemaAST.Link(target, link.transformation);
-      }) as SchemaAST.Encoding);
-    const body = (ast as Recurring).recur?.call(ast, replace) ?? ast;
-    const result =
-      body === ast && encoding === ast.encoding
-        ? ast
-        : replaceEncoding(body, encoding);
-    cache.set(ast, result);
-    return result;
-  };
-  const ast = replace(schema.ast);
-  return ast === schema.ast ? schema : Schema.make<S>(ast);
-};
 
 /** The direct multipart writer. It sends a prepared form as it is. */
 export const encodeFormData = (input: FormData) =>

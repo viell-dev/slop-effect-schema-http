@@ -11,7 +11,6 @@ import {
   compile,
   linesOf,
   loneSurrogate,
-  MomentFromSelf,
   refusal,
   Tenant,
   urlOf,
@@ -490,33 +489,6 @@ describe("declaring fields from a plain object", () => {
       }),
     );
 
-    it.effect("is checked against a schema like any other edit", () =>
-      Effect.gen(function* () {
-        const typed = Request.get("/x").pipe(
-          Request.query(
-            Schema.Struct({
-              page: Schema.FiniteFromString,
-              limit: Schema.optional(Schema.FiniteFromString),
-            }),
-          ),
-        );
-        const input = { query: { page: 1 } };
-        expect(
-          yield* urlOf(typed.pipe(Request.setQuery({ limit: 5 })), input),
-        ).toBe("/x?page=1&limit=5");
-        const stray = yield* Effect.flip(
-          compile(typed.pipe(Request.setQuery({ other: "1" })), input),
-        );
-        expect(stray.message).toContain('"other"');
-        for (const value of ["2", undefined]) {
-          const required = yield* Effect.flip(
-            compile(typed.pipe(Request.setQuery({ page: value })), input),
-          );
-          expect(required.message).toContain("could never reach the client");
-        }
-      }),
-    );
-
     it("accepts the values a query schema may encode to, or a function", () => {
       Request.setQuery({
         a: 1,
@@ -605,21 +577,6 @@ describe("declaring fields from a plain object", () => {
           ).toBe("/x?at=Invalid%20Date");
         }),
     );
-
-    it.effect("takes a function's number as a default under a schema", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/x").pipe(
-          Request.setQuery({ limit: () => 25 }),
-          Request.query(
-            Schema.Struct({ limit: Schema.optional(Schema.FiniteFromString) }),
-          ),
-        );
-        expect(yield* urlOf(request, { query: {} })).toBe("/x?limit=25");
-        expect(yield* urlOf(request, { query: { limit: 5 } })).toBe(
-          "/x?limit=5",
-        );
-      }),
-    );
   });
 
   describe("Request.setHeader", () => {
@@ -701,19 +658,6 @@ describe("declaring fields from a plain object", () => {
         expect(compiled.request.headers["content-type"]).toBe(
           "application/weird",
         );
-      }),
-    );
-
-    it.effect("is checked against a schema like any other edit", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/x").pipe(
-          Request.headers(Schema.Struct({ "x-limit": Schema.String })),
-          Request.setHeader({ "X-LIMIT": "1" }),
-        );
-        const error = yield* Effect.flip(
-          compile(request, { headers: { "x-limit": "2" } }),
-        );
-        expect(error.message).toContain("could never reach the client");
       }),
     );
 
@@ -981,8 +925,9 @@ describe("Request.query", () => {
   );
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/350
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/418
   it.effect(
-    "reads a Schema.Error query from its instance or plain data, and refuses a built-in",
+    "reads a Schema.Error query from its instance or plain data, and a built-in as Effect does",
     () =>
       Effect.gen(function* () {
         class Soft extends Schema.Error<Soft>("Soft")({
@@ -995,13 +940,12 @@ describe("Request.query", () => {
           expect(yield* urlOf(query, { query: value })).toBe(
             "https://api.test/s?a=v",
           );
-        // The class's fields read the URLSearchParams, and what it holds would be lost.
-        const error = yield* Effect.flip(
-          compile(query, { query: new URLSearchParams("a=v") } as never),
-        );
-        expect(error).toBeInstanceOf(Schema.SchemaError);
-        expect(error.message).toBe(
-          "The schema cannot keep this Error as an object",
+        // Effect reads the own fields of any object, and a URLSearchParams has none.
+        const params = new URLSearchParams("a=v");
+        const made = yield* Effect.exit(Soft.makeEffect(params as never));
+        expect(made._tag).toBe("Success");
+        expect(yield* urlOf(query, { query: params } as never)).toBe(
+          "https://api.test/s",
         );
       }),
   );
@@ -1084,7 +1028,8 @@ describe("dates in a query", () => {
       }),
     );
 
-    it.effect("takes either side of such a schema beside another field", () =>
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/418
+    it.effect("takes one side of such a schema for the whole group", () =>
       Effect.gen(function* () {
         const request = Request.get("/slots").pipe(
           Request.query(
@@ -1097,12 +1042,17 @@ describe("dates in a query", () => {
         for (const query of [
           { from: noonUtc, limit: 5 },
           { from: noon, limit: "5" },
-          { from: noon, limit: 5 },
-          { from: noonUtc, limit: "5" },
         ])
           expect(yield* urlOf(request, { query })).toBe(
             `/slots?from=${iso}&limit=5`,
           );
+        for (const query of [
+          { from: noon, limit: 5 },
+          { from: noonUtc, limit: "5" },
+        ]) {
+          const error = yield* Effect.flip(urlOf(request, { query } as never));
+          expect(error).toBeInstanceOf(Schema.SchemaError);
+        }
       }),
     );
 
@@ -1187,197 +1137,6 @@ describe("dates in a query", () => {
     });
   });
 
-  describe("a default under a field that encodes to a `Date`", () => {
-    const Slots = Schema.Struct({ from: Schema.optional(Schema.Date) });
-
-    it.effect("is read from its text and goes through the schema", () =>
-      Effect.gen(function* () {
-        const request = Request.get(
-          "/slots?from=2026-11-07T12:00:00.000Z",
-        ).pipe(Request.query(Slots));
-        expect(yield* urlOf(request, { query: {} })).toBe(`/slots?from=${iso}`);
-      }),
-    );
-
-    it.effect("loses its exact spelling, as a number's does", () =>
-      Effect.gen(function* () {
-        for (const written of [
-          "2026-11-07",
-          "2026-11-07T12:00Z",
-          "2026-11-07T14:00:00+02:00",
-        ]) {
-          const request = Request.get("/slots").pipe(
-            Request.setQuery("from", written),
-            Request.query(Slots),
-          );
-          const url = yield* urlOf(request, { query: {} });
-          expect(url).toBe(
-            `/slots?from=${encodeURIComponent(new Date(written).toISOString())}`,
-          );
-        }
-      }),
-    );
-
-    it.effect("gives way to what the caller passes", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots?from=soon").pipe(
-          Request.query(Slots),
-        );
-        expect(yield* urlOf(request, { query: { from: noon } })).toBe(
-          `/slots?from=${iso}`,
-        );
-      }),
-    );
-
-    it.effect("is refused when it holds no date, and never repeated", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots?from=soon").pipe(
-          Request.query(Slots),
-        );
-        const error = yield* refusal(request, { query: {} });
-        expect(error.message).toContain('"from"');
-        expect(error.message).not.toContain("soon");
-      }),
-    );
-
-    it.effect("is refused under a declaration that accepts any `Date`", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots?from=soon").pipe(
-          Request.query(
-            Schema.Struct({ from: Schema.optional(Schema.instanceOf(Date)) }),
-          ),
-        );
-        expect((yield* refusal(request, { query: {} })).message).toContain(
-          '"from"',
-        );
-      }),
-    );
-
-    it.effect("is refused when a check on the `Date` refuses it", () =>
-      Effect.gen(function* () {
-        const early = new Date("2026-01-01T00:00:00.000Z");
-        const Early = Schema.Date.check(
-          Schema.makeFilter((date: Date) => date.getTime() <= early.getTime()),
-        );
-        const fields = Schema.Struct({ from: Schema.optional(Early) });
-        expect(
-          yield* urlOf(
-            Request.get("/slots?from=2025-01-01").pipe(Request.query(fields)),
-            { query: {} },
-          ),
-        ).toBe("/slots?from=2025-01-01T00%3A00%3A00.000Z");
-        yield* refusal(
-          Request.get("/slots?from=2026-11-07").pipe(Request.query(fields)),
-          { query: {} },
-        );
-      }),
-    );
-
-    it.effect("fits a list, and each repeat is read", () =>
-      Effect.gen(function* () {
-        const Days = Schema.Struct({
-          day: Schema.optional(Schema.Array(Schema.Date)),
-        });
-        expect(
-          yield* urlOf(
-            Request.get("/slots?day=2026-11-07").pipe(Request.query(Days)),
-            { query: {} },
-          ),
-        ).toBe("/slots?day=2026-11-07T00%3A00%3A00.000Z");
-        expect(
-          yield* urlOf(
-            Request.get("/slots?day=2026-11-07&day=2026-11-08").pipe(
-              Request.query(Days),
-            ),
-            { query: {} },
-          ),
-        ).toBe(
-          "/slots?day=2026-11-07T00%3A00%3A00.000Z&day=2026-11-08T00%3A00%3A00.000Z",
-        );
-      }),
-    );
-
-    it.effect("works under a schema to another type, and under a record", () =>
-      Effect.gen(function* () {
-        expect(
-          yield* urlOf(
-            Request.get("/slots?from=2026-11-07T12:00:00.000Z").pipe(
-              Request.query(
-                Schema.Struct({
-                  from: Schema.optional(Schema.DateTimeUtcFromDate),
-                }),
-              ),
-            ),
-            { query: {} },
-          ),
-        ).toBe(`/slots?from=${iso}`);
-        expect(
-          yield* urlOf(
-            Request.get("/slots?from=2026-11-07T12:00:00.000Z").pipe(
-              Request.query(Schema.Record(Schema.String, Schema.Date)),
-            ),
-            { query: {} },
-          ),
-        ).toBe(`/slots?from=${iso}`);
-      }),
-    );
-
-    it.effect("keeps a bare key for a field that also takes `null`", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots?from").pipe(
-          Request.query(
-            Schema.Struct({
-              from: Schema.optional(Schema.NullOr(Schema.Date)),
-            }),
-          ),
-        );
-        expect(yield* urlOf(request, { query: {} })).toBe("/slots?from");
-      }),
-    );
-
-    it.effect("stays text where the field can hold text", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots?from=2026-11-07").pipe(
-          Request.query(
-            Schema.Struct({
-              from: Schema.optional(Schema.Union([Schema.Date, Schema.String])),
-            }),
-          ),
-        );
-        expect(yield* urlOf(request, { query: {} })).toBe(
-          "/slots?from=2026-11-07",
-        );
-      }),
-    );
-
-    it.effect("stays text under a declaration of text", () =>
-      Effect.gen(function* () {
-        const Day = Schema.declare(
-          (input): input is string =>
-            typeof input === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input),
-        );
-        const request = Request.get("/slots?day=2026-11-07").pipe(
-          Request.query(Schema.Struct({ day: Schema.optional(Day) })),
-        );
-        expect(yield* urlOf(request, { query: {} })).toBe(
-          "/slots?day=2026-11-07",
-        );
-      }),
-    );
-
-    it.effect("leaves another declaration's field to refuse the text", () =>
-      Effect.gen(function* () {
-        // A `Moment` is not a query value, so only a cast can get this far.
-        const request = Request.get("/slots?from=2026-11-07").pipe(
-          Request.query(
-            Schema.Struct({ from: Schema.optional(MomentFromSelf) as never }),
-          ),
-        );
-        yield* refusal(request, { query: {} });
-      }),
-    );
-  });
-
   describe("a raw record", () => {
     it.effect("writes a `Date` as ISO text", () =>
       Effect.gen(function* () {
@@ -1430,16 +1189,6 @@ describe("dates in a query", () => {
       }),
     );
 
-    it.effect("goes through a schema like any other default", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots").pipe(
-          Request.setQuery({ from: noon }),
-          Request.query(Schema.Struct({ from: Schema.optional(Schema.Date) })),
-        );
-        expect(yield* urlOf(request, { query: {} })).toBe(`/slots?from=${iso}`);
-      }),
-    );
-
     it.effect("sends an invalid `Date` as its text, with no schema", () =>
       Effect.gen(function* () {
         expect(
@@ -1450,16 +1199,6 @@ describe("dates in a query", () => {
             undefined,
           ),
         ).toBe("/slots?from=Invalid%20Date");
-      }),
-    );
-
-    it.effect("is refused for an invalid `Date` under a schema", () =>
-      Effect.gen(function* () {
-        const request = Request.get("/slots").pipe(
-          Request.setQuery({ from: new Date(Number.NaN) }),
-          Request.query(Schema.Struct({ from: Schema.optional(Schema.Date) })),
-        );
-        yield* refusal(request, { query: {} });
       }),
     );
 

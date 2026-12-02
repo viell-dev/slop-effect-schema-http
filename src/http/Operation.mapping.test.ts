@@ -120,13 +120,22 @@ describe("Operation.mapRequest", () => {
     Effect.gen(function* () {
       const server = synthetic(reply);
       const Cursor = Schema.Struct({
-        page: Schema.optional(Schema.String),
-        limit: Schema.optional(Schema.String),
+        page: Schema.String.pipe(
+          Schema.withConstructorDefault(Effect.succeed("1")),
+        ),
+        limit: Schema.String.pipe(
+          Schema.withConstructorDefault(Effect.succeed("25")),
+        ),
         cursor: Schema.String,
       });
-      const byCursor = getThings.pipe(
-        Operation.mapRequest((request) => request.pipe(Request.query(Cursor))),
-      );
+      // The definition's query is raw text, so it goes before a schema takes the group.
+      const withCursor = (request: Request.Request<unknown>) =>
+        request.pipe(
+          Request.removeQuery("page"),
+          Request.removeQuery("limit"),
+          Request.query(Cursor),
+        );
+      const byCursor = getThings.pipe(Operation.mapRequest(withCursor));
       expectTypeOf<{ readonly query: { readonly cursor: string } }>().toExtend<
         Input<typeof byCursor>
       >();

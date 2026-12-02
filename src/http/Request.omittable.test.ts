@@ -62,31 +62,6 @@ describe("omittable query and header groups", () => {
       }),
     );
 
-    it.effect(`preserves and validates raw defaults in absent ${group}`, () =>
-      Effect.gen(function* () {
-        const set = group === "query" ? Request.setQuery : Request.setHeader;
-        const withDefault = request.pipe(set("limit", "25"));
-        const explicit = inspect(yield* compile(withDefault, { [group]: {} }));
-        expect(inspect(yield* compile(withDefault, {}))).toEqual(explicit);
-        expect(
-          inspect(yield* compile(withDefault, { [group]: { limit: "5" } })),
-        ).not.toEqual(explicit);
-        const invalid = Request.get("/things").pipe(
-          bind(
-            Schema.Struct({
-              limit: Schema.optionalKey(
-                Schema.String.check(Schema.isMaxLength(1)),
-              ),
-            }),
-          ),
-          set("limit", "25"),
-        );
-        expect(yield* Effect.flip(compile(invalid, {}))).toBeInstanceOf(
-          Request.InvalidRequest,
-        );
-      }),
-    );
-
     it.effect(`still runs refinements of an absent ${group}`, () =>
       Effect.gen(function* () {
         const refined = Request.get("/things").pipe(
@@ -122,32 +97,6 @@ describe("omittable query and header groups", () => {
           group === "query" ? compiled.request.url : compiled.headerLines,
         ).toEqual(group === "query" ? "/things?limit=25" : [["limit", "25"]]);
       }),
-    );
-
-    it.effect(
-      `normalizes ${group} before stacked unions record consumption`,
-      () =>
-        Effect.gen(function* () {
-          const union = Schema.Union([
-            Optional,
-            Schema.Struct({ cursor: Schema.String }),
-          ]);
-          const other = Schema.Struct({
-            trace: Schema.optionalKey(Schema.String),
-          });
-          for (const bindings of [
-            [union, other],
-            [other, union],
-          ] as const) {
-            const stacked = Request.get("/things").pipe(
-              bind(bindings[0]),
-              bind(bindings[1]),
-            );
-            expect(inspect(yield* compile(stacked, {}))).toEqual(
-              inspect(yield* compile(stacked, { [group]: {} })),
-            );
-          }
-        }),
     );
 
     it.effect(
@@ -235,17 +184,17 @@ describe("omittable query and header groups", () => {
     // @ts-expect-error: an explicit undefined is not this schema's input
     void Request.compile(headers, { headers: undefined });
 
-    const stacked = optional.pipe(
+    const replaced = optional.pipe(
       Request.query(Schema.Struct({ page: Schema.String })),
     );
-    // @ts-expect-error: a required stacked binding keeps the group required
-    void Request.compile(stacked, {});
-    void Request.compile(stacked, { query: { page: "1" } });
+    // @ts-expect-error: a required schema that replaces an optional one makes the group required
+    void Request.compile(replaced, {});
+    void Request.compile(replaced, { query: { page: "1" } });
 
     const required = Request.get("/?page=1").pipe(
       Request.query(Schema.Struct({ page: Schema.String })),
     );
-    // @ts-expect-error: a raw default does not satisfy a required input
+    // @ts-expect-error: a raw value in the URL does not stand in for the schema's input
     void Request.compile(required, {});
 
     const union = optional.pipe(
