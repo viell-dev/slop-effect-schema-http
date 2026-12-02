@@ -76,10 +76,10 @@ in front of `Body.urlEncoded`:
 <<< ../../examples/modules/body.ts#url-encoded
 
 `Body.urlEncoded` writes text, numbers, bigints and booleans, or redacted ones, as their text, and
-leaves out `undefined`. A list of those writes repeated names and a nested record bracket names, as
-`UrlParams.fromInput` reads them. A value that reading would drop or write as something else, such
-as `null`, a `Date` or a list of records, and a malformed pair fail with `HttpBodyError` naming the
-field. This route suits a schema whose fields are not all text.
+leaves out a field whose value is `undefined`. A list of those writes repeated names and a nested
+record bracket names, as `UrlParams.fromInput` reads them. A value that reading would drop or write
+as something else, such as `null`, a `Date` or a list of records, and a malformed pair fail with
+`HttpBodyError` naming the field. This route suits a schema whose fields are not all text.
 
 For a multipart form, put Effect's form link in front of `Body.formData`, as
 `Body.formData.pipe(Body.encodeSchema(Schema.fromFormData(fields)))` does. Effect's links write what
@@ -88,7 +88,7 @@ the inner schema encodes, with bracket names for nested values, such as `nested[
 writes no entries. A form link's wire form is the prepared `FormData` or `URLSearchParams` itself,
 so give the inner schema's application value or a prepared form, not a record of its encoded fields.
 A prepared form is read as the application value when the inner schema takes it as one, as a struct
-whose fields are all optional can, and then sends only the fields that struct reads from it
+whose fields are all optional can, and then sends what that struct writes, often an empty form
 ([Limits](../limits.md#effect-behaviour-the-library-does-not-correct)).
 
 ::: warning A form link leaves out what it cannot write
