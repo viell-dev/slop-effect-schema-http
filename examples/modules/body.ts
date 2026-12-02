@@ -77,23 +77,33 @@ const createNote = Request.post("https://api.example.test/notes").pipe(
 );
 // { title: "a", meta: { at: new Date(0) } } sends
 // {"title":"a","meta":{"at":"1970-01-01T00:00:00.000Z"}}.
-// { title: "a", meta: { tags: new Set(["x"]) } } fails before dispatch with
+// { title: "a", meta: { tags: new Set(["x"]) } } sends
+// {"title":"a","meta":{"tags":{}}}, as JSON.stringify writes a Set.
+
+const createCheckedNote = Request.post("https://api.example.test/notes").pipe(
+  Request.body(Body.json.pipe(Body.encodeSchema(Note))),
+);
+// Here the Set fails before dispatch with
 // HttpBodyError: JSON body at $["meta"]["tags"] cannot encode Set
 // #endregion free-form
-const note = await Effect.runPromise(
-  Request.compile(createNote, {
-    body: { title: "a", meta: { at: new Date(0) } },
-  }),
-);
-assert.equal(note.request.body._tag, "Uint8Array");
-if (note.request.body._tag === "Uint8Array")
-  assert.equal(
-    new TextDecoder().decode(note.request.body.body),
-    '{"title":"a","meta":{"at":"1970-01-01T00:00:00.000Z"}}',
+const noteText = async (request: typeof createNote, meta: unknown) => {
+  const compiled = await Effect.runPromise(
+    Request.compile(request, { body: { title: "a", meta } }),
   );
+  if (compiled.request.body._tag !== "Uint8Array") throw new Error("JSON");
+  return new TextDecoder().decode(compiled.request.body.body);
+};
+assert.equal(
+  await noteText(createNote, { at: new Date(0) }),
+  '{"title":"a","meta":{"at":"1970-01-01T00:00:00.000Z"}}',
+);
+assert.equal(
+  await noteText(createNote, { tags: new Set(["x"]) }),
+  '{"title":"a","meta":{"tags":{}}}',
+);
 const refusedNote = await Effect.runPromise(
   Effect.flip(
-    Request.compile(createNote, {
+    Request.compile(createCheckedNote, {
       body: { title: "a", meta: { tags: new Set(["x"]) } },
     }),
   ),

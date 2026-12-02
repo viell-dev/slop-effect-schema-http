@@ -415,8 +415,9 @@ export const encodeSchema = <S extends Schema.Top>(contract: S) => {
  * @remarks
  * Uses `Schema.toCodecJson` to obtain the schema's canonical JSON codec and writes its output with
  * `HttpBody.json`, as Effect's own `HttpBody.jsonSchema` does. The codec decides what a value
- * becomes; where it hands a value on unchanged, as `Schema.Unknown` or `Schema.Any` does, the text
- * is what `JSON.stringify` writes, and its failure is `HttpBodyError`. Use {@link json} with
+ * becomes. Where it hands a value on unchanged, as `Schema.Any` does and as `Schema.Struct({})`
+ * does for the keys it keeps, the text is what `JSON.stringify` writes: `NaN` becomes `null` and a
+ * `Map` becomes `{}`, and a failure such as a `bigint` is `HttpBodyError`. Use {@link json} with
  * {@link encodeSchema} for the checks {@link json} makes. Encoding failures occur before dispatch;
  * an operation wraps response decoding failures in `Response.DecodeError`.
  *

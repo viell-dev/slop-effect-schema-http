@@ -47,17 +47,17 @@ A service may return a number as plain text. Add a schema in the direction you n
 application input before passing it to the underlying encoder. Each returns only that direction;
 adding a decoding transform does not invent an inverse encoder.
 
-A schema-backed body takes [either side of its schema](./request.md#a-schema-has-two-sides), and the
-underlying encoder receives what the schema writes. Under the decoded names, each field's value can
-be on either side; a renamed field under its wire name makes the whole object encoded. A plain
-object works for a `Schema.Class`, including one nested in a struct, and a field with a constructor
-default can be left out. An existing instance works as it is, and decoding still returns an
-instance. With `Body.jsonSchema`, the encoded side is the schema's own: a `Schema.Date` field takes
-a `Date`, not the ISO text the JSON carries. [Under a union](./request.md#under-a-union), a member
-that keeps every field wins at any depth, and a field no member can keep is a `SchemaError`.
+A schema-backed body takes [one whole value, in either form of its
+schema](./request.md#a-schema-has-two-sides), and the underlying encoder receives what the schema
+writes. A plain object works for a `Schema.Class`, including one nested in a struct, and a field
+with a constructor default can be left out. An existing instance works as it is, and decoding still
+returns an instance. With `Body.jsonSchema`, the wire form is the schema's own encoded type: a
+`Schema.Date` field takes a `Date`, not the ISO text the JSON carries. [Under a
+union](./request.md#under-a-union), Effect chooses the member.
 
-`Body.jsonSchema` uses the schema's canonical JSON codec (`Schema.toCodecJson`). Use the text/bytes
-combinators when your service needs another representation. Effect's [Schema
+`Body.jsonSchema` encodes with the schema's canonical JSON codec (`Schema.toCodecJson`) and writes
+the result with Effect's `HttpBody.json`, as Effect's own `HttpBody.jsonSchema` does. Use the
+text/bytes combinators when your service needs another representation. Effect's [Schema
 guide](https://effect.website/docs/v4/schema/introduction) explains application and encoded types.
 
 ### Map decoded values
@@ -130,8 +130,8 @@ To leave a field out of the JSON, leave out its key: under `Schema.optional` or
 `Schema.Number` accepts `NaN`, `Infinity` and `-Infinity`, and its JSON codec writes them as text,
 so `{ v: NaN }` sends `{"v":"NaN"}` and a query sends `?v=NaN`. When such a value must not be sent,
 use `Schema.Finite`, which refuses it with `Expected a finite number`, or a check such as
-`Schema.Int`. The writer's own refusal of a non-finite number applies to a number a schema passes on
-as a number, as `Body.json` and a `Schema.Any` field do.
+`Schema.Int`. A number a schema passes on as a number, as a `Schema.Any` field does, reaches
+`JSON.stringify`, which writes `NaN` as `null`. `Body.json` refuses it instead.
 
 ### Free-form metadata fields
 
@@ -140,23 +140,35 @@ choice decides what is converted and how a refusal reads:
 
 <<< ../../examples/modules/body.ts#free-form
 
-| Value in the field           | `Schema.Any`, or `Body.json`                | `Schema.Unknown`                   | `Schema.Record(String, Unknown)`                                                                                  |
-| ---------------------------- | ------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| JSON values                  | Written                                     | Written                            | Written                                                                                                           |
-| A `Date`, at any depth       | ISO text, through its `toJSON`              | `Expected JSON value` at the field | As the field: `The schema cannot keep this Date as a record`; deeper: `Expected JSON value` at the record's field |
-| A class instance with fields | Its fields                                  | `Expected JSON value` at the field | Its fields                                                                                                        |
-| `Option.some(1)`             | `{"_id":"Option","_tag":"Some","value":1}`  | `Expected JSON value` at the field | `{"value":1}`: its own fields, so the tag is lost                                                                 |
-| A field set to `undefined`   | Left out                                    | `Expected JSON value` at the field | `Expected JSON value` at the record's field                                                                       |
-| `NaN`, or a bigint           | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected JSON value` at the record's field                                                                       |
-| A `Map`                      | `HttpBodyError`: `cannot encode Map`        | `Expected JSON value` at the field | `The schema cannot keep this Map as a record`                                                                     |
-| A `Uint8Array`               | `HttpBodyError`: `cannot encode Uint8Array` | `Expected JSON value` at the field | Its positions, as `{"0":1}`                                                                                       |
+| Value given as the field     | `Schema.Any`                               | `Body.json`                                 | `Schema.Unknown`                   | `Schema.Record(String, Unknown)`            |
+| ---------------------------- | ------------------------------------------ | ------------------------------------------- | ---------------------------------- | ------------------------------------------- |
+| JSON values                  | Written                                    | Written                                     | Written                            | Written                                     |
+| A `Date`                     | ISO text, through its `toJSON`             | ISO text, through its `toJSON`              | `Expected JSON value` at the field | `{}`                                        |
+| A class instance with fields | Its fields                                 | Its fields                                  | `Expected JSON value` at the field | Its fields                                  |
+| `Option.some(1)`             | `{"_id":"Option","_tag":"Some","value":1}` | `{"_id":"Option","_tag":"Some","value":1}`  | `Expected JSON value` at the field | `{"value":1}`: its own fields, without the tag |
+| An object with an `undefined` field | That field left out                 | That field left out                         | `Expected JSON value` at the field | `Expected JSON value` at the record's field |
+| `NaN`                        | `null`                                     | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected object` at the field              |
+| A bigint                     | `HttpBodyError`                            | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected object` at the field              |
+| A `Map` or a `Set`           | `{}`                                       | `HttpBodyError`: `cannot encode Map`        | `Expected JSON value` at the field | `{}`                                        |
+| A `Uint8Array`               | Its positions, as `{"0":1}`                | `HttpBodyError`: `cannot encode Uint8Array` | `Expected JSON value` at the field | Its positions, as `{"0":1}`                 |
+| An object holding a function | The function left out                      | `HttpBodyError` at its position             | `Expected JSON value` at the field | `Expected JSON value` at the record's field |
 
-Use `Schema.Any` to let the JSON writer convert values through `toJSON`, such as a `Date` or an
-`Option`, and refuse what it cannot write with `HttpBodyError` at its exact position, such as
-`$["meta"]["tags"]`. Use `Schema.Unknown` when the value must already be JSON: it refuses anything
-else with a `SchemaError` that names the field holding the open value, not the position inside it. A
-string-keyed record rebuilds an object from its own fields, so it drops what is not in them, such as
-an `Option`'s tag.
+The `Schema.Any` and `Schema.Unknown` columns hold at any depth. Inside a record, each value is read
+as `Schema.Unknown` reads it, so a `Date`, a `Map` or anything else that is not JSON fails there
+with `Expected JSON value` at the record's field.
+
+The `Body.json` column holds for `Body.json` alone and for a `Schema.Any` field under
+`Body.json.pipe(Body.encodeSchema(schema))`.
+
+`Body.jsonSchema` writes with `JSON.stringify`, so a `Schema.Any` field converts values through
+their `toJSON`, such as a `Date` or an `Option`, and silently converts or leaves out what JSON
+cannot hold: `NaN` becomes `null`, a `Map` becomes `{}` and a function is left out. A bigint fails
+with Effect's `HttpBodyError`, whose `cause` holds the `TypeError`. To refuse such values instead,
+write the body with `Body.json` and `Body.encodeSchema`: its writer refuses them with
+`HttpBodyError` at their exact position, such as `$["meta"]["tags"]`. Use `Schema.Unknown` when the
+value must already be JSON: it refuses anything else with a `SchemaError` that names the field
+holding the open value, not the position inside it. A string-keyed record keeps an object's own
+fields, so it drops what is not in them, such as an `Option`'s tag or a `Map`'s entries.
 
 ### Text, JSON, and finite-body limits
 
@@ -164,10 +176,10 @@ Fetch-backed `Body.text` decoding is lenient UTF-8: malformed bytes become repla
 and charset parameters do not select another encoding. Use `Body.bytes` with an appropriate decoder
 for strict or non-UTF-8 data.
 
-`Body.json`, `Body.jsonSchema`, and encoders composed from `Body.json` use the same JSON writer. It
-honours `toJSON` and checks what that conversion returns. Under `Body.jsonSchema` it receives what
-the schema's JSON codec wrote, so these checks reach the values a schema passes on unconverted, as
-`Body.json` and a `Schema.Any` field do. Before anything is sent, it refuses with `HttpBodyError`
+`Body.json` and encoders composed from it, such as `Body.json.pipe(Body.encodeSchema(schema))`, use
+the library's JSON writer. `Body.jsonSchema` does not: it writes with Effect's `HttpBody.json`, which
+is `JSON.stringify`, so the checks below do not apply to it. The library's writer honours `toJSON`
+and checks what that conversion returns. Before anything is sent, it refuses with `HttpBodyError`
 naming the position:
 
 - non-finite numbers, bigints, functions and symbols;
@@ -176,26 +188,29 @@ naming the position:
 - objects whose content is not in their own fields, such as a `Map`, a `Set`, binary data, a
   `RegExp`, an `Error`, `URLSearchParams`, `FormData`, `Headers`, a `Blob` or a boxed symbol.
 
-A schema's codec converts first: `Schema.Number` writes `NaN` as the text `"NaN"`, which the writer
-accepts, as [Optional fields and numbers](#optional-fields-and-numbers) shows.
+Under `Body.jsonSchema`, the schema's JSON codec converts first: `Schema.Number` writes `NaN` as
+the text `"NaN"`, as [Optional fields and numbers](#optional-fields-and-numbers) shows.
 
 Plain objects, class instances and `Schema.Class` values write their fields, and values such as
 `Option`, `Chunk` and `DateTime` write what their `toJSON` returns. So does a `Redacted`, whose
 `toJSON` returns `"<redacted>"` rather than its value. Under `Body.jsonSchema`, a `Schema.Redacted`
 field writes the value itself. An invalid `Date` writes `null`, which is its own `toJSON` result.
-The writer leaves out an object field whose value is `undefined`, so under `Body.json` or a
+Both writers leave out an object field whose value is `undefined`, so under `Body.json` or a
 `Schema.Any` field `{ a: undefined }` becomes `{}`; a schema field can write `null` before the
-writer sees it. It encodes top-level `undefined` as an empty outgoing body. Exceptions thrown by
-getters, proxies and `toJSON` are defects.
+writer sees it. Both encode top-level `undefined` as an empty outgoing body. Under `Body.json`, an
+exception thrown by a getter, a proxy or `toJSON` is a defect. Under `Body.jsonSchema`, one thrown
+while `JSON.stringify` writes is an `HttpBodyError`, and one thrown while the schema reads the value
+is a defect.
 
-An open schema that rebuilds an object from its own fields, as `Schema.ObjectKeyword` and a
-string-indexed record do, refuses with `SchemaError` instead a built-in whose content is not in its
-own fields, such as a `Map`, a `Set`, an `ArrayBuffer`, a `DataView` or a `Date`. A typed array's
-elements are its own fields, so such a schema writes `new Uint8Array([1])` as `{"0":1}`. Not covered
-is a symbol inside a declaration's type parameter, such as a record in `Schema.Option`. The checks
-add no nesting limit of their own. Nesting deeper than the engine's own `JSON.stringify` allows
-fails with `HttpBodyError` too. That limit depends on the engine and its stack: Node 24 on Windows
-stops at about 4,700 levels, while Node 26 on Linux writes over a million. An empty incoming body is
+Under `Body.jsonSchema`, an open schema that reads an object by its own fields, as
+`Schema.ObjectKeyword` and a string-keyed record do, writes a built-in whose content is not in its
+own fields, such as a `Map`, a `Set` or a `Date`, as `{}`. A typed array's elements are its own
+fields, so such a schema writes `new Uint8Array([1])` as `{"0":1}`. The library's writer adds no
+nesting limit of its own. Nesting deeper than the engine's own `JSON.stringify` allows fails with
+`HttpBodyError` under either writer. That limit depends on the engine and its stack: Node 24 on
+Windows stops at about 4,700 levels, while Node 26 on Linux writes over a million. A recursive
+schema can overflow the stack sooner while Effect reads the value, which is a defect; see
+[Limits](../limits.md#effect-behaviour-the-library-does-not-correct). An empty incoming body is
 a decoding error. Choose `Body.jsonSchema` to validate the application shape, or `Body.empty` for a
 response with no useful body.
 
