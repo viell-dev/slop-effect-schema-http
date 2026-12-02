@@ -7,6 +7,8 @@ import * as Request from "./Request.js";
 import * as UrlEncoding from "./UrlEncoding.js";
 
 const strict: SchemaAST.ParseOptions = { onExcessProperty: "error" };
+/** Effect's own default for excess keys, which a consumer chooses by name. */
+const loose: SchemaAST.ParseOptions = { onExcessProperty: "ignore" };
 
 /** What plain Effect writes for an application-form value, with the same options. */
 const effectWrites = <S extends Schema.Top>(
@@ -67,7 +69,7 @@ describe("one strict pass through the schema", () => {
   );
 
   it.effect(
-    "refuses a value the schema rejects, with the application form's error",
+    "refuses a value the schema rejects, with each form's reason",
     () =>
       Effect.gen(function* () {
         const error = yield* Effect.flip(
@@ -75,7 +77,7 @@ describe("one strict pass through the schema", () => {
         );
         expect(error).toBeInstanceOf(Schema.SchemaError);
         expect((error as Schema.SchemaError).message).toBe(
-          'Expected number\n  at ["age"]',
+          'Expected number\n  at ["age"]\nExpected a finite number\n  at ["age"]',
         );
       }),
   );
@@ -172,12 +174,27 @@ describe("one strict pass through the schema", () => {
 describe("parse options", () => {
   it.effect("are Effect's, chosen by the consumer", () =>
     Effect.gen(function* () {
-      const loose = yield* sent(Person, {
+      const written = yield* sent(Person, {
         name: "Ada",
         age: 36,
         extra: true,
-      }).pipe(Effect.provideService(Request.ParseOptions, {}));
-      expect(loose).toBe('{"name":"Ada","age":"36"}');
+      }).pipe(Effect.provideService(Request.ParseOptions, loose));
+      expect(written).toBe('{"name":"Ada","age":"36"}');
+    }),
+  );
+
+  it.effect("stay strict when they do not name excess keys", () =>
+    Effect.gen(function* () {
+      const input = { name: "Ada", age: "many", extra: true };
+      const error = yield* Effect.flip(
+        sent(Person, input).pipe(
+          Effect.provideService(Request.ParseOptions, { errors: "all" }),
+        ),
+      );
+      expect(error).toBeInstanceOf(Schema.SchemaError);
+      const message = (error as Schema.SchemaError).message;
+      expect(message).toContain('["extra"]');
+      expect(message).toContain('["age"]');
     }),
   );
 
@@ -196,7 +213,7 @@ describe("parse options", () => {
       const error = yield* Effect.flip(compile(request, input as never));
       expect(error).toBeInstanceOf(Schema.SchemaError);
       const compiled = yield* compile(request, input as never).pipe(
-        Effect.provideService(Request.ParseOptions, {}),
+        Effect.provideService(Request.ParseOptions, loose),
       );
       expect(compiled.request.url).toBe("/things/1?page=2");
       expect(compiled.headerLines).toEqual([["x-tenant", "a"]]);
@@ -280,9 +297,9 @@ describe("never worse than plain Effect", () => {
   ];
 
   for (const [name, schema, input] of corpus)
-    for (const options of [strict, {}])
+    for (const options of [strict, loose])
       it.effect(
-        `${name}, ${options === strict ? "strict" : "Effect's default"}`,
+        `${name}, ${options === strict ? "strict" : "ignoring excess keys"}`,
         () =>
           Effect.gen(function* () {
             const json = Schema.toCodecJson(schema);
@@ -408,9 +425,9 @@ describe("a container goes to Effect as it is", () => {
     );
 
   for (const [name, make] of containers)
-    for (const options of [strict, {}])
+    for (const options of [strict, loose])
       it.effect(
-        `${name}, ${options === strict ? "strict" : "Effect's default"}`,
+        `${name}, ${options === strict ? "strict" : "ignoring excess keys"}`,
         () =>
           Effect.gen(function* () {
             const expected = yield* settle(
@@ -443,7 +460,9 @@ describe("schema failures", () => {
       );
       expect(
         yield* schemaFailure(request, { query: { page: "x" as never } }),
-      ).toBe('Expected number\n  at ["page"]');
+      ).toBe(
+        'Expected number\n  at ["page"]\nExpected a finite number\n  at ["page"]',
+      );
     }),
   );
 });

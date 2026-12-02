@@ -1,4 +1,4 @@
-import { Effect, Schema, type SchemaAST } from "effect";
+import { Effect, Schema, type SchemaAST, SchemaIssue } from "effect";
 
 /** What a schema's constructor takes. This is the one place that names the `~`-prefixed key. */
 type ConstructorInput<S extends Schema.Top> = S["~type.make.in"];
@@ -27,8 +27,9 @@ export type Input<S extends Schema.Top> =
  *
  * @remarks
  * A value the constructor takes is read as the application form. Anything else is decoded as the
- * wire form. Each attempt runs once, with the same parse options. When both fail, the
- * application form's error is reported, because that is the form the input type leads with.
+ * wire form. Each attempt runs once, with the same parse options. When both fail, the error holds
+ * both issues, the application form's first, each at its own path, because the library cannot
+ * tell which form the caller meant. Where the two read the same, only the first is kept.
  */
 export const read =
   <S extends Schema.Top>(contract: S) =>
@@ -37,16 +38,25 @@ export const read =
     options: SchemaAST.ParseOptions,
   ): Effect.Effect<S["Type"], Schema.SchemaError, S["DecodingServices"]> =>
     Effect.catch(
-      Effect.mapError(
-        contract.makeEffect(input as ConstructorInput<S>, {
-          parseOptions: options,
-        }),
-        (issue) => new Schema.SchemaError(issue),
-      ),
-      (failure) =>
+      contract.makeEffect(input as ConstructorInput<S>, {
+        parseOptions: options,
+      }),
+      (application) =>
         Effect.mapError(
           Schema.decodeUnknownEffect(contract)(input, options),
-          () => failure,
+          (wire) => {
+            const first = new Schema.SchemaError(application);
+            return first.message === wire.message
+              ? first
+              : new Schema.SchemaError(
+                  new SchemaIssue.Composite(
+                    contract.ast,
+                    [application, wire.issue],
+                    input,
+                    options,
+                  ),
+                );
+          },
         ),
     );
 

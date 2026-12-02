@@ -151,10 +151,34 @@ describe("a group holds raw values or one schema", () => {
   });
 
   describe("binding another schema", () => {
-    it.effect("replaces the earlier one and its input", () =>
+    it.effect("is refused until unbind removes the first", () =>
       Effect.gen(function* () {
         const getThings = Request.get("/things").pipe(Request.query(Paging));
-        const options = getThings.pipe(Request.query(Fields));
+        const twice = getThings.pipe(Request.query(Fields));
+        const error = yield* refusal(twice, {
+          query: { fields: "id" },
+        } as never);
+        expect(error.message).toBe(
+          'The query group has 2 schemas, and one schema states a group. Compose their fields into one schema, or use Request.unbind("query") before binding another.',
+        );
+        const headers = Request.get("/x").pipe(
+          Request.headers(Credentials),
+          Request.headers(Credentials),
+        );
+        expect(
+          (yield* refusal(headers, { headers: { authorization: "a" } }))
+            .message,
+        ).toContain('Request.unbind("headers")');
+      }),
+    );
+
+    it.effect("replaces the earlier one and its input after unbind", () =>
+      Effect.gen(function* () {
+        const getThings = Request.get("/things").pipe(Request.query(Paging));
+        const options = getThings.pipe(
+          Request.unbind("query"),
+          Request.query(Fields),
+        );
         expectTypeOf<Request.InputOf<typeof options>>().toEqualTypeOf<{
           readonly query: { readonly fields: string };
         }>();
@@ -167,35 +191,28 @@ describe("a group holds raw values or one schema", () => {
       }),
     );
 
-    it.effect(
-      "replaces a header schema, so shared headers are composed first",
-      () =>
-        Effect.gen(function* () {
-          const Tenant = Schema.Struct({ "x-tenant": Schema.String });
-          const both = Schema.Struct({
-            ...Credentials.fields,
-            ...Tenant.fields,
-          });
-          const request = Request.get("/x").pipe(
-            Request.headers(Credentials),
-            Request.headers(both),
-          );
-          expect(
-            yield* linesOf(request, {
-              headers: { authorization: "a", "x-tenant": "t" },
-            }),
-          ).toEqual([
-            ["authorization", "a"],
-            ["x-tenant", "t"],
-          ]);
-        }),
+    it.effect("is not needed when shared headers are composed first", () =>
+      Effect.gen(function* () {
+        const Tenant = Schema.Struct({ "x-tenant": Schema.String });
+        const both = Schema.Struct({ ...Credentials.fields, ...Tenant.fields });
+        const request = Request.get("/x").pipe(Request.headers(both));
+        expect(
+          yield* linesOf(request, {
+            headers: { authorization: "a", "x-tenant": "t" },
+          }),
+        ).toEqual([
+          ["authorization", "a"],
+          ["x-tenant", "t"],
+        ]);
+      }),
     );
 
-    it.effect("leaves other groups alone", () =>
+    it.effect("counts each group on its own", () =>
       Effect.gen(function* () {
         const request = Request.get("/x").pipe(
           Request.headers(Credentials),
           Request.query(Paging),
+          Request.unbind("query"),
           Request.query(Fields),
         );
         const compiled = yield* compile(request, {

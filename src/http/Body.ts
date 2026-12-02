@@ -6,7 +6,7 @@ import {
   type UrlParams,
 } from "effect/http";
 import * as Inputs from "./internal/input.js";
-import { ParseOptions } from "./internal/parse-options.js";
+import * as InputOptions from "./internal/parse-options.js";
 import * as FormBody from "./internal/form-body.js";
 import * as JsonBody from "./internal/json-body.js";
 import { isBytes } from "./internal/object-brand.js";
@@ -394,7 +394,9 @@ export const encodeSchema = <S extends Schema.Top>(contract: S) => {
   > =>
     encoder((value: Inputs.Input<S>) =>
       Effect.flatMap(
-        Effect.flatMap(ParseOptions, (options) => encode(value, options)),
+        Effect.flatMap(InputOptions.current, (options) =>
+          encode(value, options),
+        ),
         self.encode,
       ),
     );
@@ -435,7 +437,9 @@ export const jsonSchema = <S extends Schema.Top>(
   return make({
     encode: (value: Inputs.Input<S>) =>
       Effect.flatMap(
-        Effect.flatMap(ParseOptions, (options) => encode(value, options)),
+        Effect.flatMap(InputOptions.current, (options) =>
+          encode(value, options),
+        ),
         json.encode,
       ),
     decode: json.pipe(schema(codec)).decode,
