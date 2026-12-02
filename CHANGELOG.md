@@ -15,12 +15,12 @@ breaking change with a checked migration.
   refusals and messages; a value that fits neither form fails with Effect's own messages for both
   forms, the application form's first. `Request.Input<S>` is the constructor's input or the encoded
   type, each whole, so TypeScript refuses many mixed values. Preparation refuses any value that fits
-  neither form and, under the strict default, a field given under both its names, which can compile.
-  A constructor default fills only the application form, so a wire-form value that leaves out such a
-  field is `Missing key`. A struct whose fields are all optional reads a built-in, such as a `Date`,
-  a prepared `FormData` or a prepared `URLSearchParams`, by its fields and sends `{}` or an empty
-  form, where 0.20.1 refused it. Under `Schema.Struct({})`, such a prepared form goes out empty,
-  where 0.20.1 sent its entries.
+  neither form, including some that compile, such as `{ limit: 5, page_size: "5" }` for a `limit`
+  field renamed `page_size`, under the strict default. A constructor default fills only the
+  application form, so a wire-form value that leaves out such a field is `Missing key`. A struct
+  whose fields are all optional reads a built-in, such as a `Date`, a prepared `FormData` or a
+  prepared `URLSearchParams`, by its fields and sends `{}` or an empty form, where 0.20.1 refused
+  it. Under `Schema.Struct({})`, such a prepared form goes out empty, where 0.20.1 sent its entries.
 - **Breaking:** remove the records the withdrawn checking kept from the low-level extension types:
   `Request.Shape`, `Request.Taken`, `Declaration.queryShapes`, `Declaration.headerShapes`,
   `Declaration.conflicts`, `Draft.declaredQuery`, `Draft.takenQuery`, `Draft.takenHeaders` and
@@ -55,12 +55,13 @@ breaking change with a checked migration.
   as `{}`, where 0.20.1 refused it.
 - **Breaking:** write `Schema.fromFormData` and `Schema.fromURLSearchParams` bodies through Effect's
   own links. `Schema.fromFormData` writes text, files and blobs, and `Schema.fromURLSearchParams`
-  only text. Any other value gets no error: a number, a boolean or `null` writes nothing, and
-  another object, such as a `Date` or a `Redacted`, writes only its enumerable own fields, usually
-  none. 0.20.1 refused such a field with an `HttpBodyError` naming it. Give such fields a text
-  codec, such as `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one to each field whose
-  type has a text encoding, in a form without files; it leaves a field such as `Schema.Any` as it is
-  and writes a `Schema.File` as text entries
+  only text. Other values are skipped with no error, apart from the cyclic values below: a number, a
+  boolean or `null` writes nothing, and another object writes only its enumerable own fields, so a
+  plain `Date` or a `Redacted` writes nothing. 0.20.1 refused a number, a boolean, `null`, a `Date`
+  or a `Redacted` there with an `HttpBodyError` naming the field. Give such fields a text codec,
+  such as `Schema.NumberFromString`. `Schema.toCodecStringTree` adds one to each field whose type
+  has a text encoding, in a form without files; it leaves a field such as `Schema.Any` as it is and
+  writes a `Schema.File` as text entries
   ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). A value that leads back to
   itself through an array's positions or another object's enumerable own fields makes the encoding
   die with Effect's `RangeError` when the inner schema hands that part on, as `Schema.Struct({})`
