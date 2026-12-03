@@ -34,6 +34,14 @@ assert.ok(
   readFileSync("CHANGELOG.md", "utf8").includes(`## ${manifest.version}`),
 );
 checkTestedVersions();
+const npmVersion = execFileSync(process.execPath, [npm, "--version"], {
+  encoding: "utf8",
+}).trim();
+assert.equal(
+  `npm@${npmVersion}`,
+  manifest.packageManager,
+  "Release preparation requires the npm version pinned in package.json",
+);
 const commit = git("rev-parse", "HEAD");
 const output = join("artifacts", manifest.version);
 assert.ok(
