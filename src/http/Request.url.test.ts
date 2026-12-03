@@ -368,7 +368,7 @@ describe("a base URL from an Effect", () => {
         Request.setQuery("a", "1"),
         Request.setPath("/items"),
         Request.path`/more`,
-        Request.mapInput<unknown, "input">(() => undefined),
+        Request.mapInput<undefined, "input">(() => undefined),
       );
       expect(yield* urlOf(request, "input").pipe(inEurope)).toBe(
         "https://eu.test/items/more?a=1",
@@ -379,17 +379,17 @@ describe("a base URL from an Effect", () => {
   it("adds its failures and services to the request's type", () => {
     const start = Request.get("/");
     expectTypeOf(start.pipe(Request.baseUrl("https://x.test"))).toEqualTypeOf<
-      Request.Request<unknown>
+      Request.Request<undefined>
     >();
     expectTypeOf(start.pipe(Request.baseUrl(ApiBase))).toEqualTypeOf<
-      Request.Request<unknown, never, ApiBase>
+      Request.Request<undefined, never, ApiBase>
     >();
     expectTypeOf(
       start.pipe(Request.baseUrl(Effect.fail(new BaseUnavailable()))),
-    ).toEqualTypeOf<Request.Request<unknown, BaseUnavailable>>();
+    ).toEqualTypeOf<Request.Request<undefined, BaseUnavailable>>();
     expectTypeOf(
       start.pipe(Request.baseUrl(Config.String("API_BASE"))),
-    ).toEqualTypeOf<Request.Request<unknown, Config.ConfigError>>();
+    ).toEqualTypeOf<Request.Request<undefined, Config.ConfigError>>();
     expectTypeOf(
       Request.get("/").pipe(
         Request.query(Schema.Struct({ page: Schema.String })),
@@ -410,7 +410,7 @@ describe("a base URL from an Effect", () => {
         Request.baseUrl(ApiBase),
         Request.baseUrl("https://x.test"),
       ),
-    ).toEqualTypeOf<Request.Request<unknown, never, ApiBase>>();
+    ).toEqualTypeOf<Request.Request<undefined, never, ApiBase>>();
   });
 
   it("is a compile error to leave out the service", () => {
@@ -433,7 +433,7 @@ describe("a base URL from an Effect", () => {
       Request.baseUrl(ApiBase),
     );
     expectTypeOf(Request.get("/").pipe(shared)).toEqualTypeOf<
-      Request.Request<unknown, never, ApiBase>
+      Request.Request<undefined, never, ApiBase>
     >();
   });
 
@@ -627,11 +627,11 @@ describe("Request.mapBaseUrl", () => {
 
   it("keeps the request's type", () => {
     expectTypeOf(Request.get("/").pipe(api, admin)).toEqualTypeOf<
-      Request.Request<unknown>
+      Request.Request<undefined>
     >();
     expectTypeOf(
       Request.get("/").pipe(Request.baseUrl(ApiBase), admin),
-    ).toEqualTypeOf<Request.Request<unknown, never, ApiBase>>();
+    ).toEqualTypeOf<Request.Request<undefined, never, ApiBase>>();
     // @ts-expect-error: a base URL is text
     void Request.mapBaseUrl((url) => url.length);
   });

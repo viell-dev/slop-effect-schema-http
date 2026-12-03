@@ -461,8 +461,10 @@ describe("ways to write a variant", () => {
   // https://github.com/viell-dev/slop-effect-schema-http/issues/125
   it("needs the pipe around a generic transform to infer its types", () => {
     const held = Operation.mapRequest(firstFive);
-    const variant = pagedThings.pipe(held);
-    expectTypeOf<Services<typeof variant>>().toEqualTypeOf<unknown>();
+    compileOnly(() => {
+      // @ts-expect-error held on its own, the transform takes a request whose input is `unknown`
+      pagedThings.pipe(held);
+    });
 
     const inPipe = pagedThings.pipe(Operation.mapRequest(firstFive));
     expectTypeOf<

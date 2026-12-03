@@ -224,9 +224,23 @@ describe("Request.InputOf", () => {
     void Request.compile(pick(true), { query: { sort: "a" } });
   });
 
-  it("is `unknown` until a binding adds a field", () => {
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/445
+  it("is `undefined` until a binding adds a field, so stale input does not compile", () => {
     const fixed = Request.get("/things");
-    expectTypeOf<Request.InputOf<typeof fixed>>().toEqualTypeOf<unknown>();
+    expectTypeOf<Request.InputOf<typeof fixed>>().toEqualTypeOf<undefined>();
+    void Request.compile(fixed, undefined);
+    // @ts-expect-error: a request with no bindings reads no input
+    void Request.compile(fixed, { query: { sort: "a" } });
+    const unbound = listThings.pipe(
+      Request.unbind("query"),
+      Request.unbind("headers"),
+    );
+    expectTypeOf<Request.InputOf<typeof unbound>>().toEqualTypeOf<undefined>();
+    const stale = { query: { sort: "a" }, bogus: 1 };
+    // @ts-expect-error: nor does one whose last binding was removed
+    void Request.compile(unbound, stale);
+    // @ts-expect-error: a mapping has to return what the request takes
+    void fixed.pipe(Request.mapInput((sort: string) => ({ query: { sort } })));
   });
 
   it("is `never` for anything but a request", () => {
@@ -291,9 +305,9 @@ describe("Request.mapInput", () => {
     Effect.gen(function* () {
       let calls = 0;
       const request = Request.get("https://api.test/").pipe(
-        Request.mapInput((input: number) => {
+        Request.mapInput((_: number) => {
           calls++;
-          return input;
+          return undefined;
         }),
       );
       const compiling = compile(request, 1);
@@ -307,7 +321,7 @@ describe("Request.mapInput", () => {
   it.effect("makes an exception from the mapping a defect", () =>
     Effect.gen(function* () {
       const request = Request.get("https://api.test/").pipe(
-        Request.mapInput((): unknown => {
+        Request.mapInput((_: number): undefined => {
           throw new Error("mapping bug");
         }),
       );
@@ -510,7 +524,7 @@ describe("reusable request transforms", () => {
       Request.Request<{ readonly body: string }, HttpBody.HttpBodyError>
     >();
     expectTypeOf(Request.get("/").pipe(tunnel)).toEqualTypeOf<
-      Request.Request<unknown>
+      Request.Request<undefined>
     >();
     const bound = Request.get("/").pipe(
       Request.headers(Schema.Struct({ a: Schema.String })),

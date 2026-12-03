@@ -91,17 +91,43 @@ describe("a group holds raw values or one schema", () => {
       }),
     );
 
+    it.effect("does not count a written empty segment", () =>
+      Effect.gen(function* () {
+        const request = Request.get("/x?&").pipe(Request.query(Paging));
+        expect(yield* urlOf(request, { query: { page: 1 } })).toBe(
+          "/x?&&page=1",
+        );
+      }),
+    );
+
+    // https://github.com/viell-dev/slop-effect-schema-http/issues/432
     it.effect(
-      "does not count a written empty segment or a computed nothing",
+      "counts a computed value whatever it returns, and does not run it",
       () =>
         Effect.gen(function* () {
-          const request = Request.get("/x?&").pipe(
-            Request.setQuery("later", () => undefined),
+          let calls = 0;
+          const nothing = () => {
+            calls++;
+            return undefined;
+          };
+          const query = Request.get("/x").pipe(
+            Request.setQuery("later", nothing),
             Request.query(Paging),
           );
-          expect(yield* urlOf(request, { query: { page: 1 } })).toBe(
-            "/x?&&page=1",
+          const headers = Request.get("/x").pipe(
+            Request.headers(Credentials),
+            Request.setHeader("x-trace", nothing),
           );
+          for (const input of [{}, { query: { page: 1 } }]) {
+            expect((yield* refusal(query, input)).message).toContain(
+              'cannot also hold raw values: "later"',
+            );
+          }
+          expect(
+            (yield* refusal(headers, { headers: { authorization: "a" } }))
+              .message,
+          ).toContain('cannot also hold raw values: "x-trace"');
+          expect(calls).toBe(0);
         }),
     );
 
@@ -139,14 +165,177 @@ describe("a group holds raw values or one schema", () => {
       }),
     );
 
-    it.effect("is allowed beside a query schema", () =>
+    it.effect("takes out a raw value beside a schema, in either order", () =>
+      Effect.gen(function* () {
+        const query = Request.get("/soap?wsdl").pipe(
+          Request.query(Paging),
+          Request.removeQuery("wsdl"),
+        );
+        expect(yield* urlOf(query, { query: { page: 1 } })).toBe(
+          "/soap?page=1",
+        );
+        const headers = Request.get("/x").pipe(
+          Request.setHeader("accept-language", "fr"),
+          Request.removeHeader("Accept-Language"),
+          Request.headers(Credentials),
+        );
+        expect(
+          yield* linesOf(headers, { headers: { authorization: "a" } }),
+        ).toEqual([["authorization", "a"]]);
+      }),
+    );
+  });
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/432
+  describe("a removal with no raw value to take out", () => {
+    const Conditional = Schema.Struct({ "if-match": Schema.String });
+
+    it.effect("is refused beside a query schema, which writes the name", () =>
       Effect.gen(function* () {
         const request = Request.get("/x").pipe(
           Request.query(Paging),
           Request.removeQuery("page"),
         );
-        expect(yield* urlOf(request, { query: { page: 1 } })).toBe("/x?page=1");
+        expect((yield* refusal(request, { query: { page: 1 } })).message).toBe(
+          'A schema states the query group, and only the schema writes it, so a removal has no raw value to take out: "page". To send a field only sometimes, make it optional in the schema and leave it out of the input, or use Request.unbind("query") to replace the schema.',
+        );
+        expect((yield* refusal(request, {})).message).toContain(
+          'no raw value to take out: "page"',
+        );
       }),
+    );
+
+    it.effect("is refused beside a header schema", () =>
+      Effect.gen(function* () {
+        const request = Request.get("/x").pipe(
+          Request.headers(Conditional),
+          Request.removeHeader("If-Match"),
+          Request.removeHeader("x-absent", "1"),
+        );
+        expect(
+          (yield* refusal(request, { headers: { "if-match": '"1"' } })).message,
+        ).toContain(
+          'A schema states the headers group, and only the schema writes it, so a removal has no raw value to take out: "If-Match", "x-absent".',
+        );
+      }),
+    );
+
+    it.effect("is refused from a setter's empty value too", () =>
+      Effect.gen(function* () {
+        const query = Request.get("/x").pipe(
+          Request.query(Paging),
+          Request.setQuery({ page: undefined, limit: [] }),
+        );
+        expect((yield* refusal(query, {})).message).toContain(
+          'no raw value to take out: "page", "limit"',
+        );
+        const headers = Request.get("/x").pipe(
+          Request.headers(Conditional),
+          Request.setHeader({ "if-match": undefined }),
+        );
+        expect(
+          (yield* refusal(headers, { headers: { "if-match": '"1"' } })).message,
+        ).toContain('no raw value to take out: "if-match"');
+      }),
+    );
+
+    it.effect("is allowed for an automatic header, which it stops", () =>
+      Effect.gen(function* () {
+        const request = Request.post("/x").pipe(
+          Request.headers(Credentials),
+          Request.body(Body.text),
+          Request.removeHeader("Accept"),
+          Request.removeHeader("content-length"),
+        );
+        const compiled = yield* compile(request, {
+          headers: { authorization: "a" },
+          body: "hi",
+        });
+        expect(compiled.headerLines.map(([name]) => name)).toEqual([
+          "authorization",
+          "content-type",
+        ]);
+        expect(compiled.removedHeaders).toEqual(
+          new Set(["accept", "content-length"]),
+        );
+      }),
+    );
+
+    it.effect("is a raw group's removal while no schema states the group", () =>
+      Effect.gen(function* () {
+        const before = Request.get("/x").pipe(
+          Request.removeQuery("page"),
+          Request.query(Paging),
+        );
+        expect(yield* urlOf(before, { query: { page: 1 } })).toBe("/x?page=1");
+        const unbound = Request.get("/x").pipe(
+          Request.query(Paging),
+          Request.unbind("query"),
+          Request.removeQuery("page"),
+        );
+        expect(yield* urlOf(unbound, undefined)).toBe("/x");
+      }),
+    );
+
+    it.effect("goes with the schema that unbind removes", () =>
+      Effect.gen(function* () {
+        const removed = Request.get("/x").pipe(
+          Request.query(Paging),
+          Request.removeQuery("page"),
+        );
+        const raw = removed.pipe(Request.unbind("query"));
+        expect(yield* urlOf(raw, undefined)).toBe("/x");
+        const replaced = raw.pipe(Request.query(Fields));
+        expect(yield* urlOf(replaced, { query: { fields: "id" } })).toBe(
+          "/x?fields=id",
+        );
+        const headers = Request.get("/x").pipe(
+          Request.headers(Credentials),
+          Request.query(Paging),
+          Request.removeQuery("page"),
+          Request.unbind("headers"),
+        );
+        expect((yield* refusal(headers, {})).message).toContain(
+          'no raw value to take out: "page"',
+        );
+      }),
+    );
+  });
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/432
+  describe("an edit of a group a schema states", () => {
+    const getThings = Operation.make(
+      Request.get("/things").pipe(Request.query(Paging)),
+      Response.status(204, Body.empty),
+    );
+
+    it.effect(
+      "compiles, since the type does not record the group's schema, and is refused on every call",
+      () =>
+        Effect.gen(function* () {
+          const fields = getThings.pipe(
+            Operation.mapRequest(Request.setQuery({ fields: "id,name" })),
+          );
+          const unpaged = getThings.pipe(
+            Operation.mapRequest(Request.removeQuery("page")),
+          );
+          expectTypeOf<Operation.InputOf<typeof fields>>().toEqualTypeOf<
+            Operation.InputOf<typeof getThings>
+          >();
+          expectTypeOf<Operation.InputOf<typeof unpaged>>().toEqualTypeOf<
+            Operation.InputOf<typeof getThings>
+          >();
+          const server = synthetic(() => empty(204));
+          for (const variant of [fields, unpaged]) {
+            for (const input of [{}, { query: { page: 2, limit: 5 } }]) {
+              const error = yield* Effect.flip(
+                variant.execute(input).pipe(Effect.provide(server.layer)),
+              );
+              expect(error._tag).toBe("InvalidRequest");
+            }
+          }
+          expect(server.exchanges).toHaveLength(0);
+        }),
     );
   });
 
