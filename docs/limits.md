@@ -17,11 +17,14 @@ by this project's tests.
 
 ### Tested configurations
 
-The release checks run on Node.js 24.22.2 and the newest Node.js 26, with Effect 4.0.7 and 4.1.7 and
-strict TypeScript consumers using 6.0.3 and 7.0.2. These are verification results, not additional
-packages to install. The [contributor
-guide](https://github.com/viell-dev/slop-effect-schema-http/blob/main/CONTRIBUTING.md#hostile-server-integration-tests)
-records the browser test tooling and how the environments are checked.
+**Release 0.21.0.** The [qualification
+run](https://github.com/viell-dev/slop-effect-schema-http/actions/runs/46925920435) checked the
+exact release candidate on Node.js 24.22.2 and the newest Node.js 26 on Windows and Linux, with
+Effect 4.0.7 and 4.1.7. It ran the library's real-socket tests and installed the release tarball in
+isolated, strict TypeScript consumers using 6.0.3 and 7.0.2. The pinned hostile suite ran on Linux
+in four lanes covering Node source, Chromium source, the installed package and the bundled Chromium
+app. Playwright 1.65.1 supplied Chromium for the suite. These versions describe the release's
+evidence. Your application needs only the supported setup above.
 
 Effect's HTTP modules are marked unstable upstream and can change across minor versions. Review its
 release notes and retain a known-good lockfile when upgrading, including any application-owned

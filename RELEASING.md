@@ -4,9 +4,9 @@ This guide takes a version from preparation to publication. `VERSION` stands for
 being released, without a `v`, and `X.Y` for its first two numbers.
 
 While the package remains `0.x`, compatible fixes raise the patch number and breaking changes raise
-the minor number. A breaking release needs migration guidance in its release article. Tags have no
-`v` prefix. A version normally goes straight to stable; [use a prerelease](#use-a-prerelease) when a
-build has to be tried first.
+the minor number. A breaking release needs a short migration note. Tags have no `v` prefix. A
+version normally goes straight to stable; [use a prerelease](#use-a-prerelease) when a build has to
+be tried first.
 
 Routine CI and release qualification publish nothing; publication is a separate, authorized step. A
 release runs in this order:
@@ -19,19 +19,15 @@ release runs in this order:
 
 ## Choose a release unit
 
-Group related fixes around a consumer outcome, rather than publishing each newly supported internal
-route as another minor version. Assess an input-hardening batch before version preparation: name the
-accepted cases, completion checks and retained limits in its issue. Separate implementation PRs and
-proof reviews are useful and do not each require a package release. Reproduce all cases in the
-accepted batch before deciding it is ready; do not extend the batch every time exploration finds
-another case. Record newly found work separately with its disposition.
+Batch related user-facing changes into one release around a consumer outcome. Several implementation
+PRs can contribute to the same release. Release an urgent fix as soon as its candidate qualifies.
+Record findings outside the batch through [review triage](./CONTRIBUTING.md#triage-findings).
 
-Choose the version from the combined consumer-visible behavior. A compatible fix uses a patch; a
-changed successful result, newly refused supported call or widened public input type can require a
-breaking `0.x` minor even when the change is small. Do not publish documentation, tooling or
-repository maintenance as a breaking package release by itself. Current-release docs can deploy
-through the correction route. The [release-history comparison](./docs/release-notes/index.md)
-explains the earlier related repairs without claiming they complete every schema case.
+Choose the version from the combined consumer-visible behavior. A changed successful result, newly
+refused supported call or widened public input type can require a breaking minor even when the
+change is small. Use the [documentation correction route](#release-documentation-and-corrections)
+for published documentation fixes. Compatible Effect updates are [ordinary branch
+updates](./CONTRIBUTING.md#effect-updates).
 
 ## Prepare a candidate
 
@@ -41,25 +37,26 @@ explains the earlier related repairs without claiming they complete every schema
 2. In a task branch, set the same version in `package.json` and both root entries of
    `package-lock.json`. Keep `private` absent. Then update everything that names the release:
 
-   - **`CHANGELOG.md`:** turn `## Unreleased` into `## VERSION — DATE`, and link the release article
+   - **`CHANGELOG.md`:** turn `## Unreleased` into `## VERSION — DATE`, and link the release note
      from that entry. `npm run release:prepare` refuses a version with no matching heading.
-   - **`docs/release-notes/X.Y.md`:** for a new minor release, write or update the article with the
-     consumer-visible delta first: previous result, changed input/action and decisive new condition.
-     Distinguish typing-only changes, extensions of an existing defect repair and separate fixes.
-     Then give examples and migration steps for every breaking change. Patch releases update it when
-     they change the consumer experience. Keep maintenance details in the changelog. Do not publish
-     a draft as a completed release.
-   - **Release navigation:** keep the current article visible in `docs/.vitepress/config.ts`; move
-     its predecessor into the collapsed history group and update `docs/release-notes/index.md`.
-     README and Versions link to that index rather than growing their own older-release lists.
+   - **`docs/release-notes/X.Y.md`:** give the consumer-visible changes in a short note for a new
+     minor. For a breaking change, state what changed, who needs to update and how. Add an example
+     to the executable docs when callers need one to migrate. Update the current note for a patch
+     when it changes the consumer experience. Keep maintenance details in the changelog.
+   - **Release navigation:** keep the current note visible in `docs/.vitepress/config.ts`; move its
+     predecessor into the collapsed history group and update `docs/release-notes/index.md`. README
+     and Versions link to that index rather than growing their own older-release lists.
    - **Release status:** README, including its list of documents, `docs/index.md`, `docs/api.md`,
-     `docs/versions.md` and the release article. Remove any wording that says this release is not
+     `docs/versions.md` and the release note. Remove any wording that says this release is not
      published yet, which the checks cannot find. Update the tarball names, download links and
      checksum examples in `docs/versions.md`.
-   - **Tested versions:** the Node.js, Effect, TypeScript and Playwright versions in
-     `docs/limits.md`, CONTRIBUTING and this section. They say what a release was qualified on, so
-     dependency updates between releases leave them alone and they catch up here.
-     `npm run release:prepare` refuses any that disagree with the files that set them.
+   - **Tested versions:** update the candidate's version and configurations in the [qualification
+     matrix](./docs/limits.md#tested-configurations). Routine dependency updates leave this record
+     alone. Release preparation checks it against the manifest, lockfile, Node.js pin, preparation
+     options, workflows and Playwright version at the hostile suite pin. Remove the previous
+     release's run link and add the candidate's evidence to the release PR. When the suite commit is
+     absent locally, only the Playwright comparison is skipped. Release qualification fetches the
+     suite history.
    - **Source links:** the version-pinned `blob/VERSION` link at the end of each module guide.
    - **Hostile suite:** the commit pinned in `.github/workflows/release.yml`, when this release
      needs suite changes. A breaking release usually does. Suite changes reach the
@@ -71,11 +68,12 @@ explains the earlier related repairs without claiming they complete every schema
    The user guides assume an existing project with a compatible Effect peer.
 
 3. Run the ordinary checks in CONTRIBUTING, then review the complete diff. Obtain an independent
-   deep review covering the implementation, changes since the previous release, compatibility,
-   package, examples, docs, release tooling and remaining defects. Substantial changes to the API or
-   main workflow also need the [agent usability review](./CONTRIBUTING.md#before-a-release), which
-   works from a packed build, so nothing has to be published for it. Record the reviewed commit,
-   findings and limits in the PR. Follow up on material fixes.
+   release review of compatibility, implementation, the package, docs and unresolved defects. Scale
+   the depth to the changes and record the scope and limits of any evidence reused from earlier
+   reviews. Substantial API or main workflow changes need the [agent usability
+   review](./CONTRIBUTING.md#before-a-release) of the packed build. Record the reviewed commit,
+   findings and evidence limits. Use the [focused re-check](./CONTRIBUTING.md#triage-findings) for
+   fixes.
 4. Commit the complete candidate. From a clean checkout with `.nvmrc` selected and `npm ci`
    complete:
 
@@ -83,12 +81,11 @@ explains the earlier related repairs without claiming they complete every schema
    npm run release:prepare
    ```
 
-   This compares the tested versions, clears only the local generated `dist/`, then runs
-   type/format/lint checks, a fresh build, behavior/socket tests, the release tooling tests,
-   executable docs, the site/link checks, and the dependency audits below. It packs once, installs
-   that tarball into an isolated consumer with Effect 4.1.7, verifies strict declarations and every
-   export, and executes the synthetic example. It then installs and verifies the **same bytes** with
-   the Effect 4.0.7 peer floor and a TypeScript 7.0.2 consumer. No package or release is published.
+   This checks the matrix, clears the local generated `dist/`, and runs type, format and lint
+   checks, a fresh build, behavior and socket tests, release tooling tests, executable docs, site
+   and link checks, and dependency audits. It packs once and tests installation of those exact bytes
+   in isolated consumers with the current Effect peer, the peer floor, and the newer TypeScript
+   compiler. Each consumer verifies strict declarations, every export and the synthetic example.
 
    The production audit (`--omit=dev`) requires zero findings. The full audit blocks
    moderate-or-higher advisories unless [explicitly allowed](./scripts/release-audit.mjs) by
@@ -108,34 +105,28 @@ explains the earlier related repairs without claiming they complete every schema
    gh workflow run release.yml --ref main -f version=VERSION
    ```
 
-   Require the whole run to succeed at the exact merged commit. It repeats candidate preparation on
-   Linux and Windows, repeats the build, tests and package check on the newest Node.js 26 on both,
-   runs `npm test` with Effect 4.0.7 and its `@effect/vitest`, because the library reads Effect's
-   schema structure and the peer floor has to pass the behavior tests, not just the consumer
-   fixture, and checks all four hostile-suite lanes on Linux against that same library SHA: Node
-   source, Chromium source, packed Node/declarations and the built Chromium app. The suite is pinned
-   to a reviewed commit in the workflow and stays in its independent history. Its package build is
-   independently qualified; the isolated consumers qualify the actual release tarball.
+   Require the whole run to succeed at the exact merged commit. The workflow qualifies that SHA
+   across the [matrix](./docs/limits.md#tested-configurations), including the peer floor and the
+   four lanes of the pinned hostile suite. The library composes Effect's unstable Schema and HTTP
+   modules and reads public HTTP fields. A minor or patch update can change behavior, so exercise
+   the floor through the behavior suite as well as the consumer fixture. The full source floor lane
+   uses the [saved-lockfile procedure](./CONTRIBUTING.md#development-and-verification), also used in
+   ordinary CI. The current-peer lane covers the existing comparison whose Effect helper is
+   unavailable at the floor.
 
-   The full source peer-floor lane uses the [saved-lockfile procedure in
-   CONTRIBUTING](./CONTRIBUTING.md#development-and-verification). Only Effect and its matching test
-   helpers may change; the guard rejects unrelated tooling drift before installing the generated
-   lockfile with `npm ci`. It runs in ordinary CI too. Its existing comparison with an Effect helper
-   unavailable at 4.0.7 remains explicitly skipped; the current-peer lane covers that comparison.
-
-   Retain the Actions run and results in the release PR. Pending, skipped or failing required work
-   is not release evidence. A subsequent code or tooling change requires fresh qualification.
+   Retain the Actions run, candidate SHA and results in the release PR. Pending, skipped or failing
+   required work cannot qualify a release. Qualify again if the release candidate changes.
 7. Download `candidate-ubuntu-latest` from that successful run. Use its tarball for publication; do
    not rebuild it. `candidate-windows-latest` and `hostile-suite-results` are supporting evidence.
    Check the manifest's source commit, package identity/version, complete assets, and `SHA256SUMS`.
 
 ## Publish on GitHub
 
-Create the release at the qualified full commit SHA with the tested assets and consumer release
-notes introducing the release article and relevant changes. Link the detailed changelog rather than
-copying its maintenance log. Supply explicit version, target and prerelease state. The notes link
-the qualification PR/run, remaining limits and any pending review. After qualification and
-authorization, for example:
+Create the release at the qualified full commit SHA with the tested assets and a short summary of
+consumer changes. Link the release note for migration guidance when it applies. Link the detailed
+changelog rather than copying its maintenance log. Supply explicit version, target and prerelease
+state. The notes link the qualification PR/run, remaining limits and any pending review. After
+qualification and authorization, for example:
 
 ```sh
 gh release create VERSION ./artifacts/VERSION/* --target COMMIT \
@@ -162,8 +153,8 @@ the release URL, tag target and checksum.
 
 The package exists on npm and its trusted publisher is configured, so publication needs only the
 workflow below. [Issue #68](https://github.com/viell-dev/slop-effect-schema-http/issues/68) records
-that setup. Do not upload `0.1.0-rc.1` again; the `rc` tag retains that candidate. A stable
-publication advances `latest`.
+that setup. The npm `rc` tag retains `0.1.0-rc.1`. Leave it in place. Removing it requires the
+owner's npm account and no release step depends on it. A stable publication advances `latest`.
 
 ### Publish a qualified version
 

@@ -11,11 +11,11 @@ import process from "node:process";
 // not every pull request: a routine dependency update merges without a release and cannot edit
 // prose. Between releases the documents keep describing the last qualification.
 
-// The section of each document that describes the current matrix. Anything outside it, such as a
-// release history, keeps the versions it recorded.
-export const matrixSections = {
-  "docs/limits.md": "## Compatibility and scope",
-  "CONTRIBUTING.md": "## Development and verification",
+const matrixFile = "docs/limits.md";
+const matrixHeading = "### Tested configurations";
+const matrixLink = "./docs/limits.md#tested-configurations";
+const guideSections = {
+  "CONTRIBUTING.md": "## Before a release",
   "RELEASING.md": "## Prepare a candidate",
 };
 
@@ -30,7 +30,7 @@ const sectionOf = (text, heading) => {
   return lines.slice(start, end === -1 ? undefined : end).join("\n");
 };
 
-/** What each document must state, and the versions it may state, for the checkout at `root`. */
+/** The qualification statements and allowed tool versions for the checkout at `root`. */
 export function testedStatements(root = ".") {
   const read = (path) => readFileSync(join(root, path), "utf8");
   const workflow = (name) => read(`.github/workflows/${name}`);
@@ -86,30 +86,17 @@ export function testedStatements(root = ".") {
   const testedEffect = `Effect ${effectFloor} and ${effect}`;
   return {
     suiteCommit,
-    statements: {
-      "docs/limits.md": [
-        `Node.js ${nodeVersion.split(".")[0]} or ${newestNode} on Windows or Linux`,
-        testedNode,
-        testedEffect,
-        `strict TypeScript consumers using ${compiler} and ${consumerCompiler}`,
-        `\`${manifest.engines.node}\``,
-      ],
-      "CONTRIBUTING.md": [
-        testedNode,
-        testedEffect,
-        `TypeScript ${compiler} and ${consumerCompiler} consumers`,
-        `effect@${effect}`,
-        `remains TypeScript ${compiler}`,
-        `consumers with TypeScript ${consumerCompiler}`,
-        ...(playwright ? [`Playwright ${playwright}`] : []),
-      ],
-      "RELEASING.md": [
-        `consumer with Effect ${effect}`,
-        `Effect ${effectFloor} peer floor`,
-        `TypeScript ${consumerCompiler} consumer`,
-        `newest Node.js ${newestNode}`,
-      ],
-    },
+    supportStatements: [
+      `Node.js ${nodeVersion.split(".")[0]} or ${newestNode} on Windows or Linux`,
+      `\`${manifest.engines.node}\``,
+    ],
+    matrixStatements: [
+      `**Release ${manifest.version}.**`,
+      testedNode,
+      testedEffect,
+      `strict TypeScript consumers using ${compiler} and ${consumerCompiler}`,
+      ...(playwright ? [`Playwright ${playwright}`] : []),
+    ],
     versions: {
       "Node.js": [nodeVersion],
       Effect: [effectFloor, effect],
@@ -119,36 +106,52 @@ export function testedStatements(root = ".") {
   };
 }
 
-/** Throw if a document's current matrix disagrees with the files that set it. */
+/** Throw if the release matrix disagrees with the checkout or a guide omits its link. */
 export function checkTestedVersions(root = ".", note = console.log) {
-  const { statements, suiteCommit, versions } = testedStatements(root);
+  const { matrixStatements, supportStatements, suiteCommit, versions } =
+    testedStatements(root);
   if (!versions.Playwright) {
     const prefix = process.env.GITHUB_ACTIONS === "true" ? "::notice::" : "";
     note(
       `${prefix}Skipped the Playwright version: the hostile suite commit ${suiteCommit} is not in this checkout.`,
     );
   }
-  for (const [file, phrases] of Object.entries(statements)) {
-    const text = sectionOf(
-      readFileSync(join(root, file), "utf8"),
-      matrixSections[file],
-    ).replace(/\s+/g, " ");
-    for (const phrase of phrases) {
+  const limits = readFileSync(join(root, matrixFile), "utf8");
+  const support = sectionOf(limits, "## Compatibility and scope").replace(
+    /\s+/g,
+    " ",
+  );
+  const matrix = sectionOf(limits, matrixHeading).replace(/\s+/g, " ");
+  for (const [section, statements] of [
+    [support, supportStatements],
+    [matrix, matrixStatements],
+  ]) {
+    for (const phrase of statements) {
       assert.ok(
-        text.includes(phrase),
-        `Update the tested versions in ${file}: expected "${phrase}"`,
+        section.includes(phrase),
+        `Update the tested versions in ${matrixFile}: expected "${phrase}"`,
       );
     }
-    // A version left behind in another sentence of the same section.
-    for (const [, tool, ...stated] of text.matchAll(
-      /\b(Node\.js|Effect|TypeScript|Playwright) (\d+\.\d+\.\d+)(?: and (\d+\.\d+\.\d+))?/g,
-    )) {
-      for (const version of stated.filter(Boolean)) {
-        assert.ok(
-          versions[tool]?.includes(version) ?? true,
-          `${file} states ${tool} ${version}, which is not a tested version`,
-        );
-      }
+  }
+  for (const [, tool, ...stated] of matrix.matchAll(
+    /\b(Node\.js|Effect|TypeScript|Playwright) (\d+\.\d+\.\d+)(?: and (\d+\.\d+\.\d+))?/g,
+  )) {
+    for (const version of stated.filter(Boolean)) {
+      assert.ok(
+        versions[tool]?.includes(version) ?? true,
+        `${matrixFile} states ${tool} ${version}, which is not a tested version`,
+      );
     }
+  }
+  for (const [file, heading] of Object.entries(guideSections)) {
+    const guide = readFileSync(join(root, file), "utf8");
+    assert.ok(
+      sectionOf(guide, heading).includes(`](${matrixLink})`),
+      `Link to the qualification matrix in ${file}`,
+    );
+    assert.ok(
+      !guide.split("\n").includes(matrixHeading),
+      `Keep the qualification matrix in ${matrixFile} and link to it from ${file}`,
+    );
   }
 }

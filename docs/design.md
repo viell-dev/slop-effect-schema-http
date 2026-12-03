@@ -5,6 +5,21 @@ application, Effect, or the HTTP provider. Start with [Getting started](./gettin
 the [module guides](./api.md) for examples; use this page when you need precise rules. Changes to
 these guarantees follow the [compatibility policy](./versions.md#compatibility-policy).
 
+## Decisions
+
+- Keep the library [as permissive as possible](#principles) and [join path text
+  exactly](#the-path-is-joined-exactly). The chosen HTTP client and platform control what is sent.
+- Give each [query or header group](./schema-groups.md) either one schema or raw values. Pass each
+  schema-backed input through Effect as one whole value with strict parse options by default.
+  [#418](https://github.com/viell-dev/slop-effect-schema-http/issues/418) withdrew the earlier
+  no-silent-drop and kept-or-refused rules, including the checking that enforced them.
+- Use an agent usability review of a packed build for substantial API or workflow changes after
+  `0.1.0`. Reconsider when the owner has time to use the library.
+  [#94](https://github.com/viell-dev/slop-effect-schema-http/pull/94) records the decision.
+- Document Effect's surprising behavior as a limit or report a suspected defect upstream.
+  [#41](https://github.com/viell-dev/slop-effect-schema-http/issues/41#reporting-to-effect) records
+  the owner's permission for further reports until an Effect maintainer says otherwise.
+
 ## The main workflow
 
 An application writes a definition once, near the integration, and adjusts it where it is used. A
@@ -132,13 +147,12 @@ issues in a composite, the application form's first, and only one when their mes
 For `Body.jsonSchema` the codec is `Schema.toCodecJson(schema)` and the write is Effect's
 `HttpBody.json`, the same as Effect's `HttpBody.jsonSchema`.
 
-**The library is never worse than plain Effect.** For every group and body binding, tests compare
-what a request carries, or the error it fails with, with the same calls made directly on the same
-value with the same options and codec. A difference is a defect in the library. Everything else
-Effect does with a value is Effect's behaviour:
-[Limits](./limits.md#effect-behaviour-the-library-does-not-correct) lists the surprising cases, and
-the ones that look like defects in Effect are reported upstream. The library does not work around
-them.
+For ordinary data in either the application form or the wire form, the schema pass agrees with the
+same direct Effect calls on acceptance, refusal and the encoded value, using the same options and
+codec. For proxies, accessors with side effects, inherited input values or objects of the wrong
+kind, the guarantee is limited to avoiding a crash, hang or leak.
+[Limits](./limits.md#effect-behaviour-the-library-does-not-correct) records surprising Effect
+behavior. Suspected Effect defects belong upstream.
 
 The library's own checks sit outside the schema: the shape of a group, below, and the writers that
 turn an encoded value into a path segment, query entries, header lines or a body. A writer refuses

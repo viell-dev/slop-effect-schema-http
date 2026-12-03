@@ -88,36 +88,49 @@ compiler past the lint tools' supported range.
 
 ### Effect updates
 
-Adopt each Effect release as soon as it is published. Do not wait for Dependabot's monthly batch or
-for the release to reach some age. The library composes Effect's Schema and HTTP modules, which are
-unstable upstream, and reads their structure, so a minor or patch release can change what the
-library does. The peer range admits every new release, so applications can install one on the day it
-appears, and this project has to find out first whether the library still works with it.
+Adopt each compatible Effect release as soon as it is published
+([#427](https://github.com/viell-dev/slop-effect-schema-http/pull/427)). The library composes
+Effect's unstable Schema and HTTP modules and reads public HTTP fields. Input uses the public Schema
+API. The parser passes the schema's AST to the diagnostic constructor when both forms fail. A minor
+or patch release can change what the library does. Applications can install a release within the
+peer range as soon as it appears.
 
-The [Effect release check](./.github/workflows/effect-release.yml) runs hourly. While a branch locks
-an older Effect than npm's `latest`, it keeps one issue titled `Adopt Effect VERSION` open, updates
-it when another release appears, and closes it once every branch locks the release. Act on that
-issue, or on a release found any other way, without delay:
+The scheduled [Effect release check](./.github/workflows/effect-release.yml) compares npm's `latest`
+with the declared peer range and the versions locked on the three branches. It tracks compatible
+updates in an `Adopt Effect VERSION` issue until all three branches adopt the release. For a release
+outside the range, such as Effect 5 under `^4.0.7`, it opens a compatibility assessment. The check
+manages only issues it created. Follow these steps for a compatible release, including one you find
+ahead of the check.
 
-1. Check that the release is npm's `latest`, not a beta, rc or snapshot, and that it comes from
-   Effect's usual source: published from the `Effect-TS/effect` repository by GitHub Actions with
-   provenance, which `npm audit signatures` verifies after installation. Read its release notes and
-   changelog for changes to the modules the library and the suites use.
-2. Update `main`, `hostile-servers-test` and `warded-test`, each in its own pull request. Move
-   `effect` and every `@effect/*` package the branch uses to the same version, and change nothing
-   else in the lockfile that the new release does not require.
-3. Run the branch's required checks, and on `hostile-servers-test` all four lanes. Record the
-   release-notes review, the provenance check and the results in the pull request.
-4. When a check fails because of the release, establish whether the library or Effect is at fault
-   before changing anything, and never weaken a test to let the update pass. A library defect
-   already affects applications, because the peer range admits the release: file it, fix it and
-   release the fix. Unexpected Effect behaviour is reported to Effect and recorded in the
-   [dependency overview](https://github.com/viell-dev/slop-effect-schema-http/issues/41). Where the
-   suites relied on behaviour the release changed as documented, update them to it.
+1. Read the upstream release notes for changes to the modules the library and suites use. Confirm
+   the stable version and the usual `Effect-TS/effect` provenance with `npm audit signatures` after
+   installation.
+2. For the `main` update, substitute the exact version for `VERSION` in the commands below. On
+   `hostile-servers-test` and `warded-test`, use the same install commands with `effect` and each
+   matching `@effect/*` development dependency already used on that branch. Keep unrelated lockfile
+   changes out. Open one pull request per branch.
 
-Adopting a release for development changes neither the peer range nor its floor. The tested versions
-in this guide and in Limits move at the next release, as [Hostile-server integration
-tests](#hostile-server-integration-tests) explains.
+   ```sh
+   npm install --save-dev --save-exact effect@VERSION @effect/vitest@VERSION
+   npm ci
+   npm test
+   ```
+
+3. Use the ordinary branch checks for each PR. On `main`, CI runs the tests with the new peer and
+   repeats them at the floor using the saved-lockfile procedure above. The suites run their own CI
+   against the new Effect, including all four hostile lanes. Record the release-notes review,
+   provenance and test results. Use the [release procedure](./RELEASING.md) when preparing a package
+   for publication.
+4. Compare unexpected behavior with the same direct Effect calls before making changes. For a
+   library defect affecting an admitted peer, file, fix and release it. Record unexpected Effect
+   behaviour in the [dependency
+   overview](https://github.com/viell-dev/slop-effect-schema-http/issues/41) and apply the [review
+   triage](#triage-findings). Update suite expectations when they relied on behavior the release
+   changed as documented. Keep the required checks intact.
+
+For a compatibility assessment, record the upstream changes and probe the library and suite
+compatibility before proposing a peer-range change. A routine update leaves the declared range and
+the last release's tested versions as recorded.
 
 ### Dependency advisories
 
@@ -169,8 +182,11 @@ Keep core construction, compilation and combinator cases in `Request.test.ts` an
   `Request.fields.test.ts`, `Request.path.test.ts` and `Request.body.test.ts`.
 - Request schema reading, its parity with plain Effect and the parse options belong in
   `Request.schema-input.test.ts`; a group's shape and an omitted group belong in
-  `Request.groups.test.ts` and `Request.omittable.test.ts`. A parity case compares the library with
-  the same Effect calls made directly, and a difference is a defect in the library.
+  `Request.groups.test.ts` and `Request.omittable.test.ts`. The [parity
+  promise](./docs/design.md#a-schema-has-two-sides) covers ordinary data in the application or wire
+  form. Compare with the same direct Effect calls and options. For proxies, side-effecting
+  accessors, inherited values and inputs of the wrong kind, the guarantee is limited to avoiding a
+  crash, hang or leak.
 - Operation retry/timeout/attempt behavior, logging, mapping and variants belong in
   `Operation.policy.test.ts`, `Operation.logging.test.ts`, `Operation.mapping.test.ts` and
   `Operation.variants.test.ts`. Real transport cases stay in `Operation.socket.test.ts`.
@@ -254,12 +270,13 @@ version's [GitHub release](https://github.com/viell-dev/slop-effect-schema-http/
 comparisons. On Linux, its command checks both downloaded assets; in PowerShell, run its comparison
 once for the tarball and once with `$archive = "release-check.mjs"`.
 
-In an empty directory with those verified files, run this, with `VERSION` replaced by the exact
-version:
+In an empty directory with those verified files, replace `VERSION` with the package version and
+`EFFECT_VERSION` with the release's tested current peer in
+[Limits](./docs/limits.md#tested-configurations).
 
 ```sh
 npm init -y
-npm install --ignore-scripts ./viell-effect-schema-http-VERSION.tgz effect@4.1.7
+npm install --ignore-scripts ./viell-effect-schema-http-VERSION.tgz effect@EFFECT_VERSION
 node release-check.mjs
 ```
 
@@ -285,15 +302,9 @@ commit, provider, and lane; do not extrapolate cookie, redirect, header, or CORS
 platforms. The packed lane uses the suite's dependencies; the isolated consumer check above verifies
 the package separately from that suite.
 
-The current release matrix uses Node.js 24.22.2 and the newest Node.js 26 on Windows/Linux, Effect
-4.0.7 and 4.1.7, TypeScript 6.0.3 and 7.0.2 consumers, and Chromium supplied by Playwright 1.65.1.
-Playwright is test infrastructure, not a consumer dependency. The checked-out suite lockfile and
-release workflow own the exact tool versions; record them with qualification evidence when updating
-the matrix. These versions say what the last release was qualified on, so a routine dependency
-update leaves them alone. `npm run release:prepare` compares them with `package.json`,
-`package-lock.json`, `.nvmrc`, its own options, the workflows and the suite's lockfile at its pin,
-and refuses a disagreement. It skips the Playwright version, with a note, in a checkout without that
-commit; release qualification fetches the history that has it.
+Keep schema-input comparisons in the library tests. The hostile and request-head (`warded-test`)
+suites get a case only when a real service, browser or installation boundary reveals behavior the
+library tests cannot show.
 
 ## Documentation site
 
@@ -326,24 +337,22 @@ Document ownership follows the reader's task: Request/Body teach ordinary bindin
 `docs/schema-input.md` owns how a value is read, the parse options and what is sent;
 `docs/schema-groups.md` owns how a group's schema relates to raw declarations; Limits owns runtime
 compatibility, the Effect behaviour the library does not correct, and recovery; Design owns
-architectural invariants; release articles own chronological deltas. Keep editor docblocks
+architectural invariants; release notes describe changes for consumers. Keep editor docblocks
 self-contained for the common rule and material failure caveats, then link the reference instead of
-repeating every proof condition. When a rule changes, review its owning reference, affected task
-example, editor comment, active caveat and migration together. Preserve existing URLs/anchors with
-short onward links when moving details.
+repeating every implementation detail. When a rule changes, review its owning reference, affected
+task example, editor comment, active caveat and migration together. Preserve existing URLs/anchors
+with short onward links when moving details.
 
 README provides purpose, a small example, installation and navigation. The site describes the
-behavior of the version it documents. Release articles under `docs/release-notes/` explain what
-changes for consumers, with examples and migration links where useful. Start with what input or
-action changes, its previous result and the decisive new condition. Identify a typing-only repair,
-an extension of an existing runtime repair, or a separate defect before explaining proof mechanics.
-A shared running example must name what changed between releases. Keep the current article visible,
-and put older articles in the collapsed archive and release-history index. `CHANGELOG.md` records
-the complete history, including maintenance, and `docs/changelog.md` includes that one source. Keep
-compatibility requirements and versioned install commands where readers need them. This guide owns
-development and verification procedures; RELEASING owns publication and deployment; issues and PRs
-own investigations and delivery evidence. Do not copy those procedures or progress narratives into
-user pages or AGENTS.md.
+behavior of the version it documents. Release notes explain what changes for consumers. State the
+previous result, the affected input or action and the new behavior. For breaking changes, give the
+shortest migration guidance that lets a caller update. Execute an example when callers need one to
+make the change. Keep the release-history index and the current release links usable. `CHANGELOG.md`
+records the complete history, including maintenance, and `docs/changelog.md` includes that one
+source. Keep compatibility requirements and versioned install commands where readers need them. This
+guide owns development and verification procedures; RELEASING owns publication and deployment;
+issues and PRs own investigations and delivery evidence. Do not copy those procedures or progress
+narratives into user pages or AGENTS.md.
 
 VitePress `2.0.0-alpha.21` is pinned exactly; it is a prerelease. The public default site describes
 the newest stable installable release, or the newest GitHub candidate before stable. See the public
@@ -362,16 +371,16 @@ The first command type-checks `examples/**/*.ts` without `skipLibCheck`, checks 
 against generated declarations, requires a docblock on every member of a public interface, resolves
 every `{@link}`, and type-checks every `@example` and standalone Markdown TypeScript block. A
 Markdown fence the compiler does not see fails unless `scripts/check-doc-examples.mjs` lists it with
-a reason. It then executes all three introductory guides, the current release's migration example,
-the schema input reference, all eight module examples and every recipe through the built package's
-public entry points. Snippets of release articles before 0.21 live in `examples/archive/` and show
-that release's behaviour; they are neither type-checked nor run. The pages import their code regions
-directly. Examples use synthetic clients and make no external requests; runtime assertions verify
-the shown results. When changing onboarding, also copy its displayed snippets into a fresh consumer
-of the published version and run the documented commands without a checkout. `docs:build` builds the
-static site, fails on VitePress dead links or missing snippets, and checks rendered internal pages,
-assets, anchors and package facts. Those facts include the rendered `library-version`, the release
-status paragraphs, every install command, that each page is in the site navigation or deliberately
+a reason. It then executes all three introductory guides, the active migration examples, the schema
+input reference, all eight module examples and every recipe through the built package's public entry
+points. Snippets of release articles before 0.21 live in `examples/archive/` and show that release's
+behaviour; they are neither type-checked nor run. The pages import their code regions directly.
+Examples use synthetic clients and make no external requests; runtime assertions verify the shown
+results. When changing onboarding, also copy its displayed snippets into a fresh consumer of the
+published version and run the documented commands without a checkout. `docs:build` builds the static
+site, fails on VitePress dead links or missing snippets, and checks rendered internal pages, assets,
+anchors and package facts. Those facts include the rendered `library-version`, the release status
+paragraphs, every install command, that each page is in the site navigation or deliberately
 unlisted, and that the commands, workflows, inputs and jobs named in this guide and RELEASING exist.
 External links are reviewed separately. `docs:dev` starts the local development server;
 `docs:preview` serves the production build on `127.0.0.1`. It uses the Vite preview server shipped
@@ -407,6 +416,24 @@ follow-up issues, and whether a separate reviewer was warranted. Do not broaden 
 unrelated findings; record and triage them separately. Use synthetic examples without credentials or
 private data.
 
+### Triage findings
+
+For a review finding or new adversarial input, check the documented promise and compare input
+behavior with the same direct Effect calls, using the same options and codec. Rate how likely a
+consumer is to meet the case as common, plausible, unusual or contrived. Prioritize realistic uses.
+Keep a constructed case only if it exposes a crash, hang, leak or broken documented promise. Close
+other contrived findings with a one-line disposition. Add an integration case only when the defect
+is visible across a real service, browser or installation boundary.
+
+Use the same likelihood rating to decide what to report upstream. Reproduce the behavior in Effect
+alone and lead with a realistic example where one exists. Put relevant limits on the [Limits
+page](./docs/limits.md) and report suspected upstream defects to Effect. Preserve Effect's behavior
+in the library.
+
+Plan one review and one focused re-check of its fixes. End the review cycle when that re-check finds
+no product defect. Before opening another round, record the specific unresolved risk. The author can
+correct later wording findings directly.
+
 ## Issues and labels
 
 Report a defect with the [bug report
@@ -421,31 +448,20 @@ depends on the answer. Blocked work links its dependency. The catalog in
 
 ## Before a release
 
-Follow [RELEASING.md](./RELEASING.md). While the package remains `0.x`, compatible fixes raise the
-patch number and breaking changes raise the minor number, with migration guidance in the release
-article. Every publication needs its own qualification; a publishable package does not establish
-release readiness.
+Follow [RELEASING.md](./RELEASING.md) for exact-candidate qualification, release review and
+publication. The [qualification matrix](./docs/limits.md#tested-configurations) records the
+configurations checked for the last release. Batch related user-facing changes and document how to
+update for a breaking change. Routine Effect adoption uses the [branch checks](#effect-updates).
+Every package publication needs qualification of its own candidate.
 
-Every release needs exact-commit checks, isolated installation, all hostile lanes, an independent
-deep review, verified artifacts and public documentation. A release may use prior review evidence
-for unchanged code, with scope and limits recorded. Fix material findings and independently review
-the affected changes; no review substitutes for required checks.
+For `0.1.0`, the owner chose a documentation read-through as the human checkpoint, as
+[#2](https://github.com/viell-dev/slop-effect-schema-http/issues/2) and
+[#67](https://github.com/viell-dev/slop-effect-schema-http/issues/67) record. Agents supplied the
+functional verification.
 
-Agents own functional verification and investigation of reproducible defects. The human release
-checkpoint assesses whether the documentation and workflow are understandable; it is not a request
-to find bugs missed by tests or agent review.
-
-Substantial changes to the API or main workflow get an agent usability review in place of a human
-use pass, as the owner decided in
-[#92](https://github.com/viell-dev/slop-effect-schema-http/issues/92). A separate agent with fresh
-context works through the changed API and guides as a new user would and reports what is confusing
-or awkward. The release pull request records the result. This is not evidence of human use. The
-owner may still comment on what they notice while reading the documentation; treat those comments as
-consumer reports, not as a step a release waits for. Reconsider this scope when the owner has time
-to use the library themselves.
-
-Routine fixes may reuse relevant evidence, with its limits recorded. No review changes the required
-automated gates.
-
-[RELEASING](./RELEASING.md#release-goal-and-human-checkpoint) links the first stable release's
-agreed goal.
+For substantial API or main workflow changes after `0.1.0`,
+[#94](https://github.com/viell-dev/slop-effect-schema-http/pull/94) records the project's exception
+to a human use pass. A separate agent with fresh context uses the packed build and its guides as a
+new user would and records what was confusing or awkward in the release PR. Reconsider the exception
+when the owner has time to use the library. Record a human documentation read-through, agent use and
+human runtime use separately. Treat informal owner feedback as a consumer report.
