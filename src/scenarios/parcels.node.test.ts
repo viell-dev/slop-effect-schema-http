@@ -188,17 +188,16 @@ describe("parcels: what the server wrote", () => {
           ),
           context,
         ).toEqual(Option.some(sessionCookies));
-        // As through every provider: one cookie for each name, the later `sid`'s, pinned in
-        // `parcels.test.ts` with its issue.
+        // As through every provider: each cookie the response set, in order, as `parcels.test.ts`
+        // shows with its issue.
         expect(
-          Object.fromEntries(
-            Object.entries(metadata.cookies.cookies).map(([cookie, value]) => [
-              cookie,
-              value.value,
-            ]),
-          ),
+          metadata.cookies.cookies.map(({ name, value }) => [name, value]),
           context,
-        ).toEqual({ sid: "", csrf: "c-2" });
+        ).toEqual([
+          ["sid", "s-2"],
+          ["csrf", "c-2"],
+          ["sid", ""],
+        ]);
       }).pipe(Effect.scoped),
     );
   }

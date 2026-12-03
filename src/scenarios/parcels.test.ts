@@ -103,7 +103,8 @@ const expectServed = (
 };
 
 /** A cookie as the tests compare it. */
-const cookie = ({ value, options }: Cookies.Cookie) => ({
+const cookie = ({ name, value, options }: Cookies.Cookie) => ({
+  name,
   value,
   path: options?.path,
   expires: options?.expires?.toISOString(),
@@ -418,7 +419,7 @@ describe("parcels", () => {
           const { metadata } = sent.value!;
           if (lane.name === "browser") {
             // Chromium hides `Set-Cookie` from the page, as the library documents.
-            expect(metadata.cookies.cookies, context).toEqual({});
+            expect(metadata.cookies.cookies, context).toEqual([]);
             expect(metadata.headers["set-cookie"], context).toBeUndefined();
             expect(metadata.headerLines._tag, context).toBe("None");
             return;
@@ -438,30 +439,25 @@ describe("parcels", () => {
           } else {
             expect(metadata.headerLines._tag, context).toBe("None");
           }
-          // Every provider shows all three lines, and the metadata parses each, but keeps one cookie
-          // for each name: the later `sid`, which clears v1's cookie on its own path, takes the
-          // place of the session. Pinned as observed: the documentation promises the cookies the
-          // response set, https://github.com/viell-dev/slop-effect-schema-http/issues/356.
-          expect(
-            Object.fromEntries(
-              Object.entries(metadata.cookies.cookies).map(([name, value]) => [
-                name,
-                cookie(value),
-              ]),
-            ),
-            context,
-          ).toEqual({
-            sid: {
-              value: "",
-              path: "/v1",
-              expires: "1970-01-01T00:00:00.000Z",
-            },
-            csrf: {
+          // Every provider shows all three lines, and the metadata keeps each cookie the response
+          // set, in order: both `sid` cookies stay, apart by their paths, as the documentation
+          // promises. Effect 4.2 keeps them all; earlier versions kept one cookie for each name
+          // (https://github.com/viell-dev/slop-effect-schema-http/issues/356).
+          expect(metadata.cookies.cookies.map(cookie), context).toEqual([
+            { name: "sid", value: "s-2", path: "/", expires: undefined },
+            {
+              name: "csrf",
               value: "c-2",
               path: "/",
               expires: "2027-12-01T08:00:00.000Z",
             },
-          });
+            {
+              name: "sid",
+              value: "",
+              path: "/v1",
+              expires: "1970-01-01T00:00:00.000Z",
+            },
+          ]);
         }).pipe(Effect.scoped),
     );
 
