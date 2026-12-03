@@ -22,24 +22,28 @@ const query: Send = (origin) =>
     Request.get(`${origin}/x`).pipe(Request.query(Pairs as never)),
     response,
   ).execute({ query: new Map([["x-value", "once"]]).entries() } as never);
-const headers: Send = (origin) =>
-  Operation.make(
-    Request.get(`${origin}/x`).pipe(Request.headers(Pairs as never)),
-    response,
-  ).execute({ headers: new Map([["x-value", "once"]]).entries() } as never);
+const headers =
+  (input: () => unknown): Send =>
+  (origin) =>
+    Operation.make(
+      Request.get(`${origin}/x`).pipe(Request.headers(Pairs as never)),
+      response,
+    ).execute({ headers: input() } as never);
 
 type WireCase = {
   readonly name: string;
   readonly send: Send;
-  readonly expected: {
-    readonly method: "GET" | "POST";
-    readonly target: string;
-    readonly body?: string | ReadonlyArray<number>;
-    readonly headers?: ReadonlyArray<readonly [string, string]>;
-    readonly multipartFields?: ReadonlyArray<readonly [string, string]>;
-  };
+  readonly expected: Wire;
 };
-export type Wire = WireCase["expected"];
+export type Wire =
+  | {
+      readonly method: "GET" | "POST";
+      readonly target: string;
+      readonly body?: string | ReadonlyArray<number>;
+      readonly headers?: ReadonlyArray<readonly [string, string]>;
+      readonly multipartFields?: ReadonlyArray<readonly [string, string]>;
+    }
+  | { readonly tag: "SchemaError"; readonly field: string };
 
 const Form = Body.formData.pipe(
   Body.encodeSchema(
@@ -56,8 +60,13 @@ export const wireCases = {
     },
     {
       name: "headers consume a one-shot iterator",
-      send: headers,
+      send: headers(() => new Map([["x-value", "once"]]).entries()),
       expected: { method: "GET", target: "/x", headers: [["x-value", "once"]] },
+    },
+    {
+      name: "Fetch combines repeated header values into one line",
+      send: headers(() => ({ "x-value": ["a", "b"] })),
+      expected: { method: "GET", target: "/x", headers: [["x-value", "a, b"]] },
     },
   ],
   "53a": [
@@ -111,6 +120,16 @@ export const wireCases = {
       name: "Fetch sends an empty POST",
       send: body(Body.empty, undefined),
       expected: { method: "POST", target: "/x", body: "" },
+    },
+  ],
+  "53e": [
+    {
+      name: "invalid JSON input fails before dispatch",
+      send: body(
+        Body.jsonSchema(Schema.Struct({ n: Schema.FiniteFromString })),
+        { n: "many" },
+      ),
+      expected: { tag: "SchemaError", field: '["n"]' },
     },
   ],
 } satisfies Record<string, ReadonlyArray<WireCase>>;

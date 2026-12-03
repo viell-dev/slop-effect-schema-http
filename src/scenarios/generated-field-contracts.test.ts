@@ -1,6 +1,5 @@
 /**
- * EXT-33: direct structs that generate omitted fields, checked through the customer list's public
- * contract and real HTTP in both lanes. Iterable output is consumed as entries, not own fields.
+ * EXT-33f: the customer list sees the query entries the schema's iterator yields.
  * Service documentation: services/business.md
  */
 import { expect, it } from "@effect/vitest";

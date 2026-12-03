@@ -10,6 +10,7 @@ const groups = {
   "53a": "[EXT-53a]",
   "53b": "[EXT-53b]",
   "53c": "[EXT-53c]",
+  "53e": "[EXT-53e]",
 } as const;
 
 for (const id of Object.keys(groups) as Array<keyof typeof groups>) {
