@@ -461,6 +461,10 @@ test("release preparation refuses a tested version the documents no longer state
     npm,
     `import fs from "node:fs";
 const args = process.argv.slice(2);
+if (args[0] === "--version") {
+  console.log(process.env.TEST_NPM_VERSION);
+  process.exit();
+}
 fs.appendFileSync(process.env.NPM_CALLS, args.join(" ") + "\\n");
 if (args[0] === "audit") {
   const result = ${JSON.stringify(auditResult())};
@@ -482,10 +486,18 @@ if (args[0] === "audit") {
     git("add", "--all");
     git("commit", "--quiet", "--no-gpg-sign", "--message", "candidate");
   };
-  const prepare = () =>
+  const pinned = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  ).packageManager.replace(/^npm@/, "");
+  const prepare = (version = pinned) =>
     spawnSync(process.execPath, [join(root, "scripts/prepare-release.mjs")], {
       encoding: "utf8",
-      env: { ...process.env, npm_execpath: npm, NPM_CALLS: calls },
+      env: {
+        ...process.env,
+        npm_execpath: npm,
+        NPM_CALLS: calls,
+        TEST_NPM_VERSION: version,
+      },
     });
 
   commit();
@@ -499,6 +511,11 @@ if (args[0] === "audit") {
   );
 
   rmSync(calls);
+  const unpinned = prepare("12.2.0");
+  assert.equal(unpinned.status, 1);
+  assert.match(unpinned.stderr, /requires the npm version pinned/);
+  assert.ok(!existsSync(calls), "The npm check precedes all release commands");
+
   const file = join(root, "package-lock.json");
   const lock = JSON.parse(readFileSync(file, "utf8"));
   lock.packages["node_modules/effect"].version = "999.0.0";
