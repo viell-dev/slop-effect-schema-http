@@ -7,9 +7,6 @@ import {
 } from "effect/http";
 import * as Inputs from "./internal/input.js";
 import * as InputOptions from "./internal/parse-options.js";
-import * as FormBody from "./internal/form-body.js";
-import * as JsonBody from "./internal/json-body.js";
-import { isBytes } from "./internal/object-brand.js";
 import { BodyWriteError, checkedBody } from "./internal/writer-error.js";
 
 /**
@@ -132,17 +129,10 @@ const decodeFailure = (
  * Read and write JSON without schema validation.
  *
  * @remarks
- * Encoding follows the value's own JSON reading, including `toJSON`, and fails with
- * `HttpBodyError`, naming the position, for a value JSON would omit or replace: a non-finite
- * number, a bigint, a function or symbol, `undefined` in an array, a defined enumerable symbol
- * field, an array's own field beside its positions, or an object whose content is not in its own
- * fields, such as a `Map`, binary data, a `Blob` or an `Error`. A `toJSON` result is checked the
- * same way; an invalid `Date` writes `null`, as its `toJSON` returns. An `undefined` object field
- * supplies nothing, and top-level `undefined` produces an empty outgoing body. Exceptions thrown
- * by getters, proxies and `toJSON` are defects. The checks add no nesting limit of their own.
- * Nesting deeper than the engine's own `JSON.stringify` allows fails with `HttpBodyError`. That
- * limit depends on the engine and its stack: Node 24 on Windows stops at about 4,700 levels, while
- * Node 26 on Linux writes over a million.
+ * Encoding delegates to Effect's `HttpBody.json`, which uses `JSON.stringify`. A non-finite
+ * number becomes `null`, an `undefined` object field is omitted, and top-level `undefined`
+ * produces an empty JSON body. If serialization throws, Effect returns `HttpBodyError` with
+ * the exception as its cause. Use a schema such as `Schema.Finite` to refuse non-finite numbers.
  *
  * An empty incoming body is a decoding failure. Use {@link jsonSchema} to validate application
  * values.
@@ -152,7 +142,7 @@ export const json: Codec<
   HttpBody.HttpBodyError,
   HttpClientError.HttpClientError
 > = make({
-  encode: JsonBody.encode,
+  encode: (value) => HttpBody.json(value),
   decode: (response) =>
     Effect.flatMap(response.text, (text) =>
       Effect.try({
@@ -181,12 +171,22 @@ export const text: Codec<
   encode: (value: string) =>
     checkedBody(() => {
       if (typeof value !== "string")
-        throw new BodyWriteError("Text", [], "must be a string");
+        throw new BodyWriteError("Text", "must be a string");
       return HttpBody.text(value);
     }),
   decode: (response) => response.text,
   mediaType: "text/plain",
 });
+
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype) as object,
+  Symbol.toStringTag,
+)!.get!;
+
+/** Whether a value is a `Uint8Array`, including a Node `Buffer` or one from another realm. */
+const isBytes = (value: unknown): value is Uint8Array =>
+  ArrayBuffer.isView(value) &&
+  Reflect.apply(typedArrayName, value, []) === "Uint8Array";
 
 /**
  * Read and write `Uint8Array` bodies as `application/octet-stream`.
@@ -204,7 +204,7 @@ export const bytes: Codec<
   encode: (value: Uint8Array) =>
     checkedBody(() => {
       if (!isBytes(value))
-        throw new BodyWriteError("Bytes", [], "must be a Uint8Array");
+        throw new BodyWriteError("Bytes", "must be a Uint8Array");
       return HttpBody.uint8Array(value);
     }),
   decode: (response) =>
@@ -220,21 +220,16 @@ export const bytes: Codec<
  * request declares replaces it, and without the boundary the body cannot be read. Decoding
  * delegates to the HTTP provider.
  *
- * A form is recognized as Fetch implementations recognize one, by its `FormData` tag and its
- * `append` method, so a form from another realm or implementation, such as the `undici` package
- * used with its own `fetch`, is sent as it is. Encoding anything else fails with `HttpBodyError`.
- * To build the form from a schema's fields, compose {@link encodeSchema} with
- * `Schema.fromFormData`.
+ * Effect's `HttpBody.formData` passes the prepared form to the transport as provided. The
+ * transport decides how to handle a value supplied outside the `FormData` type. To build a form
+ * from a schema's fields, compose {@link encodeSchema} with `Schema.fromFormData`.
  */
-export const formData: Codec<
-  FormData,
-  HttpBody.HttpBodyError,
-  HttpClientError.HttpClientError
-> = make({
-  encode: FormBody.encodeFormData,
-  decode: (response) => response.formData,
-  mediaType: "multipart/form-data",
-});
+export const formData: Codec<FormData, never, HttpClientError.HttpClientError> =
+  make({
+    encode: (value) => Effect.sync(() => HttpBody.formData(value)),
+    decode: (response) => response.formData,
+    mediaType: "multipart/form-data",
+  });
 
 /** A value that one URL-encoded field writes as its text. */
 export type UrlEncodedValue =
@@ -242,6 +237,7 @@ export type UrlEncodedValue =
   | number
   | bigint
   | boolean
+  | null
   | Redacted.Redacted<string | number | bigint | boolean>;
 
 /**
@@ -268,23 +264,24 @@ export type UrlEncodedInput =
  * Read and write form bodies using Effect's `UrlParams.UrlParams`.
  *
  * @remarks
- * Decoding gives `UrlParams`. Encoding takes `UrlParams`, as `UrlParams.fromInput` from
- * `effect/http` makes them, or what that reads: a record of fields, field pairs or
- * `URLSearchParams`, so `Body.encodeSchema` can supply a schema's fields. The media type is
- * `application/x-www-form-urlencoded`. Each pair writes its text: a string, a number, a bigint or
- * a boolean, or a redacted one. A value that reading would drop or write as something else, such as
- * `null`, a `Date`, a list inside a list, a symbol field or a list's own field beside its positions,
- * fails with `HttpBodyError` naming its field, and so does a malformed pair.
+ * Decoding gives `UrlParams`. Encoding delegates to Effect's `HttpBody.urlParams` and accepts
+ * prepared parameters, a record of fields, field pairs or `URLSearchParams`. Effect writes
+ * `null` as text, skips `undefined` fields in records, and uses bracket names for nested records
+ * and repeated names for lists. An exception from Effect's writer is a defect. Use
+ * {@link encodeSchema} to validate fields before they reach the writer.
  */
 export const urlEncoded: Codec<
   UrlParams.UrlParams,
-  HttpBody.HttpBodyError,
+  never,
   HttpClientError.HttpClientError,
   never,
   never,
   UrlEncodedInput
 > = make({
-  encode: FormBody.encodeUrlParams,
+  // UrlParams.Coercible types only Redacted<string>. Effect also stringifies redacted numbers,
+  // bigints and booleans at runtime, so the codec accepts those inputs too.
+  encode: (value) =>
+    Effect.sync(() => HttpBody.urlParams(value as UrlParams.Input)),
   decode: (response) => response.urlParamsBody,
   mediaType: "application/x-www-form-urlencoded",
 });
@@ -308,7 +305,7 @@ export const empty: Codec<
   encode: (value: void) =>
     checkedBody(() => {
       if (value !== undefined)
-        throw new BodyWriteError("Empty", [], "must have no value");
+        throw new BodyWriteError("Empty", "must have no value");
       return HttpBody.empty;
     }),
   decode: (response) =>
@@ -418,8 +415,8 @@ export const encodeSchema = <S extends Schema.Top>(contract: S) => {
  * `HttpBody.json`, as Effect's own `HttpBody.jsonSchema` does. The codec decides what a value
  * becomes. Where it hands a value on unchanged, as `Schema.Any` does and as `Schema.Struct({})`
  * does for the keys it keeps, the text is what `JSON.stringify` writes: `NaN` becomes `null` and a
- * `Map` becomes `{}`, and a failure such as a `bigint` is `HttpBodyError`. Use {@link json} with
- * {@link encodeSchema} for the checks {@link json} makes. Encoding failures occur before dispatch;
+ * `Map` becomes `{}`, and a failure such as a `bigint` is `HttpBodyError`. Use a schema such as
+ * `Schema.Finite` to refuse values before serialization. Encoding failures occur before dispatch;
  * an operation wraps response decoding failures in `Response.DecodeError`.
  *
  * Encoding takes one whole value in the schema's application form or its wire form, as

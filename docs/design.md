@@ -48,9 +48,8 @@ or configuration provider. Where Effect already defines a behavior, the library 
 
 - Schema-backed input goes through Effect's own schema calls, once, and the request carries what
   they write; see [A schema has two sides](#a-schema-has-two-sides).
-- `Body.jsonSchema` writes as `HttpBody.jsonSchema` does. `Body.json` writes with the engine's
-  `JSON.stringify`, as `HttpBody.json` does, but first refuses a value that writer would omit or
-  replace; see [Bodies](#bodies).
+- `Body.json`, `Body.urlEncoded`, and `Body.formData` delegate to Effect's body writers.
+  `Body.jsonSchema` uses Effect's canonical JSON codec and JSON writer. See [Bodies](#bodies).
 - `Policy.transient` follows the classification of `HttpClient.retryTransient`.
 - `Policy.retryAfterDelay` reads `Retry-After` with `Headers.parseRetryAfter`.
 - Requests are dispatched through the `HttpClient` service, so client middleware and providers apply
@@ -63,8 +62,9 @@ composition. For example, `UrlEncoding` is a context reference with a replacemen
 
 **As permissive as possible on its own end.** Everything in the library is meant to be composable,
 configurable or replaceable. It lets through as much as it can: it does not rewrite what a request
-declares, and it refuses a request only for something the consumer chose, such as a schema, or
-because a URL cannot be rendered at all.
+declares, and it refuses a request only for something the consumer chose, such as a schema or a body
+representation checked by `Body.text`, `Body.bytes` or `Body.empty`, or because a URL cannot be
+rendered at all.
 
 The library passes the request you declared to the HTTP client you chose, and its promise stops
 there. The client may rewrite or refuse it, and a server may read it differently. The library does
@@ -154,10 +154,9 @@ kind, the guarantee is limited to avoiding a crash, hang or leak.
 [Limits](./limits.md#effect-behaviour-the-library-does-not-correct) records surprising Effect
 behavior, and suspected Effect defects are reported upstream. The library does not work around them.
 
-The library's own checks sit outside the schema: the shape of a group, below, and the writers that
-turn an encoded value into a path segment, query entries, header lines or a body. A writer refuses
-what its representation cannot carry, with `Request.InvalidRequest` or `HttpBodyError`, and never
-changes what the schema wrote.
+The library checks group declarations and the values needed to render paths, query entries and
+header lines. `Body.text`, `Body.bytes` and `Body.empty` check their input representation. The JSON
+and form writers leave serialization to Effect.
 
 ### A schema states the shape of its group
 
@@ -178,46 +177,20 @@ A body needs an encoder or a decoder, not necessarily a schema. `Body.json`, `Bo
 `Body.bytes`, `Body.formData`, `Body.urlEncoded`, and `Body.empty` cover the finite representations,
 and `Body.encodeSchema`, `Body.schema`, and `Body.jsonSchema` add validation.
 
-`Body.jsonSchema` encodes through the schema's canonical JSON codec (`Schema.toCodecJson`) and
-writes with Effect's `HttpBody.json`, which is `JSON.stringify`. Whatever the codec passes on
-unconverted, as `Schema.Any` does, is written as `JSON.stringify` writes it: `NaN` as `null`, a
-`Map` as `{}`, a function left out. A `bigint`, a thrown `toJSON` or a value nested too deeply fails
-with Effect's `HttpBodyError`, its `cause` holding the exception.
+`Body.json` writes with Effect's `HttpBody.json`, which uses `JSON.stringify`. `Body.jsonSchema`
+first encodes through the schema's canonical JSON codec (`Schema.toCodecJson`).
+`Body.json.pipe(Body.encodeSchema(schema))` serializes what the schema encodes directly. Unconverted
+values follow the same JSON rules in all three routes: a non-finite number becomes `null`, an object
+field holding a function is left out, and a `Map` becomes `{}`. A serialization exception becomes
+Effect's `HttpBodyError`, with the exception as its cause. Use a schema such as `Schema.Finite` to
+validate before serialization.
 
-Raw and composed `Body.json` use the library's JSON writer instead. That writer reads each value
-once, in the order native JSON does, applying `toJSON`, and copies what it would write. It refuses a
-value that would be omitted or replaced: a non-finite number, a bigint, a function or symbol,
-`undefined` in an array, including a hole, a defined enumerable symbol field, an own field beside an
-array's positions, and a non-array object whose content is not in its own enumerable fields. That
-last group covers built-in collections, binary data, `RegExp`, `Error`, `URLSearchParams`,
-`FormData`, `Headers`, `Blob`, `File` and boxed symbols, recognized by brand where a changed
-prototype or tag property hides them. Without Node's `util.types`, as in a browser, two cases
-differ: a BigInt or symbol box whose prototype was changed and that has fields of its own is written
-as its fields, and an object with no fields that only inherits from a built-in's prototype, such as
-`Error.prototype`, is refused as that built-in. A `toJSON` result follows the same rules; an invalid
-`Date` writes `null`, as its own `toJSON` returns, where a query writes the text
-[`Invalid Date`](#a-query-value-can-be-a-date). A `toJSON` returning `undefined` omits an object
-field and is refused in an array. An undefined object field supplies nothing, and a top-level
-`undefined` yields an empty `application/json` body. The engine's `JSON.stringify` then writes the
-copy. It runs no caller code, and the copy adds no nesting limit of its own: whatever depth the
-engine's `JSON.stringify` writes, the writer writes with the same bytes. That limit depends on the
-engine and its stack. Node 24 on Windows stops at about 4,700 levels, while Node 26 on Linux writes
-over a million. Refusals and engine failures are `HttpBodyError` with the position. Exceptions from
-getters, proxies and `toJSON` remain defects.
-
-`Schema.fromFormData` and `Schema.fromURLSearchParams` are Effect's links, and they write the
-entries as Effect does, with its bracket paths and repeated names. A leaf they skip, such as a
-number or a `Redacted` value, is left out, as in Effect. The direct `Body.formData` and
-`Body.urlEncoded` encoders keep their own checks and refuse a value they cannot write with
-`HttpBodyError` naming its field. A prepared form that an open form schema keeps retains its
-entries. A prepared `FormData` is recognized by its tag and `append` method, so one from another
-realm or implementation is sent as it is. Prepared forms carry the values already chosen by their
-creator, so an earlier custom conversion controls what those values are.
-
-`Body.urlEncoded` writes `UrlParams` pairs and reads anything else as Effect's `UrlParams.fromInput`
-does, which is what 0.18.0 sent: records with bracket names for nested records, lists as repeated
-names, and iterables such as `URLSearchParams` as pairs. Text and the scalars `UrlParams` writes as
-text are kept, and a value that reading would drop or write as something else is refused.
+`Body.urlEncoded` delegates to Effect's `HttpBody.urlParams`. It writes prepared parameters or reads
+a record or iterable with `UrlParams.fromInput`, using bracket names for nested records and repeated
+names for lists. `Body.formData` uses `HttpBody.formData` to pass the prepared form to the
+transport. Effect's schema links, `Schema.fromFormData` and `Schema.fromURLSearchParams`, build
+forms from schema output using Effect's own flattening rules, as the [Body
+guide](./modules/body.md#add-a-schema-to-a-form) describes.
 
 `Body.text`, `Body.bytes` and `Body.empty` refuse what their own representation cannot carry: a
 value that is not a string, not a `Uint8Array`, or any value at all. JavaScript or a schema such as

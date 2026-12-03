@@ -48,35 +48,27 @@ export const textPath = (path: Path): string =>
     )
     .join("");
 
-/** A body writer's refusal of the value at a path. */
+/** A body writer's refusal of the supplied value. */
 export class BodyWriteError extends WriterError {
   constructor(
     readonly medium: string,
-    readonly path: Path,
     readonly explanation: string,
   ) {
-    super(`${medium} body at ${textPath(path)} ${explanation}`);
+    super(`${medium} body at $ ${explanation}`);
   }
 }
 
-export const isBodyWriteError = (error: unknown): error is BodyWriteError =>
+const isBodyWriteError = (error: unknown): error is BodyWriteError =>
   error instanceof BodyWriteError;
 
-/** Report a refusal as Effect's body error, with the path as a schema issue for other media. */
-export const bodyError = (cause: BodyWriteError): HttpBody.HttpBodyError => {
-  const problem = new SchemaIssue.InvalidValue({ message: cause.explanation });
-  // Effect's HttpBodyError has a JSON reason and a schema-issue reason for other media.
-  const reason: HttpBody.ErrorReason =
-    cause.medium === "JSON"
-      ? { _tag: "JsonError" }
-      : {
-          _tag: "SchemaError",
-          issue:
-            cause.path.length > 0
-              ? new SchemaIssue.Pointer(cause.path, problem)
-              : problem,
-        };
-  const error = new HttpBody.HttpBodyError({ reason, cause });
+const bodyError = (cause: BodyWriteError): HttpBody.HttpBodyError => {
+  const error = new HttpBody.HttpBodyError({
+    reason: {
+      _tag: "SchemaError",
+      issue: new SchemaIssue.InvalidValue({ message: cause.explanation }),
+    },
+    cause,
+  });
   error.message = cause.message;
   return error;
 };
@@ -85,7 +77,7 @@ export const checkedBody = <A>(write: () => A) =>
   checked(write, isBodyWriteError, bodyError);
 
 /** Whether a string key is an array position below `length`, spelled as the position. */
-export const isPosition = (key: string, length: number): boolean => {
+const isPosition = (key: string, length: number): boolean => {
   const position = Number(key);
   return (
     Number.isInteger(position) &&
@@ -96,7 +88,7 @@ export const isPosition = (key: string, length: number): boolean => {
 };
 
 /** An own field that would supply a value: enumerable, and an accessor or a defined value. */
-export const supplies = (values: object, key: PropertyKey): boolean => {
+const supplies = (values: object, key: PropertyKey): boolean => {
   const field = Object.getOwnPropertyDescriptor(values, key);
   // Do not run accessors for fields outside the positions a writer reads.
   return (
