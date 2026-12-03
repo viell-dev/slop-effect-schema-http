@@ -54,8 +54,9 @@ wire value ---------> decode -------> encode --> wire
 
 When both forms fit, the application form wins, so a text-to-text schema encodes already encoded
 text again; [When both sides share a type](./modules/request.md#when-both-sides-share-a-type) shows
-one. When neither fits, the `SchemaError` holds both reasons, the application form's first, each at
-its own path. When the two read the same, only one is shown.
+one. When neither fits, the `SchemaError` labels the reasons by form, with `Application form:` first
+and `Wire form:` second. Each reason keeps its own path. When both forms give the same message, it
+appears once without a label.
 
 Each step is Effect's own, and tests compare every group and body binding with the same calls made
 directly. The library adds checks only around the schema: [a group's shape](./schema-groups.md), and
@@ -95,10 +96,10 @@ instead. A `SchemaError`, `HttpBodyError` or `Request.InvalidRequest` fails befo
 | ------------------------------------------------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `{ limit: 5, count: 3 }`, the application form         | `Page`                                 | `{"page_size":"5","count":"3"}`                                                                  |
 | `{ page_size: "5", count: "3" }`, the wire form        | `Page`                                 | The same                                                                                         |
-| `{ limit: 5, count: "3" }`, the forms mixed            | `Page`                                 | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`                  |
-| `{ limit: 5, page_size: "5", count: 3 }`, both names   | `Page`                                 | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`                        |
-| `{ page_size: "many", count: "3" }`                    | `Page`                                 | `Expected no excess property at ["page_size"]`, then `Expected a finite number at ["limit"]`     |
-| `{ ids: [5, "6"] }`, list items in different forms     | `Ids`                                  | `Expected number at ["ids"][1]`, then `Expected string at ["ids"][0]`                            |
+| `{ limit: 5, count: "3" }`, the forms mixed            | `Page`                                 | Application: `Expected number at ["count"]`. Wire: excess key `["limit"]`.                       |
+| `{ limit: 5, page_size: "5", count: 3 }`, both names   | `Page`                                 | `Expected no excess property` at `["page_size"]` (application) and `["limit"]` (wire).           |
+| `{ page_size: "many", count: "3" }`                    | `Page`                                 | Application: excess key `["page_size"]`. Wire: `Expected a finite number at ["limit"]`.          |
+| `{ ids: [5, "6"] }`, list items in different forms     | `Ids`                                  | Application: `Expected number at ["ids"][1]`. Wire: `Expected string at ["ids"][0]`.             |
 | `{ _tag: "Comment", text: "x", due: "d" }`             | `Union([Comment, Reschedule])`         | `Expected no excess property at ["due"]`; with `"ignore"`, `{"_tag":"Comment","text":"x"}`       |
 | `{ title: "a", extra: 1 }`                             | `Struct({ title: String })`            | `Expected no excess property at ["extra"]`; with `"ignore"`, `{"title":"a"}`                     |
 | `{ note: undefined }`                                  | `Schema.optional(String)`              | JSON `{"note":null}`; a query or header leaves the field out                                     |

@@ -386,10 +386,10 @@ This applies to `Request.path`, `Request.query`, `Request.headers`, `Body.jsonSc
 
 A plain object works for a `Schema.Class`, and a field with a constructor default can be left out.
 Preparation reads the value as the application form with the schema's constructor, otherwise decodes
-it as the wire form, then encodes the result. A value that fits neither form fails with both
-reasons, the application form's first. The type of such an input is `Request.Input<S>`: the
-constructor's input or the encoded type, each whole. A helper that accepts `Request.Input` must
-handle both forms, or declare one of them explicitly.
+it as the wire form, then encodes the result. A value that fits neither form fails with reasons
+labelled by form, with the application form first. A shared message appears once. The type of such
+an input is `Request.Input<S>`: the constructor's input or the encoded type, each whole. A helper
+that accepts `Request.Input` must handle both forms, or declare one of them explicitly.
 
 #### What the library promises
 
@@ -418,13 +418,13 @@ therefore encodes already encoded text again:
 A value takes its names and its values from one form. With `limit` written as `page_size` and both
 fields from `Schema.FiniteFromString`, in a JSON body:
 
-| The caller gives                         | The request carries, or the refusal's reasons                                       |
-| ---------------------------------------- | ----------------------------------------------------------------------------------- |
-| `{ limit: 5, count: 3 }`                 | `{"page_size":"5","count":"3"}`                                                     |
-| `{ page_size: "5", count: "3" }`         | The same                                                                            |
-| `{ limit: 5, count: "3" }`               | `Expected number at ["count"]`, then `Expected no excess property at ["limit"]`     |
-| `{ page_size: "5", count: 3 }`           | `Expected no excess property at ["page_size"]`, then `Expected string at ["count"]` |
-| `{ limit: 5, page_size: "5", count: 3 }` | `Expected no excess property`, at `["page_size"]` and then at `["limit"]`           |
+| The caller gives                         | The request carries, or the refusal's reasons                                          |
+| ---------------------------------------- | -------------------------------------------------------------------------------------- |
+| `{ limit: 5, count: 3 }`                 | `{"page_size":"5","count":"3"}`                                                        |
+| `{ page_size: "5", count: "3" }`         | The same                                                                               |
+| `{ limit: 5, count: "3" }`               | Application: `Expected number at ["count"]`. Wire: excess key `["limit"]`.             |
+| `{ page_size: "5", count: 3 }`           | Application: excess key `["page_size"]`. Wire: `Expected string at ["count"]`.         |
+| `{ limit: 5, page_size: "5", count: 3 }` | `Expected no excess property` at `["page_size"]` (application) and `["limit"]` (wire). |
 
 Each form reports its first issue, unless the parse options set `errors: "all"`. When a renamed
 field's wire value fails to decode, Effect names the decoded key:

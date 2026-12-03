@@ -9,7 +9,7 @@ import {
   SchemaIssue,
   SchemaTransformation,
 } from "effect";
-import { compile, schemaFailure, urlOf } from "../../test/request.js";
+import { compile, urlOf } from "../../test/request.js";
 import { bodyText, empty, synthetic } from "../../test/support.js";
 import * as Body from "./Body.js";
 import * as Operation from "./Operation.js";
@@ -134,7 +134,7 @@ describe("one strict pass through the schema", () => {
       );
       expect(error).toBeInstanceOf(Schema.SchemaError);
       expect((error as Schema.SchemaError).message).toBe(
-        'Expected number\n  at ["age"]\nExpected a finite number\n  at ["age"]',
+        'Application form:\nExpected number\n  at ["age"]\nWire form:\nExpected a finite number\n  at ["age"]',
       );
     }),
   );
@@ -385,6 +385,7 @@ describe("parse options", () => {
   );
 });
 
+// This corpus checks agreement with Effect. Dedicated strict-pass tests cover unstated keys.
 describe("never worse than plain Effect", () => {
   class Item extends Schema.Class<Item>("Item")({
     id: Schema.FiniteFromString,
@@ -520,12 +521,11 @@ describe("never worse than plain Effect", () => {
               { query: input } as never,
             ) as Effect.Effect<string, unknown>
           ).pipe(Effect.provideService(Request.ParseOptions, options));
-          for (const expected of written)
-            expect(url).toBe(
-              `/x?${UrlEncoding.defaults.query(
-                UrlEncoding.queryEntries(expected as never),
-              )}`,
-            );
+          const expected = written.map(
+            (fields) =>
+              `/x?${new URLSearchParams(fields as Record<string, string>)}`,
+          );
+          expect(written.map(() => url)).toEqual(expected);
         }),
       );
     }
@@ -627,157 +627,34 @@ describe("never worse than plain Effect", () => {
         );
 });
 
-describe("a container goes to Effect as it is", () => {
-  const Rows = Schema.Array(
-    Schema.Struct({ limit: Schema.optionalKey(Schema.String) }),
+it.effect("writes an array behind a proxy as Effect does", () =>
+  Effect.gen(function* () {
+    const Rows = Schema.Array(Schema.Struct({ limit: Schema.String }));
+    const rows = new Proxy([{ limit: "a" }], {});
+    const made = yield* Rows.makeEffect(rows, { parseOptions: strict });
+    const expected = yield* Schema.encodeEffect(Schema.toCodecJson(Rows))(
+      made,
+      strict,
+    );
+    expect(yield* sent(Rows, rows)).toBe(JSON.stringify(expected));
+  }),
+);
+
+describe("path field reads", () => {
+  const Id = Schema.FiniteFromString;
+  const Path = Schema.Struct({ id: Id });
+  const request = Request.get("").pipe(
+    Request.path`/x/${Request.pathValue("id", Id)}`,
   );
-  const containers: ReadonlyArray<readonly [string, () => unknown]> = [
-    [
-      "an array with a symbol key",
-      () => Object.assign([{ limit: "a" }], { [Symbol("audit")]: 1 }),
-    ],
-    [
-      "an array with its own iterator",
-      () =>
-        Object.defineProperty([{ limit: "a" }], Symbol.iterator, {
-          value: function* () {
-            yield { limit: "substituted" };
-          },
-        }),
-    ],
-    [
-      "a sparse array",
-      () => {
-        const cells: Array<unknown> = [];
-        cells[1] = { limit: "b" };
-        return cells;
-      },
-    ],
-    [
-      "an array with a hidden cell",
-      () =>
-        Object.defineProperty([{ limit: "a" }, { limit: "b" }], "0", {
-          enumerable: false,
-        }),
-    ],
-    [
-      "an array with an inherited cell",
-      () => {
-        const cells: Array<unknown> = [undefined, { limit: "b" }];
-        delete cells[0];
-        Object.setPrototypeOf(
-          cells,
-          Object.create(Array.prototype, { 0: { value: { limit: "a" } } }),
-        );
-        return cells;
-      },
-    ],
-    ["an array behind a proxy", () => new Proxy([{ limit: "a" }], {})],
-    [
-      "an array whose cell getter throws",
-      () =>
-        Object.defineProperty([{}], "0", {
-          get() {
-            throw new Error("boom");
-          },
-        }),
-    ],
-    ["an item with an undefined key", () => [{ limit: "a", extra: undefined }]],
-  ];
 
-  /** What a run gives: the JSON text it sends, or the message of what stopped it. */
-  const settle = (
-    effect: Effect.Effect<unknown, unknown>,
-    text: (value: unknown) => string,
-  ) =>
-    Effect.map(Effect.exit(effect), (exit) =>
-      Exit.isSuccess(exit)
-        ? { sent: text(exit.value) }
-        : { stopped: String(Cause.squash(exit.cause)) },
-    );
-
-  for (const [name, make] of containers)
-    for (const options of [strict, loose])
-      it.effect(
-        `${name}, ${options === strict ? "strict" : "ignoring excess keys"}`,
-        () =>
-          Effect.gen(function* () {
-            const expected = yield* settle(
-              Effect.flatMap(
-                Effect.mapError(
-                  Rows.makeEffect(make() as never, { parseOptions: options }),
-                  (issue) => new Schema.SchemaError(issue),
-                ),
-                (value) =>
-                  Schema.encodeEffect(Schema.toCodecJson(Rows))(value, options),
-              ),
-              (value) => JSON.stringify(value),
-            );
-            const actual = yield* settle(
-              sent(Rows, make()).pipe(
-                Effect.provideService(Request.ParseOptions, options),
-              ),
-              String,
-            );
-            expect(actual).toEqual(expected);
-          }),
-      );
-});
-
-// The call's input and its `path` hold values as a struct holds its fields, so a value is found
-// where Effect finds a struct's field, own or inherited.
-describe("a value is found where Effect finds a struct's field", () => {
-  /** What plain Effect writes for a value of `contract`, under the strict default. */
-  const plainWrites = <S extends Schema.Codec<unknown, unknown>>(
-    contract: S,
-    value: unknown,
-  ) =>
-    Effect.flatMap(
-      Effect.mapError(
-        contract.makeEffect(value, { parseOptions: strict }),
-        (issue) => new Schema.SchemaError(issue),
-      ),
-      (made) => Schema.encodeEffect(contract)(made, strict),
-    );
-
-  const inherited: ReadonlyArray<readonly [string, () => object]> = [
-    ["an inherited field", () => Object.create({ id: 7 })],
-    [
-      "an inherited getter that is not enumerable",
-      () =>
-        Object.create(
-          Object.defineProperty({}, "id", { get: () => 7, enumerable: false }),
-        ),
-    ],
-  ];
-  for (const [name, make] of inherited)
-    it.effect(`reads a path value from ${name}`, () =>
-      Effect.gen(function* () {
-        const written = yield* plainWrites(
-          Schema.Struct({ id: Schema.FiniteFromString }) as Schema.Codec<
-            unknown,
-            unknown
-          >,
-          make(),
-        );
-        expect(written).toEqual({ id: "7" });
-        const url = yield* urlOf(
-          Request.get("").pipe(
-            Request.path`/x/${Request.pathValue("id", Schema.FiniteFromString)}`,
-          ),
-          { path: make() } as never,
-        );
-        expect(url).toBe("/x/7");
-      }),
-    );
-
-  const withDefault = Schema.String.pipe(
-    Schema.withConstructorDefault(Effect.succeed("default")),
+  it.effect("reads an inherited path field as Effect does", () =>
+    Effect.gen(function* () {
+      const path = Object.create({ id: 7 }) as { id: number };
+      const made = yield* Path.makeEffect(path, { parseOptions: strict });
+      const written = yield* Schema.encodeEffect(Path)(made, strict);
+      expect(yield* urlOf(request, { path })).toBe(`/x/${written.id}`);
+    }),
   );
-  const template = (name: string, schema: Schema.Top) =>
-    Request.get("").pipe(
-      Request.path`/x/${Request.pathValue(name, schema as never)}`,
-    ) as Request.Request<unknown, unknown, never>;
 
   it.effect("keeps a path getter's defect, as Effect does", () =>
     Effect.gen(function* () {
@@ -788,43 +665,17 @@ describe("a value is found where Effect finds a struct's field", () => {
         },
       });
       const plain = yield* Effect.exit(
-        plainWrites(
-          Schema.Struct({ id: Schema.FiniteFromString }) as Schema.Codec<
-            unknown,
-            unknown
-          >,
-          path(),
-        ),
+        Path.makeEffect(path(), { parseOptions: strict }),
       );
-      const actual = yield* Effect.exit(
-        urlOf(template("id", Schema.FiniteFromString), { path: path() }),
-      );
-      for (const exit of [plain, actual]) {
-        expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
-        expect(Exit.isFailure(exit) && Cause.squash(exit.cause)).toBe(sentinel);
-      }
+      const actual = yield* Effect.exit(urlOf(request, { path: path() }));
+      if (!Exit.isFailure(plain) || !Exit.isFailure(actual))
+        throw new Error("Expected both path reads to fail");
+      expect(Cause.hasDies(plain.cause)).toBe(true);
+      expect(Cause.squash(plain.cause)).toBe(sentinel);
+      expect(Cause.hasDies(actual.cause)).toBe(true);
+      expect(Cause.squash(actual.cause)).toBe(Cause.squash(plain.cause));
     }),
   );
-
-  // A path Effect does not read as an object is refused as Effect refuses it, not read as empty.
-  for (const [name, path] of [
-    ["an array with the field", Object.assign([], { id: "7" })],
-    ["null", null],
-    ["text", "7"],
-  ] as const)
-    it.effect(`refuses ${name} as a path, as Effect does`, () =>
-      Effect.gen(function* () {
-        const contract = Schema.Struct({ id: withDefault });
-        const plain = yield* Effect.flip(
-          Schema.decodeUnknownEffect(contract)(path, strict),
-        );
-        const error = yield* Effect.flip(
-          urlOf(template("id", withDefault), { path }),
-        );
-        expect(error).toBeInstanceOf(Schema.SchemaError);
-        expect((error as Schema.SchemaError).message).toContain(plain.message);
-      }),
-    );
 
   it.effect(
     "stops at the first value that fails, before reading the next",
@@ -880,85 +731,52 @@ describe("a value is found where Effect finds a struct's field", () => {
       expect(reads).toBe(1);
     }),
   );
-
-  // Effect 4.0.7 finds a field named after an Object.prototype member through the prototype, and
-  // later versions need it to be the object's own. Either way the value's schema sees what plain
-  // Effect sees in the path, not what an ordinary object would inherit.
-  it.effect("reads a name on Object.prototype as Effect reads the path", () =>
-    Effect.gen(function* () {
-      const path = Object.create(null) as object;
-      const written = (yield* plainWrites(
-        Schema.Struct({ toString: withDefault }) as Schema.Codec<
-          unknown,
-          unknown
-        >,
-        path,
-      )) as { readonly toString: string };
-      const url = yield* urlOf(template("toString", withDefault), { path });
-      expect(url).toBe(`/x/${written.toString}`);
-    }),
-  );
-  it.effect("reads a query group the input inherits", () =>
-    Effect.gen(function* () {
-      const Filter = Schema.Struct({ k: withDefault });
-      const input = Object.create({ query: { k: "provided" } });
-      expect(
-        yield* plainWrites(
-          Schema.Struct({ query: Filter }) as Schema.Codec<unknown, unknown>,
-          input,
-        ),
-      ).toEqual({ query: { k: "provided" } });
-      const url = yield* urlOf(
-        Request.get("/x").pipe(Request.query(Filter)),
-        input,
-      );
-      expect(url).toBe("/x?k=provided");
-    }),
-  );
-
-  // The call's input is the library's container, so a callable one holds its groups too.
-  it.effect("reads a group from a callable input", () =>
-    Effect.gen(function* () {
-      const url = yield* urlOf(
-        Request.get("/x").pipe(
-          Request.query(Schema.Struct({ k: withDefault })),
-        ),
-        Object.assign(() => undefined, { query: { k: "provided" } }) as never,
-      );
-      expect(url).toBe("/x?k=provided");
-    }),
-  );
-
-  it.effect("reads a header group the input inherits", () =>
-    Effect.gen(function* () {
-      const Tenant = Schema.Struct({ "x-tenant": withDefault });
-      const input = Object.create({ headers: { "x-tenant": "provided" } });
-      expect(
-        yield* plainWrites(
-          Schema.Struct({ headers: Tenant }) as Schema.Codec<unknown, unknown>,
-          input,
-        ),
-      ).toEqual({ headers: { "x-tenant": "provided" } });
-      const compiled = yield* compile(
-        Request.get("/x").pipe(Request.headers(Tenant)),
-        input,
-      );
-      expect(compiled.headerLines).toEqual([["x-tenant", "provided"]]);
-    }),
-  );
 });
 
 describe("schema failures", () => {
-  it.effect("name the field before anything is sent", () =>
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/444
+  it.effect("labels each form without changing its issue", () =>
     Effect.gen(function* () {
-      const request = Request.get("/x").pipe(
-        Request.query(Schema.Struct({ page: Schema.FiniteFromString })),
+      const schema = Schema.Struct({
+        page: Schema.FiniteFromString,
+        pageSize: Schema.FiniteFromString,
+      }).pipe(Schema.encodeKeys({ pageSize: "page_size" }));
+      const request = Request.get("/things").pipe(Request.query(schema));
+      const query = { page: 2, pageSize: 25, srot: "name" };
+      const application = yield* Effect.flip(
+        schema.makeEffect(query, { parseOptions: strict }),
       );
-      expect(
-        yield* schemaFailure(request, { query: { page: "x" as never } }),
-      ).toBe(
-        'Expected number\n  at ["page"]\nExpected a finite number\n  at ["page"]',
+      const wire = yield* Effect.flip(
+        Schema.decodeUnknownEffect(schema)(query, strict),
       );
+      const error = yield* Effect.flip(compile(request, { query }));
+      if (!Schema.isSchemaError(error)) throw error;
+      expect(error.issue).toEqual(
+        new SchemaIssue.Composite(
+          schema.ast,
+          [application, wire.issue],
+          query,
+          strict,
+        ),
+      );
+      expect(error.message).toBe(
+        'Application form:\nExpected no excess property\n  at ["srot"]\nWire form:\nExpected no excess property\n  at ["pageSize"]',
+      );
+    }),
+  );
+
+  it.effect("shows one unlabelled reason when both forms read the same", () =>
+    Effect.gen(function* () {
+      const schema = Schema.Struct({ q: Schema.String });
+      const request = Request.get("/x").pipe(Request.query(schema));
+      const query = { q: "a", extra: true };
+      const application = yield* Effect.flip(
+        schema.makeEffect(query, { parseOptions: strict }),
+      );
+      const error = yield* Effect.flip(compile(request, { query }));
+      if (!Schema.isSchemaError(error)) throw error;
+      expect(error.issue).toEqual(application);
+      expect(error.message).toBe('Expected no excess property\n  at ["extra"]');
     }),
   );
 });

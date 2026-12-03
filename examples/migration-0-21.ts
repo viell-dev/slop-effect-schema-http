@@ -321,7 +321,8 @@ const sendCount = Request.post("/counts").pipe(
 );
 
 // The wire form is the prepared URLSearchParams, so the inner schema's encoded
-// record fits neither form: Expected number, then Expected URLSearchParams.
+// record fits neither form. The application form expects a number and the wire
+// form expects URLSearchParams.
 const encodedRecord = Request.compile(sendCount, {
   body: { count: "1" } as never,
 });

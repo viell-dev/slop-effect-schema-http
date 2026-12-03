@@ -31,16 +31,25 @@ export const read =
           Schema.decodeUnknownEffect(contract)(input, options),
           (wire) => {
             const first = new Schema.SchemaError(application);
-            return first.message === wire.message
-              ? first
-              : new Schema.SchemaError(
-                  new SchemaIssue.Composite(
-                    contract.ast,
-                    [application, wire.issue],
-                    input,
-                    options,
-                  ),
-                );
+            const applicationMessage = first.message;
+            const wireMessage = wire.message;
+            if (applicationMessage === wireMessage) return first;
+
+            const error = new Schema.SchemaError(
+              new SchemaIssue.Composite(
+                contract.ast,
+                [application, wire.issue],
+                input,
+                options,
+              ),
+            );
+            // Effect's formatter joins Composite children without labels. Keep the issue tree and
+            // label the messages Effect rendered for the two readings.
+            Object.defineProperty(error, "message", {
+              configurable: true,
+              value: `Application form:\n${applicationMessage}\nWire form:\n${wireMessage}`,
+            });
+            return error;
           },
         ),
     );
