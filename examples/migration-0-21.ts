@@ -297,16 +297,18 @@ const effectWriter = Request.compile(
   { body: { value: Number.NaN } },
 );
 
-// Body.json keeps its own checks, so this is an HttpBodyError naming $["value"].
+// A schema that requires a finite number fails before serialization.
+const finite = Schema.Struct({ value: Schema.Finite });
 const checkedWriter = Request.compile(
-  Request.post("/things").pipe(
-    Request.body(Body.json.pipe(Body.encodeSchema(Anything))),
-  ),
+  Request.post("/things").pipe(Request.body(Body.jsonSchema(finite))),
   { body: { value: Number.NaN } },
 );
 // #endregion json-writer
 assert.equal(jsonText(await Effect.runPromise(effectWriter)), '{"value":null}');
-assert.match(await failure(checkedWriter), /\$\["value"\] must be a finite/);
+assert.match(
+  await failure(checkedWriter),
+  /Expected a finite number\s+at \["value"\]/,
+);
 
 // #region form-wire
 const Counter = Schema.Struct({ count: Schema.FiniteFromString });

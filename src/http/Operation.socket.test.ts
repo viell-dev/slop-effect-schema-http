@@ -29,9 +29,9 @@ import * as Response from "./Response.js";
 // https://github.com/viell-dev/slop-effect-schema-http/issues/16
 // These are Node socket checks. Browser policy and hostile service formats belong to the separate suite.
 describe("Operation over real loopback sockets", () => {
-  // https://github.com/viell-dev/slop-effect-schema-http/issues/256
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/434
   it.live(
-    "refuses an unwritable open JSON field before dispatch and sends the accepted body unchanged",
+    "sends open JSON fields as Effect serializes them and stops on a serialization error",
     () =>
       Effect.gen(function* () {
         let dispatches = 0;
@@ -52,17 +52,21 @@ describe("Operation over real loopback sockets", () => {
           ),
           Response.status(204, Body.empty),
         );
-        const send = (v: number) =>
+        const send = (v: number | bigint) =>
           operation
             .execute({ body: { v, extra: "kept" } })
             .pipe(Effect.provide(FetchHttpClient.layer));
-        expect(yield* Effect.flip(send(NaN))).toBeInstanceOf(
+        expect(yield* Effect.flip(send(1n))).toBeInstanceOf(
           HttpBody.HttpBodyError,
         );
         expect(dispatches).toBe(0);
+        yield* send(NaN);
         yield* send(42);
-        expect(dispatches).toBe(1);
-        expect(bodies).toEqual(['{"v":42,"extra":"kept"}']);
+        expect(dispatches).toBe(2);
+        expect(bodies).toEqual([
+          '{"v":null,"extra":"kept"}',
+          '{"v":42,"extra":"kept"}',
+        ]);
       }),
   );
 

@@ -97,7 +97,6 @@ instead. A `SchemaError`, `HttpBodyError` or `Request.InvalidRequest` fails befo
 | `{ note: NaN }`                                        | `Schema.Number`                        | JSON `{"note":"NaN"}`; a query `?note=NaN`                                                       |
 |                                                        | `Schema.Finite`                        | `Expected a finite number at ["note"]`                                                           |
 |                                                        | `Schema.Any`                           | `{"note":null}`, as `JSON.stringify` writes it                                                   |
-|                                                        | `Schema.Any` under `Body.json`         | `HttpBodyError`: `JSON body at $["note"] must be a finite number`                                |
 | `{ note: new Map([["a", 1]]) }`                        | `Schema.Any`, or a string-keyed record | `{"note":{}}`                                                                                    |
 |                                                        | `Schema.Unknown`                       | `Expected JSON value at ["note"]`                                                                |
 | `{ note: new Point() }`, a class instance with a field | `Schema.Any`                           | `{"note":{"x":1}}`                                                                               |
@@ -147,7 +146,7 @@ issue or upstream report. When a request is refused or sends something unexpecte
 - Choose [parse options](#parse-options) that read it as you intend.
 - Bind the union member you mean instead of the union.
 - Validate and convert the value in `Request.mapInput` before it reaches the binding.
-- Write a JSON body with `Body.json` and `Body.encodeSchema` for the checks `Body.json` makes.
+- Choose a schema that refuses the value, such as `Schema.Finite` for a non-finite number.
 
 Release articles before 0.21 describe rules that release withdrew; [What's in
 0.21](./release-notes/0.21.md) explains the change.

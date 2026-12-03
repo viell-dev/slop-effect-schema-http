@@ -6,6 +6,20 @@
   wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
   of the wrong kind, the guarantee is limited to avoiding a crash, hang or leak.
   ([#433](https://github.com/viell-dev/slop-effect-schema-http/issues/433))
+- **Breaking:** delegate `Body.json`, `Body.urlEncoded` and `Body.formData` to Effect's body writers
+  ([#434](https://github.com/viell-dev/slop-effect-schema-http/issues/434)). JSON writes `NaN` as
+  `null`, a `Map` as `{}`, and `undefined` in an array as `null`. It omits a field whose value is a
+  function. A top-level function or symbol sends an empty `application/json` body. A JSON
+  serialization failure gives `HttpBodyError` with reason `JsonError`, an empty message and the
+  original exception in `cause`, with no `$[…]` position. A throwing `toJSON` or getter during
+  serialization now produces this typed failure where it previously caused a defect. Use a schema
+  such as `Schema.Finite` to refuse values before writing.
+
+  `Body.urlEncoded` and `Body.formData` now declare `never` as the typed encoding error.
+  `Effect.catchTag("HttpBodyError", …)` on a form-only encoder no longer compiles. URL-encoded
+  writer exceptions are defects. `UrlEncodedValue` now admits `null`, which writes the text `null`.
+  A `Date` supplied as a field value from JavaScript writes nothing. Multipart values go to the
+  provider as supplied.
 
 ## 0.21.0 — 2026-12-02
 

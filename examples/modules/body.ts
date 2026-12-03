@@ -80,11 +80,14 @@ const createNote = Request.post("https://api.example.test/notes").pipe(
 // { title: "a", meta: { tags: new Set(["x"]) } } sends
 // {"title":"a","meta":{"tags":{}}}, as JSON.stringify writes a Set.
 
-const createCheckedNote = Request.post("https://api.example.test/notes").pipe(
-  Request.body(Body.json.pipe(Body.encodeSchema(Note))),
+const JsonNote = Schema.Struct({
+  title: Schema.String,
+  meta: Schema.Unknown,
+});
+const createJsonNote = Request.post("https://api.example.test/notes").pipe(
+  Request.body(Body.jsonSchema(JsonNote)),
 );
-// Here the Set fails before dispatch with
-// HttpBodyError: JSON body at $["meta"]["tags"] cannot encode Set
+// A Date in meta fails with SchemaError: Expected JSON value at ["meta"].
 // #endregion free-form
 const noteText = async (request: typeof createNote, meta: unknown) => {
   const compiled = await Effect.runPromise(
@@ -101,30 +104,11 @@ assert.equal(
   await noteText(createNote, { tags: new Set(["x"]) }),
   '{"title":"a","meta":{"tags":{}}}',
 );
-const refusedNote = await Effect.runPromise(
-  Effect.flip(
-    Request.compile(createCheckedNote, {
-      body: { title: "a", meta: { tags: new Set(["x"]) } },
-    }),
-  ),
-);
-assert.equal(refusedNote._tag, "HttpBodyError");
-assert.equal(
-  refusedNote.message,
-  'JSON body at $["meta"]["tags"] cannot encode Set',
-);
-const UnknownNote = Schema.Struct({
-  title: Schema.String,
-  meta: Schema.Unknown,
-});
 const strictNote = await Effect.runPromise(
   Effect.flip(
-    Request.compile(
-      Request.post("https://api.example.test/notes").pipe(
-        Request.body(Body.jsonSchema(UnknownNote)),
-      ),
-      { body: { title: "a", meta: { at: new Date(0) } } },
-    ),
+    Request.compile(createJsonNote, {
+      body: { title: "a", meta: { at: new Date(0) } },
+    }),
   ),
 );
 assert.equal(strictNote._tag, "SchemaError");

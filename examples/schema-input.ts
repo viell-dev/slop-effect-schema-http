@@ -194,21 +194,6 @@ assert.equal(
   await outcome(Request.compile(note(Schema.Any), { body: nan })),
   '{"note":null}',
 );
-assert.equal(
-  await outcome(
-    Request.compile(
-      Request.post("https://api.example.test/things").pipe(
-        Request.body(
-          Body.json.pipe(
-            Body.encodeSchema(Schema.Struct({ note: Schema.Any })),
-          ),
-        ),
-      ),
-      { body: nan },
-    ),
-  ),
-  'HttpBodyError: JSON body at $["note"] must be a finite number',
-);
 
 // A Map and a class instance
 const map = { note: new Map([["a", 1]]) } as never;

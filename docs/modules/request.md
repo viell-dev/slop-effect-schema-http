@@ -391,7 +391,7 @@ The library reads a value as plain Effect does: it calls the schema's `makeEffec
 each group and body binding with those calls. It does not take a value apart, repair it, or compare
 what the schema writes with what was given. Its own refusals sit around the schema: [a group that
 has more than one schema or raw values beside one](#a-schema-states-the-shape-of-its-group), and the
-representation checks of writers such as `Body.json`.
+representation checks of writers such as `Body.text`.
 
 Effect's parse options are yours to choose, and **the default refuses a key the schema does not
 state**, where Effect's own default leaves the key out. [Parse
