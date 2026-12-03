@@ -290,7 +290,7 @@ export const listText = countNames.pipe(
   Operation.mapResponse(asText),
 );
 
-// A request with no bindings takes `undefined`, as it does after the last binding is removed.
+// A request with no bindings takes only `undefined`, as it does after the last binding is removed.
 export const health = Operation.make(
   Request.get("https://api.test/health").pipe(pagedQuery, withoutQuery),
   text,
@@ -302,11 +302,25 @@ export const itemsAt = Request.get("https://api.test/items").pipe(
 );
 export const compileItemsAt = () =>
   Request.compile(itemsAt, { path: { id: "a" }, query: { page: 2 } });
+// A function that adds a binding to a request with no input names `Request.NoInput`.
+export const pagedOf = (request: Request.Request<Request.NoInput>) =>
+  request.pipe(pagedQuery);
+export const compilePaged = () =>
+  Request.compile(pagedOf(Request.get("https://api.test/items")), {
+    query: { page: 2 },
+  });
+// A mapping that takes `undefined` reads it, so a later binding leaves no input that fits.
+export const defaulted = Request.get("https://api.test/items").pipe(
+  Request.mapInput((input: undefined) => input),
+  pagedQuery,
+);
 
 // Never called: the compiler refuses each of these through the emitted declarations.
 export const refused = () => {
   // @ts-expect-error A request with no bindings takes only `undefined`.
   health.execute({ query: { page: 2 } });
+  // @ts-expect-error The mapping before the binding reads `undefined`.
+  Request.compile(defaulted, { query: { page: 2 } });
   // @ts-expect-error Nested encoded values retain their value type.
   Request.compile(nestedRequest, { path: { filter: { page_size: 5 } } });
   // @ts-expect-error Unknown nested names remain a compile error.

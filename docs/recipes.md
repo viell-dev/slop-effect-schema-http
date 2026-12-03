@@ -28,7 +28,7 @@ change, then apply them to the definition:
 `getThings` does not change. The request and the response change together, because a request that
 asks for a different shape gets a different shape. The variant's result is the `Found` list of
 options or the `Missing` case, and the whole `Thing` has left its type. The variant has no binding
-left, so its input is `undefined`, and input written for `getThings` is a compile error.
+left, so it takes only `undefined`, and input written for `getThings` is a compile error.
 
 A search box keeps the paging and adds a typed term. It extends the exported fields into a new
 schema, and binds that in place of the old one:

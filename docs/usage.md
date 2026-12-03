@@ -120,7 +120,7 @@ once per change:
 
 <<< ../examples/usage.ts#adjust-shape
 
-`listNames` has no binding left, so its input is `undefined`: call `listNames.execute(undefined)`,
+`listNames` has no binding left, so it takes only `undefined`: call `listNames.execute(undefined)`,
 and input written for `listUsers`, such as `{ query: { limit: 5 } }`, is a compile error.
 
 The [Operation guide](./modules/operation.md#define-once-adjust-where-it-is-used) covers everything

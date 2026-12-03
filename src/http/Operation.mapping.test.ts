@@ -129,7 +129,7 @@ describe("Operation.mapRequest", () => {
         cursor: Schema.String,
       });
       // The definition's query is raw text, so it goes before a schema takes the group.
-      const withCursor = (request: Request.Request<undefined>) =>
+      const withCursor = (request: Request.Request<Request.NoInput>) =>
         request.pipe(
           Request.removeQuery("page"),
           Request.removeQuery("limit"),

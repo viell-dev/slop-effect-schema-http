@@ -133,13 +133,22 @@ as given, `undefined` and `null` included. `Request.mapInput` keeps its declared
 `Request.unbind` still removes the group. Path and body keys remain required. The call still takes
 an input object: `execute({})` works for omittable groups, and `execute()` remains a compile error.
 
-A request with no bindings takes `undefined`, and only `undefined`, so `execute(undefined)` is its
-call. That holds as well once `Request.unbind` has removed the last binding, so input written for
-the earlier request, such as `{ query: … }`, is a compile error instead of being silently left out.
-`Request.InputOf` gives `undefined` for such a request. A binding replaces `undefined` with its own
-property, as `Request.Bound` describes, and `Request.mapEffect` adds the input its function reads in
-the same way. `Request.mapInput` has to return what the request takes, so on such a request it
-returns `undefined`.
+A request with no bindings takes `Request.NoInput`, which only `undefined` satisfies, so
+`execute(undefined)` is its call. That holds as well once `Request.unbind` has removed the last
+binding, so input written for the earlier request, such as `{ query: … }`, is a compile error
+instead of being silently left out. `Request.NoInput` is `undefined` with a marker that no value
+carries. The marker tells a request that reads no input from one whose own function takes
+`undefined`, such as after `Request.mapInput`, which may read that `undefined`.
+
+A binding replaces `Request.NoInput` with its own property, as `Request.Bound` describes, and hands
+that request its object, which it does not read. Any other input is joined with the binding's, so
+each earlier step is handed what its type reads; after a function that takes `undefined`, the joined
+input is `never`, as no value is both. `Request.mapEffect` adds its function's input to a
+`Request.NoInput` request in the same way, and not to a request whose input merely admits
+`undefined`. `Request.mapInput` has to return what the request takes, so on such a request it
+returns `undefined`. A function that takes a request with no input and adds a binding names
+`Request.Request<Request.NoInput>`; a parameter typed `Request.Request<undefined>` accepts the same
+requests, but leaves no input to bind.
 
 ### A schema has two sides
 

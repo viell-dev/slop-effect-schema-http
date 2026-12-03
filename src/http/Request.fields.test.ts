@@ -692,7 +692,7 @@ describe("declaring fields from a plain object", () => {
       (request, edit) => edit(request),
       Request.get("/x"),
     );
-    expectTypeOf(reduced).toEqualTypeOf<Request.Request<undefined>>();
+    expectTypeOf(reduced).toEqualTypeOf<Request.Request<Request.NoInput>>();
   });
 });
 

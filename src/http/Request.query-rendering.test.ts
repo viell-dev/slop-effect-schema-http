@@ -5,7 +5,7 @@ import * as UrlEncoding from "./UrlEncoding.js";
 
 /** Observe both the URL and every call made to a consumer's renderer. */
 const render = (
-  request: Request.Request<undefined>,
+  request: Request.Request<Request.NoInput>,
   query: UrlEncoding.Service["query"],
 ) => {
   const calls: Array<UrlEncoding.Query> = [];

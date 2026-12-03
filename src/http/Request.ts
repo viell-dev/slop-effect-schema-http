@@ -189,6 +189,38 @@ export const ParseOptions: Context.Reference<SchemaAST.ParseOptions> =
 export type InputOf<R> =
   R extends Request<infer I, unknown, unknown> ? I : never;
 
+declare const noInput: unique symbol;
+
+/** A marker that no value carries, so that {@link NoInput} is more than `undefined` to the compiler. */
+interface NoInputMarker {
+  readonly [noInput]: typeof noInput;
+}
+
+/**
+ * The input of a request with no bindings: only `undefined` satisfies it.
+ *
+ * @example
+ * ```ts
+ * import { Request } from "viell-effect-schema-http";
+ * const health = Request.get("https://api.example.test/health");
+ * const input: Request.InputOf<typeof health> = undefined;
+ * // Another value, such as { query: { page: 2 } }, is a compile error.
+ * ```
+ *
+ * @remarks
+ * A method helper's request takes it, and so does a request whose last binding {@link unbind}
+ * removed. Such a request reads no input, so a binding replaces this input with its own property,
+ * as {@link Bound} describes, and {@link mapEffect} hands such a request the input its function
+ * reads. A request whose input is `undefined` for another reason, such as a {@link mapInput}
+ * function that takes `undefined`, may read that `undefined`, so neither applies to it.
+ *
+ * Name it in a function that takes a request with no input and adds a binding, as in
+ * `(request: Request.Request<Request.NoInput>) => request.pipe(Request.query(Paging))`. A parameter
+ * typed `Request.Request<undefined>` accepts such a request too, but a binding added to it then
+ * leaves an input no value fits.
+ */
+export type NoInput = undefined | NoInputMarker;
+
 /**
  * The method, URL and raw fields from which request preparation starts.
  *
@@ -300,8 +332,8 @@ const readSegment = (segment: string): Fields.Field<string | null> => {
  * Describe a request with a method and URL, without sending it.
  *
  * @remarks
- * Its input is `undefined` until a binding adds to it, so another value, such as an object left
- * over from an earlier definition, is a compile error. A relative path can be combined with
+ * Its input is {@link NoInput} until a binding adds to it: only `undefined` satisfies it, so another
+ * value, such as an object left over from an earlier definition, is a compile error. A relative path can be combined with
  * {@link baseUrl}, and {@link path} adds to it, so `""` starts a path written whole in a template.
  * Custom method strings pass through unchanged.
  *
@@ -316,7 +348,7 @@ const readSegment = (segment: string): Fields.Field<string | null> => {
  * survives {@link path} and query edits, and wins over a fragment in path output or a base URL.
  * Whether it goes out is up to the client; `fetch` does not send one.
  */
-export const make = (method: string, url: string): Request<undefined> => {
+export const make = (method: string, url: string): Request<NoInput> => {
   const [withoutHash, hash] = splitFragment(url);
   const start = withoutHash.indexOf("?");
   const written = start < 0 ? "" : withoutHash.slice(start + 1);
@@ -347,32 +379,31 @@ export const make = (method: string, url: string): Request<undefined> => {
  * );
  * ```
  */
-export const get = (url: string): Request<undefined> => make("GET", url);
+export const get = (url: string): Request<NoInput> => make("GET", url);
 /**
  * Describe a POST request. Add typed input with {@link body}, {@link path} or other bindings.
  */
-export const post = (url: string): Request<undefined> => make("POST", url);
+export const post = (url: string): Request<NoInput> => make("POST", url);
 /**
  * Describe a PUT request. Add an outgoing representation with {@link body}.
  */
-export const put = (url: string): Request<undefined> => make("PUT", url);
+export const put = (url: string): Request<NoInput> => make("PUT", url);
 /**
  * Describe a PATCH request. Add an outgoing representation with {@link body}.
  */
-export const patch = (url: string): Request<undefined> => make("PATCH", url);
+export const patch = (url: string): Request<NoInput> => make("PATCH", url);
 /**
  * Describe a DELETE request. A response contract decides which deletion outcomes to accept.
  */
-export const del = (url: string): Request<undefined> => make("DELETE", url);
+export const del = (url: string): Request<NoInput> => make("DELETE", url);
 /**
  * Describe a HEAD request. A {@link body} is passed on as for any method; the client may refuse it.
  */
-export const head = (url: string): Request<undefined> => make("HEAD", url);
+export const head = (url: string): Request<NoInput> => make("HEAD", url);
 /**
  * Describe an OPTIONS request. The HTTP provider still controls browser preflight behavior.
  */
-export const options = (url: string): Request<undefined> =>
-  make("OPTIONS", url);
+export const options = (url: string): Request<NoInput> => make("OPTIONS", url);
 
 /**
  * Set the shared origin and fixed path prefix for a request, as text or from an Effect.
@@ -749,17 +780,34 @@ const applyDeclaredBodyFields = (
 
 /**
  * A request's input once a binding has added the property `P`: `P` alone for a request that took
- * `undefined`, and both otherwise.
+ * {@link NoInput}, and both otherwise.
  *
  * @remarks
- * A request with no bindings takes `undefined`, so a binding replaces that input instead of joining
- * it. An impossible input, `never`, stays impossible.
+ * A request with no bindings reads no input, so a binding replaces {@link NoInput} instead of
+ * joining it, and hands its own object to that request at run time. Any other input, `undefined`
+ * included, is joined, so a request that reads its input is handed what it reads: `undefined & P`
+ * is `never`, as no value is both. An impossible input, `never`, stays impossible.
  */
 export type Bound<I, P> = [I] extends [never]
   ? never
-  : [I] extends [undefined]
-    ? P
+  : [I] extends [NoInput]
+    ? [NoInput] extends [I]
+      ? P
+      : I & P
     : I & P;
+
+/**
+ * Type a binding's request with the input {@link Bound} gives.
+ *
+ * @remarks
+ * Its preparation reads the input as `I & P`. That is what a call passes, except when `I` is
+ * {@link NoInput}: the call then passes `P` alone, and hands it on to the request before the
+ * binding, which reads no input. So only the input's type changes, and the errors and services are
+ * still checked.
+ */
+const bound = <I, P, E, R>(
+  request: Request<I & P, E, R>,
+): Request<Bound<I, P>, E, R> => request as never;
 
 /** A query or header binding needs its key only when its input cannot be an empty object. */
 type GroupInput<K extends "query" | "headers", A> =
@@ -984,27 +1032,33 @@ const bindPath =
     E | E2 | InvalidRequest,
     R | R2
   > =>
-    construct(
-      self.declaration,
-      Effect.fnUntraced(function* (
-        input: I & { readonly path: In },
-        draft: Draft,
-      ) {
-        if (draft.unbound.has("path")) return yield* self.prepare(input, draft);
-        const encoded = yield* encode(input.path, yield* InputOptions.current);
-        const encoding = yield* UrlEncoding.UrlEncoding;
-        const prepared = yield* self.prepare(input, draft);
-        const added = yield* Effect.try({
-          try: () => render(encoded, encoding.path),
-          catch: (cause) =>
-            new InvalidRequest({
-              message: "Failed to render the request path",
-              cause,
-            }),
-        });
-        return extendPath(prepared, added);
-      }),
-    ) as never;
+    bound(
+      construct(
+        self.declaration,
+        Effect.fnUntraced(function* (
+          input: I & { readonly path: In },
+          draft: Draft,
+        ) {
+          if (draft.unbound.has("path"))
+            return yield* self.prepare(input, draft);
+          const encoded = yield* encode(
+            input.path,
+            yield* InputOptions.current,
+          );
+          const encoding = yield* UrlEncoding.UrlEncoding;
+          const prepared = yield* self.prepare(input, draft);
+          const added = yield* Effect.try({
+            try: () => render(encoded, encoding.path),
+            catch: (cause) =>
+              new InvalidRequest({
+                message: "Failed to render the request path",
+                cause,
+              }),
+          });
+          return extendPath(prepared, added);
+        }),
+      ),
+    );
 
 /** What a {@link PathValue}'s schema may encode to: one value with an obvious URL text. */
 export type PathScalar = string | number | bigint | boolean;
@@ -1328,35 +1382,39 @@ export const body =
   <I, E, R>(
     self: Request<I, E, R>,
   ): Request<Bound<I, { readonly body: A }>, E | E2, R | R2> =>
-    construct(
-      self.declaration,
-      Effect.fnUntraced(function* (
-        input: I & { readonly body: A },
-        draft: Draft,
-      ) {
-        if (draft.unbound.has("body")) return yield* self.prepare(input, draft);
-        const encoded = yield* codec.encode(input.body);
-        const prepared = yield* self.prepare(input, draft);
-        return {
-          ...prepared,
-          request: applyDeclaredBodyFields(
-            HttpClientRequest.setBody(prepared.request, encoded),
-            prepared,
-          ),
-        };
-      }),
-    ) as never;
+    bound(
+      construct(
+        self.declaration,
+        Effect.fnUntraced(function* (
+          input: I & { readonly body: A },
+          draft: Draft,
+        ) {
+          if (draft.unbound.has("body"))
+            return yield* self.prepare(input, draft);
+          const encoded = yield* codec.encode(input.body);
+          const prepared = yield* self.prepare(input, draft);
+          return {
+            ...prepared,
+            request: applyDeclaredBodyFields(
+              HttpClientRequest.setBody(prepared.request, encoded),
+              prepared,
+            ),
+          };
+        }),
+      ),
+    );
 
 /**
  * A request's input once {@link unbind} has cleared a group: the same, without that property.
  *
  * @remarks
- * An input left with no properties becomes `undefined`, the input of a request with no bindings,
- * so only `undefined` satisfies it and an object that still names the group is a compile error.
+ * An input left with no properties becomes {@link NoInput}, the input of a request with no
+ * bindings, so only `undefined` satisfies it and an object that still names the group is a compile
+ * error.
  */
 export type Unbound<I, K extends Group> = K extends keyof I
   ? [keyof Omit<I, K>] extends [never]
-    ? undefined
+    ? NoInput
     : Omit<I, K>
   : I;
 
@@ -1435,7 +1493,7 @@ export const mapInput =
  * applies afterwards.
  *
  * A transform can be reused on requests whose input contains what its function reads, and a
- * request that takes `undefined` gains that input. Inline callbacks in `pipe` infer their input
+ * request that takes {@link NoInput} gains that input. Inline callbacks in `pipe` infer their input
  * from the request. This is the deliberate way around a group's schemas: what it edits on the
  * native request is outside their check.
  */
@@ -1447,17 +1505,20 @@ export const mapEffect =
     ) => Effect.Effect<HttpClientRequest.HttpClientRequest, E2, R2>,
   ) =>
   <E, R, I2 extends I = I>(
-    self: Request<I, E, R> | Request<I2, E, R> | Request<undefined, E, R>,
-  ): Request<I2, E | E2, R | R2> =>
-    // A request that takes `undefined` has no use for its input, so it is handed the transform's.
-    construct(self.declaration, (input: I2, draft) =>
-      Effect.flatMap(self.prepare(input as never, draft), (prepared) =>
+    self: Request<I, E, R> | Request<I2, E, R> | Request<NoInput, E, R>,
+  ): Request<I2, E | E2, R | R2> => {
+    // Each member takes an `I2`: `I` and `I2` hold it, and a `NoInput` request reads no input, so
+    // the transform's own stands in for `undefined`.
+    const inner = self as Request<I2, E, R>;
+    return construct(self.declaration, (input: I2, draft) =>
+      Effect.flatMap(inner.prepare(input, draft), (prepared) =>
         Effect.map(f(prepared.request, input), (request) => ({
           ...prepared,
           request,
         })),
       ),
     );
+  };
 
 /**
  * A prepared native request and the header lines a supporting provider can send.
