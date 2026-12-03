@@ -264,9 +264,12 @@ const unlimited = limited.pipe(
   ),
 );
 // #endregion removal
+// The article retains 0.21's output; since 0.22 a removal with no raw value to take out beside a
+// schema is refused.
 assert.equal(
-  (await Effect.runPromise(Request.compile(stillLimited, {}))).request.url,
-  "/things?limit=25",
+  (await Effect.runPromise(Effect.flip(Request.compile(stillLimited, {}))))
+    ._tag,
+  "InvalidRequest",
 );
 assert.equal(
   (await Effect.runPromise(Request.compile(unlimited, {}))).request.url,

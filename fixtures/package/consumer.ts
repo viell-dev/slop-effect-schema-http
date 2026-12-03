@@ -248,6 +248,11 @@ export const itemInput: ItemInput = { path: { id: "a" } };
 
 // A transform held in an exported variable has to be nameable in a declaration.
 export const firstFive = Request.setQuery("limit", "5");
+export const pagedQuery = Request.query(
+  Schema.Struct({ page: Schema.FiniteFromString }),
+);
+export const withItemId = Request.path`/${itemId}`;
+export const withoutQuery = Request.unbind("query");
 export const asText = Response.replace(200, Body.text);
 export const withoutMissing = Response.remove(404);
 export const toCount = Operation.map(
@@ -285,8 +290,23 @@ export const listText = countNames.pipe(
   Operation.mapResponse(asText),
 );
 
+// A request with no bindings takes `undefined`, as it does after the last binding is removed.
+export const health = Operation.make(
+  Request.get("https://api.test/health").pipe(pagedQuery, withoutQuery),
+  text,
+);
+export const checkHealth = () => health.execute(undefined);
+export const itemsAt = Request.get("https://api.test/items").pipe(
+  withItemId,
+  pagedQuery,
+);
+export const compileItemsAt = () =>
+  Request.compile(itemsAt, { path: { id: "a" }, query: { page: 2 } });
+
 // Never called: the compiler refuses each of these through the emitted declarations.
 export const refused = () => {
+  // @ts-expect-error A request with no bindings takes only `undefined`.
+  health.execute({ query: { page: 2 } });
   // @ts-expect-error Nested encoded values retain their value type.
   Request.compile(nestedRequest, { path: { filter: { page_size: 5 } } });
   // @ts-expect-error Unknown nested names remain a compile error.

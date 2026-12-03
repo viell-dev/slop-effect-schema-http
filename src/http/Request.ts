@@ -30,12 +30,13 @@ import * as UrlEncoding from "./UrlEncoding.js";
  *
  * @remarks
  * Covers computed-field failures, URL-rendering and {@link mapBaseUrl} exceptions, a path value
- * that does not encode to one value, a second schema for a query or header group, a raw value in a
- * group that a schema states, and group schema output the group cannot write. Schema failures of
- * the caller's input remain separate `SchemaError` values. A refusal of a field, a group or a
- * schema's output names fields and leaves out their values, which may be credentials. When code
- * the request runs throws, such as a computed raw value or a {@link mapBaseUrl} function, the
- * thrown error is kept in `cause`, and its message may hold a value.
+ * that does not encode to one value, a second schema for a query or header group, a raw value or a
+ * removal with no raw value to take out in a group that a schema states, and group schema output
+ * the group cannot write. Schema failures of the caller's input remain separate `SchemaError`
+ * values. A refusal of a field, a group or a schema's output names fields and leaves out their
+ * values, which may be credentials. When code the request runs throws, such as a computed raw value
+ * or a {@link mapBaseUrl} function, the thrown error is kept in `cause`, and its message may hold a
+ * value.
  */
 export class InvalidRequest extends Data.TaggedError("InvalidRequest")<{
   readonly message: string;
@@ -67,7 +68,7 @@ export type HeaderFields = Readonly<Record<string, FieldValue | undefined>>;
  * Use with {@link setQuery}. Numbers, bigints and booleans become text, a `Date` becomes ISO text,
  * `null` is a bare key, an array repeats the name, and `undefined` removes the name's declarations.
  * A function supplies one such value during preparation, written the same way, and `undefined`
- * from it declares nothing, as in {@link FieldValue}. Fields apply in the object's key order, in
+ * from it omits the field, as in {@link FieldValue}. Fields apply in the object's key order, in
  * which JavaScript puts integer-like keys first.
  */
 export type QueryFields = Readonly<
@@ -378,7 +379,8 @@ export const head = (url: string): Request<undefined> => make("HEAD", url);
 /**
  * Describe an OPTIONS request. The HTTP provider still controls browser preflight behavior.
  */
-export const options = (url: string): Request<undefined> => make("OPTIONS", url);
+export const options = (url: string): Request<undefined> =>
+  make("OPTIONS", url);
 
 /**
  * Set the shared origin and fixed path prefix for a request, as text or from an Effect.
@@ -477,7 +479,10 @@ const foldHeader: Fields.Fold = (name) => name.toLowerCase();
 const bodyFields = ["content-type", "content-length"] as const;
 
 /** Headers the library supplies by itself: `Accept` from an operation, and the body fields. */
-const automaticHeaders: ReadonlySet<string> = new Set(["accept", ...bodyFields]);
+const automaticHeaders: ReadonlySet<string> = new Set([
+  "accept",
+  ...bodyFields,
+]);
 
 /** A raw edit: a request's fields change, and its input, errors and services stay. */
 type Edit = <I, E, R>(self: Request<I, E, R>) => Request<I, E, R>;
@@ -594,12 +599,14 @@ const editQuery =
  *
  * A raw header cannot sit beside a {@link headers} schema: the group holds raw values or one
  * schema's output, and a request with both fails with {@link InvalidRequest} before anything is
- * read. Use {@link unbind} to turn a schema-backed group back into raw values.
+ * read, even when a computed value returns `undefined`. Use {@link unbind} to turn a schema-backed
+ * group back into raw values.
  *
  * In the object form each key replaces its name as above, in key order, and other names stay. A key
  * set to `undefined` removes that name's declarations and stops no automatic value, which is what
- * {@link removeHeader} is for. A defined enumerable symbol field throws `TypeError`, because no
- * header line can carry it.
+ * {@link removeHeader} is for. Beside a header schema it is a removal, refused as
+ * {@link removeHeader} describes when there is no raw line to take out. A defined enumerable symbol
+ * field throws `TypeError`, because no header line can carry it.
  */
 export const setHeader: {
   (name: string, value: FieldValue): Edit;
@@ -614,12 +621,7 @@ export const setHeader: {
   return editHeaders((fields) =>
     entries.reduce(
       (edited, [name, entry]) =>
-        replaceIn(
-          edited,
-          name,
-          entry === undefined ? [] : [entry],
-          foldHeader,
-        ),
+        replaceIn(edited, name, entry === undefined ? [] : [entry], foldHeader),
       unchanged(fields),
     ),
   );
@@ -640,8 +642,13 @@ export const appendHeader = (name: string, value: FieldValue) =>
  * Remove a raw header, or only its declarations with the supplied fixed value.
  *
  * @remarks
- * Names compare without case. Value functions are never evaluated to compare with `value`. It adds
- * no value, so it can be used beside a {@link headers} schema, which still writes what it writes.
+ * Names compare without case. Value functions are never evaluated to compare with `value`.
+ *
+ * Beside a {@link headers} schema it takes out raw lines, such as those a shared transform set, and
+ * leaves what the schema writes. The schema writes every other name in the group, so a removal that
+ * finds no raw line to take out fails with {@link InvalidRequest} when the request is prepared,
+ * unless it stops an automatic value as below. To send a field only sometimes, make it optional in
+ * the schema.
  *
  * Without a value, this also stops the library's automatic value for that name: an operation's
  * `Accept`, or a body's `Content-Type` and `Content-Length`. It stops only that. A value that a
@@ -692,7 +699,10 @@ const computedQueryValue =
  *
  * A raw query field cannot sit beside a {@link query} schema: the group holds raw values or one
  * schema's output, and a request with both fails with {@link InvalidRequest} before anything is
- * read. Use {@link unbind} to turn a schema-backed group back into raw values.
+ * read, even when a computed value returns `undefined`. Use {@link unbind} to turn a schema-backed
+ * group back into raw values. A value that leaves nothing under its name, `undefined` or an empty
+ * list, is a removal instead, refused beside a schema as {@link removeQuery} describes when there
+ * is no raw entry to take out.
  *
  * The object form takes {@link QueryFields}. Each key replaces its name as above, in key order, and
  * other names stay. Both forms throw `TypeError` when a fixed value cannot be written, as
@@ -745,8 +755,14 @@ export const appendQuery = (name: string, value: FieldValue<string | null>) =>
  *
  * @remarks
  * Names compare with case, and both names and values compare with an entry's decoded form. Value
- * functions are not evaluated for comparison. It adds no value, so it can be used beside a
- * {@link query} schema, which still writes what it writes.
+ * functions are not evaluated for comparison.
+ *
+ * Beside a {@link query} schema it takes out raw entries, such as one written in the constructor,
+ * and leaves what the schema writes. The schema writes every other name in the group, so a removal
+ * that finds no raw entry to take out fails with {@link InvalidRequest} when the request is
+ * prepared: removing a field the schema states does not stop the schema writing it. To send a field
+ * only sometimes, make it optional in the schema; to drop it, replace the schema with
+ * {@link unbind}. A removal while no schema states the group is a raw edit, as before.
  */
 export const removeQuery = (name: string, value?: string | null) =>
   editQuery((fields) => removeFrom(unchanged(fields), name, value));
@@ -848,7 +864,10 @@ type GroupInput<K extends "query" | "headers", A> =
     : { readonly [P in K]: A };
 
 /** The input a group binding replaces: the request's own, without that group's property. */
-type Rebound<I, K extends SchemaGroup, A> = Bound<Unbound<I, K>, GroupInput<K, A>>;
+type Rebound<I, K extends SchemaGroup, A> = Bound<
+  Unbound<I, K>,
+  GroupInput<K, A>
+>;
 
 /**
  * A group's value in the call's input, own or inherited, as a body or a rendered path is read:
@@ -939,11 +958,11 @@ const groupFields = (group: "header" | "query", output: unknown) => {
  * schema's output, a record of text values or a list of name and value pairs, becomes the header
  * lines in its order and spelling. A raw header from {@link setHeader} or {@link appendHeader}
  * cannot sit beside it: a request with both fails with {@link InvalidRequest} before anything is
- * read. One schema states the group, so a second header schema fails the same way until
- * {@link unbind} removes the first. The input type shows only the second schema, so such a call
- * compiles and is refused when it is prepared. To share headers across requests, compose the schemas with
- * Effect, as in `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the
- * result.
+ * read, and so does a {@link removeHeader} with no raw line to take out. One schema states the
+ * group, so a second header schema fails the same way until {@link unbind} removes the first. The
+ * request's type does not record the schema, so each of these compiles and is refused when it is
+ * prepared, on every call. To share headers across requests, compose the schemas with Effect, as in
+ * `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the result.
  *
  * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct. A
  * group the input leaves out is read as `{}` and still goes through the schema, including its
@@ -998,10 +1017,11 @@ export const headers = <
  * The schema states the whole query group. The input is an {@link Input} of the schema, and the
  * schema encodes to `UrlEncoding.QueryInput`: a record or a list of field pairs. A raw query field,
  * including one written in the constructor, cannot sit beside it: a request with both fails with
- * {@link InvalidRequest} before anything is read. One schema states the group, so a second query
- * schema fails the same way. The input type shows only the second schema, so such a call compiles
- * and is refused when it is prepared. Compose the fields into one schema, or adjust a definition
- * where it is used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
+ * {@link InvalidRequest} before anything is read, and so does a {@link removeQuery} with no raw
+ * entry to take out. One schema states the group, so a second query schema fails the same way. The
+ * request's type does not record the schema, so each of these compiles and is refused when it is
+ * prepared, on every call. Compose the fields into one schema, or adjust a definition where it is
+ * used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
  * values.
  *
  * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct. A
@@ -1460,7 +1480,8 @@ export type Unbound<I, K extends Group> = K extends keyof I
  * {@link query} or {@link headers} schema states its whole group, so use this before binding another
  * one, as above, or to turn the group back into raw values. It also clears a path or body binding.
  * Raw declarations stay, and go out once no schema states the group; a schema bound again refuses
- * them until they are removed. A constructor path and query are declarations, so they stay too.
+ * them until they are removed. A removal refused beside the schema goes with it. A constructor path
+ * and query are declarations, so they stay too.
  * For `"path"`, the text of earlier {@link path} calls goes with their values, and {@link setPath}
  * is what changes the constructor's path.
  *
@@ -1532,7 +1553,7 @@ export const mapEffect =
   <E, R, I2 extends I = I>(
     self: Request<I, E, R> | Request<I2, E, R> | Request<undefined, E, R>,
   ): Request<I2, E | E2, R | R2> =>
-    // A request that takes `undefined` reads no input, so it can be handed the transform's.
+    // A request that takes `undefined` has no use for its input, so it is handed the transform's.
     construct(self.declaration, (input: I2, draft) =>
       Effect.flatMap(self.prepare(input as never, draft), (prepared) =>
         Effect.map(f(prepared.request, input), (request) => ({
@@ -1701,8 +1722,10 @@ const fieldProblems = (declaration: Declaration): ReadonlyArray<string> =>
  * @remarks
  * Each evaluation resolves computed fields, encodes input and resolves the base URL once, in that
  * order. The returned Effect requires any services used by the input schemas, preparation or the
- * base URL. A raw field in a group a schema states fails here with {@link InvalidRequest}, whatever
- * the input. Use {@link materialize} when only the native request is needed.
+ * base URL. Before any of that, a group a schema states is checked against its declarations: a raw
+ * field there, or a removal with no raw value to take out, fails here with {@link InvalidRequest}
+ * whatever the input. A computed field counts whatever it would return, and does not run. Use
+ * {@link materialize} when only the native request is needed.
  */
 export const compile = Effect.fnUntraced(function* <I, E, R>(
   self: Request<I, E, R>,
