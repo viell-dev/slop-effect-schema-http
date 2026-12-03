@@ -89,23 +89,40 @@ Each operation owns its request and response contract; only the common descripti
 
 Write each common request once, near the integration. A definition describes the most common case,
 not the only one, so a part of your application that needs something else derives a **variant**.
-This definition lists 25 users:
+This definition lists users, 25 unless the caller asks for another number:
 
 <<< ../examples/usage.ts#list
 
-A component that shows five holds that change in a variable and passes it to `Operation.mapRequest`:
+Export a definition's query and header schemas beside it, as `UsersQuery` is here. A value the
+schema states is the caller's to give, so a component that shows five passes
+`{ query: { limit: 5 } }`. A component that needs a field the schema does not state adjusts the
+schema itself: it removes it with [`Request.unbind`](./modules/request.md#start-again-with-unbind),
+binds a new one, and passes that change to `Operation.mapRequest`. The new schema can build on the
+exported fields, or replace them:
 
 <<< ../examples/usage.ts#adjust
 
-`fewerUsers` is a new operation, and `listUsers` does not change. A request that asks for a
-different shape gets a different shape, so a change of shape adjusts the response as well. Map once
-per change:
+`searchUsers` and `findByEmail` are new operations, each with its own input type, and `listUsers`
+does not change. Spreading `UsersQuery.fields` keeps `limit` with its default and conversion. A
+group takes one schema, so the old one has to go first.
+
+Raw edits such as `Request.setQuery` and `Request.setHeader` suit a group that has no schema. In a
+group a schema states, a raw value compiles and then fails with `Request.InvalidRequest` when the
+request is prepared, and `Request.removeQuery` of a field the schema writes currently does nothing.
+`listUsers` has no header schema, so its headers take a raw value:
+
+<<< ../examples/usage.ts#adjust-raw
+
+A request that asks for a different shape gets a different shape, so a change of shape adjusts the
+response as well. After `Request.unbind`, the group holds no schema, so it takes raw values too. Map
+once per change:
 
 <<< ../examples/usage.ts#adjust-shape
 
 The [Operation guide](./modules/operation.md#define-once-adjust-where-it-is-used) covers everything
-a variant can change, and [Recipes](./recipes.md#adjust-a-definition-for-one-component) shows a
-complete component.
+a variant can change, [Schema-backed groups](./schema-groups.md) gives the rules for a group's
+schema, and [Recipes](./recipes.md#adjust-a-definition-for-one-component) shows a complete
+component.
 
 ## Use an HTTP client for your service
 

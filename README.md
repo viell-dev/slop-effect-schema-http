@@ -41,6 +41,12 @@ Reuse `api` across requests to share the base URL. The path value's schema turns
 text, and the library escapes it. The response schema validates the returned JSON. Constructing
 `program` sends nothing; evaluating it produces a typed user or an Effect failure.
 
+`Request.setHeader` adds a raw value, which suits `getUser` because its headers have no schema. A
+group stated by a schema is adjusted through its schema, and a raw value there fails when the
+request is prepared;
+[Usage](https://viell-dev.github.io/slop-effect-schema-http/usage#adjust-a-definition-where-it-is-used)
+shows how.
+
 A definition describes the most common request, not the only one. Write it once, near the
 integration, and let each part of your application adjust its request, response or options. [Getting
 started](https://viell-dev.github.io/slop-effect-schema-http/getting-started) supplies a complete

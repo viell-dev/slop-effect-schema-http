@@ -25,6 +25,10 @@ case:
 A definition describes the most common request, not the only one. A variant can change the request,
 the response or the options, and the original stays as it was.
 
+`Request.setHeader` adds a raw value, which suits `getUser` because its headers have no schema. A
+group stated by a schema is adjusted through its schema, as the [usage
+guide](./usage.md#adjust-a-definition-where-it-is-used) shows.
+
 [Get started](./getting-started.md) installs the package and runs a POST operation that creates a
 user. [The usage guide](./usage.md) then adds PATCH and DELETE actions with a shared API base and
 path, adjusts a definition, and connects an operation to Fetch.

@@ -41,6 +41,11 @@ shared transform such as `withApiDefaults`, take its header out in that request 
 schema states the shape](#a-schema-states-the-shape-of-its-group) of its group means. Reusable
 transforms can grow into [a vocabulary for one API](../recipes.md#a-vocabulary-for-one-api).
 
+Shared credentials are different. Once any operation types its headers, supply a shared token in
+`transformClient` or a client layer, as [Keep credentials out of invocation
+input](../recipes.md#keep-credentials-out-of-invocation-input) shows. A token spread into each
+header schema becomes a field that every caller gives.
+
 ### Extend a base
 
 `Request.baseUrl` replaces the base, so a second level of prefix needs `Request.mapBaseUrl`. It
@@ -241,8 +246,9 @@ spelling. A provider that sends header lines receives that spelling; `fetch` sen
 because [what a client does afterwards](../limits.md#paths-and-other-requests-passed-on-as-written)
 is up to the client.
 
-These helpers also work on a request with a schema bound, within [the shape that schema
-states](#a-schema-states-the-shape-of-its-group).
+These helpers suit a group that has no schema, whatever the other groups hold. A group a schema
+states is adjusted through that schema, as [a schema states the shape of its
+group](#a-schema-states-the-shape-of-its-group) explains.
 
 ## Compose nested resource paths
 
@@ -439,7 +445,10 @@ A query or header group has at most one schema, and once a schema states the gro
 it comes through that schema's input. A second `Request.query` or `Request.headers` for the group,
 or a raw value in it from `Request.setQuery`, `Request.setHeader`, `Request.appendQuery` or the
 constructor's URL, fails with `Request.InvalidRequest` before dispatch. The message names the group
-and the fields, never their values.
+and the fields, never their values. The call still compiles, so the failure appears only when that
+request is prepared. A removal adds no value, so `Request.removeQuery` and `Request.removeHeader`
+are allowed beside a schema; they take out raw values only, and currently leave what the schema
+writes in place.
 
 <<< ../../examples/modules/request.ts#shape
 
@@ -455,7 +464,8 @@ The check sees declarations, not native edits in `Request.mapEffect` or client m
 `Request.unbind(group)` removes that group's earlier binding, its input type and the shape it
 states. It takes `"path"`, `"query"`, `"headers"` or `"body"`. Replacing a binding, or adding to a
 typed group in a variant, is `unbind` followed by a new binding, here one built from the old
-schema's fields:
+schema's fields. Export a definition's group schemas beside it, so that a variant can build on them
+this way:
 
 <<< ../../examples/modules/request.ts#unbind
 
