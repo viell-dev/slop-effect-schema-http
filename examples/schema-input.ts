@@ -72,25 +72,25 @@ assert.equal(
 );
 assert.equal(
   await outcome(page({ limit: 5, count: "3" })),
-  'SchemaError: Expected number at ["count"] Expected no excess property at ["limit"]',
+  'SchemaError: Application form: Expected number at ["count"] Wire form: Expected no excess property at ["limit"]',
 );
 assert.equal(
   await outcome(everyIssue),
-  'SchemaError: Expected number at ["count"] Expected no excess property at ["limit"] Missing key at ["page_size"]',
+  'SchemaError: Application form: Expected number at ["count"] Wire form: Expected no excess property at ["limit"] Missing key at ["page_size"]',
 );
 assert.equal(
   await outcome(page({ limit: 5, page_size: "5", count: 3 })),
-  'SchemaError: Expected no excess property at ["page_size"] Expected no excess property at ["limit"]',
+  'SchemaError: Application form: Expected no excess property at ["page_size"] Wire form: Expected no excess property at ["limit"]',
 );
 assert.equal(
   await outcome(page({ page_size: "many", count: "3" })),
-  'SchemaError: Expected no excess property at ["page_size"] Expected a finite number at ["limit"]',
+  'SchemaError: Application form: Expected no excess property at ["page_size"] Wire form: Expected a finite number at ["limit"]',
 );
 assert.equal(
   await outcome(
     Request.compile(json(Ids), { body: { ids: [5, "6"] } as never }),
   ),
-  'SchemaError: Expected number at ["ids"][1] Expected string at ["ids"][0]',
+  'SchemaError: Application form: Expected number at ["ids"][1] Wire form: Expected string at ["ids"][0]',
 );
 assert.equal(
   await outcome(Request.compile(json(Ids), { body: { ids: ["5", "6"] } })),
@@ -127,7 +127,7 @@ assert.equal(
   await outcome(
     Request.compile(json(Defaulted), { body: { a: "1" } as never }),
   ),
-  'SchemaError: Expected number at ["a"] Missing key at ["n"]',
+  'SchemaError: Application form: Expected number at ["a"] Wire form: Missing key at ["n"]',
 );
 // Effect's constructor treats an explicit undefined as a request for the default.
 const unsetN = { a: 1, n: undefined } as never;

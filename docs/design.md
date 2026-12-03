@@ -162,7 +162,8 @@ One pass is three of Effect's calls, each with those options. The value is read 
 form with the schema's `makeEffect`; if that fails, it is decoded as the wire form with
 `Schema.decodeUnknownEffect`; the result is encoded with `Schema.encodeEffect`. An encoding failure
 is reported as it is, with no other reading. When both readings fail, the `SchemaError` holds both
-issues in a composite, the application form's first, and only one when their messages are the same.
+issues in a composite and labels each form's reasons in the message, with the application form
+first. When their messages are the same, it keeps the application issue and shows its message once.
 `Request.Input<S>` is `S["~type.make.in"] | S["Encoded"]`, or one of them when they are identical.
 For `Body.jsonSchema` the codec is `Schema.toCodecJson(schema)` and the write is Effect's
 `HttpBody.json`, the same as Effect's `HttpBody.jsonSchema`.

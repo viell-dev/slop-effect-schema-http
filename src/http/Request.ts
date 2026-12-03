@@ -106,8 +106,9 @@ export type QueryFields = Readonly<
  *
  * Input goes through the schema with the parse options in {@link ParseOptions}, which by default
  * make Effect refuse a key that a struct with declared fields does not state. Effect's own default
- * leaves such a key out. A value that fits neither form is a `SchemaError` before dispatch that
- * holds both reasons, the application form's first, each at its own path.
+ * leaves such a key out. A value that fits neither form gives a `SchemaError` before dispatch. The
+ * message labels each form's reasons, with the application form first, and shows a shared reason
+ * once when both forms read the same.
  *
  * Under a schema whose two forms have the same type, such as `Schema.StringFromBase64`, a value
  * that is already in the wire form fits the application form too, so it is encoded again. Pass the

@@ -236,8 +236,8 @@ reports.
 
 ::: details Each case
 
-- **A value that fits neither form** fails with both reasons, the application form's first, each at
-  its own path. Only one is shown when the two read the same.
+- **A value that fits neither form** fails with reasons labelled by form, with the application form
+  first. A shared message appears once without a label.
 - **Forms are not mixed field by field.** A value with one field in each form fits neither form and
   is refused, or is sent as Effect writes that object, such as `{}` or a native `Option`'s own JSON
   ([#377](https://github.com/viell-dev/slop-effect-schema-http/issues/377),
@@ -366,7 +366,7 @@ reports.
 
 | Outcome                       | What to inspect                                                                                                                                                                                                                 |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Input schema error            | Check the value against the request schema, in one form. A value that fits neither gives both reasons, the application form's first. [Read the message](#read-a-refusal-message) for the fix. Nothing was sent.                 |
+| Input schema error            | Check the value against the request schema, in one form. A value that fits neither gives reasons labelled by form. [Read the message](#read-a-refusal-message) for the fix. Nothing was sent.                                   |
 | `HttpBody.HttpBodyError`      | Effect's JSON writer could not serialize a value, such as a bigint. Inspect the error's `cause`. The library's text, bytes and empty codecs also use this error to report the input type they require. Nothing was sent.        |
 | `Request.InvalidRequest`      | Check URL rendering, custom encoders and `Request.mapBaseUrl` functions, and that a group a schema states has one schema and no raw values. The message names the fields and leaves out their values.                           |
 | A base URL Effect's failure   | The Effect given to `Request.baseUrl` failed, with its own error. Nothing was sent, and a retry policy does not repeat it.                                                                                                      |
@@ -387,27 +387,29 @@ field-pair checks write it as `$["meta"]["at"]`, inside the message, where `$` i
 Messages from the library's text, bytes and empty body checks use `$` for the whole body. A query or
 header writer names its field in quotes, as `The query field "note"`.
 
-When a value fits neither form, the message holds the application form's reasons and then the wire
-form's, with nothing between them. With `limit` renamed to `page_size`, `{ page_size: 5 }` prints:
+When a value fits neither form, the message labels each form's reasons and puts the application form
+first. With `limit` renamed to `page_size`, `{ page_size: 5 }` produces this message.
 
 ```text
+Application form:
 Expected no excess property
   at ["page_size"]
+Wire form:
 Expected string
   at ["page_size"]
 ```
 
-The first reason is the application form's, which has no `page_size`. The second is the wire form's,
-and says what to fix. When both forms give the same message, such as for a key that both refuse and
-nothing else, the error holds it once. Otherwise the error's `issue` is a `Composite` whose `issues`
-hold the application form's issue and then the wire form's. One form can also fail with a
-`Composite` of its own, such as under `{ errors: "all" }` with two fields wrong, so the tag does not
-show which case it is. To test one form, run Effect's call for it with the options preparation uses:
-the request's `Request.ParseOptions`, with `onExcessProperty: "error"` added when they leave it out.
-Use the schema's `makeEffect(value, { parseOptions })` for the application form, with a cast when
-the value is typed for the wire form, and `Schema.decodeUnknownEffect(schema)(value, parseOptions)`
-for the wire form. Effect's own default ignores a key the schema does not state, so a call without
-these options can accept a value the request refuses.
+For the application form, use the `limit` key. For the wire form, make `page_size` a string. When
+both forms give the same message, such as for a key that both refuse, it appears once without a
+label. Otherwise the error's `issue` is a `Composite` whose `issues` hold the application form's
+issue and then the wire form's. One form can also fail with a `Composite` of its own, such as under
+`{ errors: "all" }` with two fields wrong, so the tag does not show which case it is. To test one
+form, run Effect's call for it with the options preparation uses: the request's
+`Request.ParseOptions`, with `onExcessProperty: "error"` added when they leave it out. Use the
+schema's `makeEffect(value, { parseOptions })` for the application form, with a cast when the value
+is typed for the wire form, and `Schema.decodeUnknownEffect(schema)(value, parseOptions)` for the
+wire form. Effect's own default ignores a key the schema does not state, so a call without these
+options can accept a value the request refuses.
 
 The library adds no value the caller gave to its own messages. A message a schema's author wrote is
 shown as written: a check whose message quotes the value it refuses, such as
