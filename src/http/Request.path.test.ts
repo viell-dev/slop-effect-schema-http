@@ -1063,7 +1063,7 @@ describe("a path template", () => {
 
     it("keeps the type of a request given only fixed text", () => {
       const request = Request.get("/a").pipe(Request.path`/b`);
-      expectTypeOf(request).toEqualTypeOf<Request.Request<unknown>>();
+      expectTypeOf(request).toEqualTypeOf<Request.Request<undefined>>();
     });
 
     it("adds its failures to a request with values", () => {
@@ -1265,7 +1265,7 @@ describe("Request.unbind and the path", () => {
     Effect.gen(function* () {
       const request = parent.pipe(Request.unbind("path"));
       expectTypeOf(request).toEqualTypeOf<
-        Request.Request<unknown, Schema.SchemaError | Request.InvalidRequest>
+        Request.Request<undefined, Schema.SchemaError | Request.InvalidRequest>
       >();
       expect(yield* urlOf(request, undefined)).toBe(
         "https://api.test/v1/customers",

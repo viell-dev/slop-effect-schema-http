@@ -167,7 +167,7 @@ describe("omittable query and header groups", () => {
         );
         expectTypeOf<
           Request.InputOf<typeof unbound>
-        >().toEqualTypeOf<unknown>();
+        >().toEqualTypeOf<undefined>();
         expect((yield* Request.compile(unbound, undefined)).request.url).toBe(
           "/things",
         );

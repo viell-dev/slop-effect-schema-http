@@ -220,6 +220,12 @@ export interface Declaration {
    * {@link unbind}. A group a schema states holds no raw values, and only one schema may state it.
    */
   readonly boundGroups: ReadonlyMap<SchemaGroup, number>;
+  /**
+   * Names a removal addressed in a group a schema stated, where no raw value held them. Only the
+   * schema writes such a name, so preparation refuses the removal. {@link unbind} clears a group's
+   * names with its schema.
+   */
+  readonly refusedRemovals: ReadonlyMap<SchemaGroup, ReadonlyArray<string>>;
 }
 
 /** A group that one schema can state as a whole, so it holds raw values or that schema's output. */
@@ -288,10 +294,6 @@ const splitFragment = (url: string): readonly [string, string | undefined] => {
     : [url.slice(0, position), url.slice(position + 1)];
 };
 
-/** A written empty segment is text with no name, so it is not a field a schema could allow. */
-const isEmptySegment = (draft: Draft, param: UrlParam): boolean =>
-  draft.queryText.get(param) === "";
-
 /** Read one written query segment as an entry that keeps its text. */
 const readSegment = (segment: string): Fields.Field<string | null> => {
   // URLSearchParams strips one leading query marker; a marker in the key is data. An empty segment
@@ -304,9 +306,10 @@ const readSegment = (segment: string): Fields.Field<string | null> => {
  * Describe a request with a method and URL, without sending it.
  *
  * @remarks
- * Use `undefined` as input until a binding adds required fields. A relative path can be combined
- * with {@link baseUrl}, and {@link path} adds to it, so `""` starts a path written whole in a
- * template. Custom method strings pass through unchanged.
+ * Its input is `undefined` until a binding adds to it, so another value, such as an object left
+ * over from an earlier definition, is a compile error. A relative path can be combined with
+ * {@link baseUrl}, and {@link path} adds to it, so `""` starts a path written whole in a template.
+ * Custom method strings pass through unchanged.
  *
  * A constructor query is passed to the client as written until something edits that entry, so
  * `?a=1;b=2`, `?q=a+b` and `?a=%41` keep their spelling, as do empty `&` segments and a lone `?`.
@@ -319,7 +322,7 @@ const readSegment = (segment: string): Fields.Field<string | null> => {
  * survives {@link path} and query edits, and wins over a fragment in path output or a base URL.
  * Whether it goes out is up to the client; `fetch` does not send one.
  */
-export const make = (method: string, url: string): Request<unknown> => {
+export const make = (method: string, url: string): Request<undefined> => {
   const [withoutHash, hash] = splitFragment(url);
   const start = withoutHash.indexOf("?");
   const written = start < 0 ? "" : withoutHash.slice(start + 1);
@@ -334,6 +337,7 @@ export const make = (method: string, url: string): Request<unknown> => {
       emptyQuery: start >= 0 && written === "",
       removedHeaders: new Set(),
       boundGroups: new Map(),
+      refusedRemovals: new Map(),
     },
     (_, draft) => Effect.succeed(draft),
   );
@@ -350,31 +354,31 @@ export const make = (method: string, url: string): Request<unknown> => {
  * );
  * ```
  */
-export const get = (url: string): Request<unknown> => make("GET", url);
+export const get = (url: string): Request<undefined> => make("GET", url);
 /**
  * Describe a POST request. Add typed input with {@link body}, {@link path} or other bindings.
  */
-export const post = (url: string): Request<unknown> => make("POST", url);
+export const post = (url: string): Request<undefined> => make("POST", url);
 /**
  * Describe a PUT request. Add an outgoing representation with {@link body}.
  */
-export const put = (url: string): Request<unknown> => make("PUT", url);
+export const put = (url: string): Request<undefined> => make("PUT", url);
 /**
  * Describe a PATCH request. Add an outgoing representation with {@link body}.
  */
-export const patch = (url: string): Request<unknown> => make("PATCH", url);
+export const patch = (url: string): Request<undefined> => make("PATCH", url);
 /**
  * Describe a DELETE request. A response contract decides which deletion outcomes to accept.
  */
-export const del = (url: string): Request<unknown> => make("DELETE", url);
+export const del = (url: string): Request<undefined> => make("DELETE", url);
 /**
  * Describe a HEAD request. A {@link body} is passed on as for any method; the client may refuse it.
  */
-export const head = (url: string): Request<unknown> => make("HEAD", url);
+export const head = (url: string): Request<undefined> => make("HEAD", url);
 /**
  * Describe an OPTIONS request. The HTTP provider still controls browser preflight behavior.
  */
-export const options = (url: string): Request<unknown> => make("OPTIONS", url);
+export const options = (url: string): Request<undefined> => make("OPTIONS", url);
 
 /**
  * Set the shared origin and fixed path prefix for a request, as text or from an Effect.
@@ -469,36 +473,107 @@ export const mapBaseUrl =
 /** Header names compare without case; each line keeps the spelling it was given. */
 const foldHeader: Fields.Fold = (name) => name.toLowerCase();
 
+/** Fields a body's encoder supplies unless the request says otherwise. */
+const bodyFields = ["content-type", "content-length"] as const;
+
+/** Headers the library supplies by itself: `Accept` from an operation, and the body fields. */
+const automaticHeaders: ReadonlySet<string> = new Set(["accept", ...bodyFields]);
+
 /** A raw edit: a request's fields change, and its input, errors and services stay. */
 type Edit = <I, E, R>(self: Request<I, E, R>) => Request<I, E, R>;
 
+/** A raw edit's result: a group's declarations, and the names it removed and found none of. */
+interface Edited<A> {
+  readonly fields: Fields.Fields<A>;
+  readonly missed: ReadonlyArray<string>;
+}
+
+const unchanged = <A>(fields: Fields.Fields<A>): Edited<A> => ({
+  fields,
+  missed: [],
+});
+
+/** Remove a name's declarations, or only those with a fixed value, noting a name with none. */
+const removeFrom = <A>(
+  edited: Edited<A>,
+  name: string,
+  value?: A,
+  fold?: Fields.Fold,
+): Edited<A> => {
+  const fields = Fields.remove(edited.fields, name, value, fold);
+  return {
+    fields,
+    missed:
+      fields.length < edited.fields.length
+        ? edited.missed
+        : [...edited.missed, name],
+  };
+};
+
+/** Replace a name's declarations, which is a removal when no value is left. */
+const replaceIn = <A>(
+  edited: Edited<A>,
+  name: string,
+  values: ReadonlyArray<Fields.Value<A>>,
+  fold?: Fields.Fold,
+): Edited<A> =>
+  values.length === 0
+    ? removeFrom(edited, name, undefined, fold)
+    : {
+        ...edited,
+        fields: Fields.replace(edited.fields, name, values, fold),
+      };
+
+/**
+ * Keep the names a removal found no raw value of, when a schema states the group. Every name in
+ * such a group is the schema's, which the removal cannot take out.
+ */
+const keepMissed = (
+  declaration: Declaration,
+  group: SchemaGroup,
+  missed: ReadonlyArray<string>,
+): Declaration["refusedRemovals"] =>
+  missed.length === 0 || (declaration.boundGroups.get(group) ?? 0) === 0
+    ? declaration.refusedRemovals
+    : new Map([
+        ...declaration.refusedRemovals,
+        [group, [...(declaration.refusedRemovals.get(group) ?? []), ...missed]],
+      ]);
+
 const editHeaders =
   (
-    edit: (fields: Fields.Fields) => Fields.Fields,
+    edit: (fields: Fields.Fields) => Edited<string>,
     removed: (names: ReadonlySet<string>) => ReadonlySet<string> = (names) =>
       names,
   ): Edit =>
-  (self) =>
-    construct(
+  (self) => {
+    const { fields, missed } = edit(self.declaration.headers);
+    return construct(
       {
         ...self.declaration,
-        headers: edit(self.declaration.headers),
+        headers: fields,
         removedHeaders: removed(self.declaration.removedHeaders),
+        refusedRemovals: keepMissed(self.declaration, "headers", missed),
       },
       self.prepare,
     );
+  };
 
 const editQuery =
   (
-    edit: (
-      fields: Fields.Fields<string | null>,
-    ) => Fields.Fields<string | null>,
+    edit: (fields: Fields.Fields<string | null>) => Edited<string | null>,
   ): Edit =>
-  (self) =>
-    construct(
-      { ...self.declaration, query: edit(self.declaration.query) },
+  (self) => {
+    const { fields, missed } = edit(self.declaration.query);
+    return construct(
+      {
+        ...self.declaration,
+        query: fields,
+        refusedRemovals: keepMissed(self.declaration, "query", missed),
+      },
       self.prepare,
     );
+  };
 
 /**
  * Set a raw header, replacing every existing line with that name, or set several from an object.
@@ -538,14 +613,14 @@ export const setHeader: {
       : Object.entries(first);
   return editHeaders((fields) =>
     entries.reduce(
-      (result, [name, entry]) =>
-        Fields.replace(
-          result,
+      (edited, [name, entry]) =>
+        replaceIn(
+          edited,
           name,
           entry === undefined ? [] : [entry],
           foldHeader,
         ),
-      fields,
+      unchanged(fields),
     ),
   );
 };
@@ -559,7 +634,7 @@ export const setHeader: {
  * that supports them; Fetch may combine or restrict headers.
  */
 export const appendHeader = (name: string, value: FieldValue) =>
-  editHeaders((fields) => Fields.append(fields, name, value));
+  editHeaders((fields) => unchanged(Fields.append(fields, name, value)));
 
 /**
  * Remove a raw header, or only its declarations with the supplied fixed value.
@@ -576,7 +651,13 @@ export const appendHeader = (name: string, value: FieldValue) =>
  */
 export const removeHeader = (name: string, value?: string) =>
   editHeaders(
-    (fields) => Fields.remove(fields, name, value, foldHeader),
+    (fields) => {
+      const edited = removeFrom(unchanged(fields), name, value, foldHeader);
+      // Stopping the library's own value is an effect of its own, so nothing is missed.
+      return value === undefined && automaticHeaders.has(foldHeader(name))
+        ? unchanged(edited.fields)
+        : edited;
+    },
     (names) =>
       value === undefined ? new Set([...names, foldHeader(name)]) : names,
   );
@@ -628,15 +709,15 @@ export const setQuery: {
     typeof first === "string" ? [[first, value]] : Object.entries(first);
   return editQuery((fields) =>
     entries.reduce(
-      (result, [name, entry]) =>
-        Fields.replace(
-          result,
+      (edited, [name, entry]) =>
+        replaceIn(
+          edited,
           name,
           typeof entry === "function"
             ? [computedQueryValue(name, entry)]
             : UrlEncoding.queryEntries([[name, entry]]).map(([, text]) => text),
         ),
-      fields,
+      unchanged(fields),
     ),
   );
 };
@@ -654,7 +735,9 @@ export const appendQuery = (name: string, value: FieldValue<string | null>) =>
       typeof value === "function"
         ? computedQueryValue(name, value)
         : GroupEncoding.queryScalar(name, value);
-    return entry === undefined ? fields : Fields.append(fields, name, entry);
+    return unchanged(
+      entry === undefined ? fields : Fields.append(fields, name, entry),
+    );
   });
 
 /**
@@ -666,7 +749,7 @@ export const appendQuery = (name: string, value: FieldValue<string | null>) =>
  * {@link query} schema, which still writes what it writes.
  */
 export const removeQuery = (name: string, value?: string | null) =>
-  editQuery((fields) => Fields.remove(fields, name, value));
+  editQuery((fields) => removeFrom(unchanged(fields), name, value));
 
 /** Put entries after the existing ones, in place of every entry under the `keys` names. */
 const replaceQuery = (
@@ -724,9 +807,6 @@ const invalidHeaderFields = (cause: TypeError) =>
     cause,
   });
 
-/** Fields a body's encoder supplies unless the request says otherwise. */
-const bodyFields = ["content-type", "content-length"] as const;
-
 /** After an encoder set the body fields, apply what the request itself says about them. */
 const applyDeclaredBodyFields = (
   encoded: HttpClientRequest.HttpClientRequest,
@@ -747,6 +827,20 @@ const applyDeclaredBodyFields = (
   );
 };
 
+/**
+ * A request's input once a binding has added the property `P`: `P` alone for a request that took
+ * `undefined`, and both otherwise.
+ *
+ * @remarks
+ * A request with no bindings takes `undefined`, so a binding replaces that input instead of joining
+ * it. An impossible input, `never`, stays impossible.
+ */
+export type Bound<I, P> = [I] extends [never]
+  ? never
+  : [I] extends [undefined]
+    ? P
+    : I & P;
+
 /** A query or header binding needs its key only when its input cannot be an empty object. */
 type GroupInput<K extends "query" | "headers", A> =
   Record<never, never> extends A
@@ -754,7 +848,7 @@ type GroupInput<K extends "query" | "headers", A> =
     : { readonly [P in K]: A };
 
 /** The input a group binding replaces: the request's own, without that group's property. */
-type Rebound<I, K extends SchemaGroup, A> = Unbound<I, K> & GroupInput<K, A>;
+type Rebound<I, K extends SchemaGroup, A> = Bound<Unbound<I, K>, GroupInput<K, A>>;
 
 /**
  * A group's value in the call's input, own or inherited, as a body or a rendered path is read:
@@ -963,7 +1057,11 @@ const bindPath =
   ) =>
   <I, E, R>(
     self: Request<I, E, R>,
-  ): Request<I & { readonly path: In }, E | E2 | InvalidRequest, R | R2> =>
+  ): Request<
+    Bound<I, { readonly path: In }>,
+    E | E2 | InvalidRequest,
+    R | R2
+  > =>
     construct(
       self.declaration,
       Effect.fnUntraced(function* (
@@ -984,7 +1082,7 @@ const bindPath =
         });
         return extendPath(prepared, added);
       }),
-    );
+    ) as never;
 
 /** What a {@link PathValue}'s schema may encode to: one value with an obvious URL text. */
 export type PathScalar = string | number | bigint | boolean;
@@ -1236,11 +1334,14 @@ export const path: {
   ): <I, E, R>(
     self: Request<I, E, R>,
   ) => Request<
-    I & {
-      readonly path: {
-        readonly [P in V[number] as P["name"]]: Input<P["schema"]>;
-      };
-    },
+    Bound<
+      I,
+      {
+        readonly path: {
+          readonly [P in V[number] as P["name"]]: Input<P["schema"]>;
+        };
+      }
+    >,
     E | Schema.SchemaError | InvalidRequest,
     | R
     | V[number]["schema"]["EncodingServices"]
@@ -1255,7 +1356,7 @@ export const path: {
   ): <I, E, R>(
     self: Request<I, E, R>,
   ) => Request<
-    I & { readonly path: Input<S> },
+    Bound<I, { readonly path: Input<S> }>,
     E | Schema.SchemaError | InvalidRequest,
     R | S["EncodingServices"] | S["DecodingServices"]
   >;
@@ -1304,7 +1405,7 @@ export const body =
   <A, E2, R2>(codec: Body.Encoder<A, E2, R2>) =>
   <I, E, R>(
     self: Request<I, E, R>,
-  ): Request<I & { readonly body: A }, E | E2, R | R2> =>
+  ): Request<Bound<I, { readonly body: A }>, E | E2, R | R2> =>
     construct(
       self.declaration,
       Effect.fnUntraced(function* (
@@ -1322,17 +1423,18 @@ export const body =
           ),
         };
       }),
-    );
+    ) as never;
 
 /**
  * A request's input once {@link unbind} has cleared a group: the same, without that property.
  *
  * @remarks
- * An input left with no properties becomes `unknown`, so `undefined` satisfies it.
+ * An input left with no properties becomes `undefined`, the input of a request with no bindings,
+ * so only `undefined` satisfies it and an object that still names the group is a compile error.
  */
 export type Unbound<I, K extends Group> = K extends keyof I
   ? [keyof Omit<I, K>] extends [never]
-    ? unknown
+    ? undefined
     : Omit<I, K>
   : I;
 
@@ -1378,6 +1480,11 @@ export const unbind =
             ([bound]) => bound !== group,
           ),
         ),
+        refusedRemovals: new Map(
+          Array.from(self.declaration.refusedRemovals).filter(
+            ([removed]) => removed !== group,
+          ),
+        ),
       },
       (input, draft) =>
         self.prepare(input as I, {
@@ -1410,9 +1517,10 @@ export const mapInput =
  * for per-attempt credentials or signing the materialized URL. Provider normalization still
  * applies afterwards.
  *
- * A transform can be reused on requests whose input contains what its function reads. Inline
- * callbacks in `pipe` infer their input from the request. This is the deliberate way around a
- * group's schemas: what it edits on the native request is outside their check.
+ * A transform can be reused on requests whose input contains what its function reads, and a
+ * request that takes `undefined` gains that input. Inline callbacks in `pipe` infer their input
+ * from the request. This is the deliberate way around a group's schemas: what it edits on the
+ * native request is outside their check.
  */
 export const mapEffect =
   <I, E2, R2>(
@@ -1422,10 +1530,11 @@ export const mapEffect =
     ) => Effect.Effect<HttpClientRequest.HttpClientRequest, E2, R2>,
   ) =>
   <E, R, I2 extends I = I>(
-    self: Request<I, E, R> | Request<I2, E, R>,
+    self: Request<I, E, R> | Request<I2, E, R> | Request<undefined, E, R>,
   ): Request<I2, E | E2, R | R2> =>
+    // A request that takes `undefined` reads no input, so it can be handed the transform's.
     construct(self.declaration, (input: I2, draft) =>
-      Effect.flatMap(self.prepare(input, draft), (prepared) =>
+      Effect.flatMap(self.prepare(input as never, draft), (prepared) =>
         Effect.map(f(prepared.request, input), (request) => ({
           ...prepared,
           request,
@@ -1538,25 +1647,25 @@ const finalize = (
 };
 
 /**
- * What a group's bindings get wrong: more than one schema, or raw values beside one, named and
- * never shown by value.
+ * What a group's declarations get wrong: more than one schema, raw values beside one, or a removal
+ * of a name only the schema writes. Each is named and never shown by value. A computed value counts
+ * as a declaration whatever it returns, so the answer does not depend on the call.
  */
-const fieldProblems = (
-  declaration: Declaration,
-  draft: Draft,
-): ReadonlyArray<string> =>
+const fieldProblems = (declaration: Declaration): ReadonlyArray<string> =>
   (
     [
       [
         "query",
-        draft.request.urlParams.params
-          .filter((param) => !isEmptySegment(draft, param))
+        // A written empty segment has no name, so it is not a field.
+        declaration.query
+          .filter(([, , written]) => written !== "")
           .map(([name]) => name),
       ],
-      ["headers", draft.headerLines.map(([name]) => name)],
+      ["headers", declaration.headers.map(([name]) => name)],
     ] as const
   ).flatMap(([group, names]) => {
     const schemas = declaration.boundGroups.get(group) ?? 0;
+    const removals = declaration.refusedRemovals.get(group) ?? [];
     return [
       ...(schemas > 1
         ? [
@@ -1566,6 +1675,11 @@ const fieldProblems = (
       ...(schemas > 0 && names.length > 0
         ? [
             `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. State them in the schema, remove them with Request.${group === "query" ? "removeQuery" : "removeHeader"}, or use Request.unbind("${group}") to send them without a schema.`,
+          ]
+        : []),
+      ...(removals.length > 0
+        ? [
+            `A schema states the ${group} group, and only the schema writes it, so a removal has no raw value to take out: ${listNames(removals)}. To send a field only sometimes, make it optional in the schema and leave it out of the input, or use Request.unbind("${group}") to replace the schema.`,
           ]
         : []),
     ];
@@ -1595,6 +1709,9 @@ export const compile = Effect.fnUntraced(function* <I, E, R>(
   input: I,
 ): Effect.fn.Return<Compiled, E | InvalidRequest, R> {
   const encoding = yield* UrlEncoding.UrlEncoding;
+  const problems = fieldProblems(self.declaration);
+  if (problems.length > 0)
+    return yield* new InvalidRequest({ message: problems.join(" ") });
   const initial = yield* Effect.try({
     try: () => initialDraft(self.declaration),
     catch: (cause) =>
@@ -1603,9 +1720,6 @@ export const compile = Effect.fnUntraced(function* <I, E, R>(
         cause,
       }),
   });
-  const problems = fieldProblems(self.declaration, initial);
-  if (problems.length > 0)
-    return yield* new InvalidRequest({ message: problems.join(" ") });
   const draft = yield* self.prepare(input, initial);
   // Only `baseUrl` and `mapBaseUrl` set an Effect, and what it needs is already in `E` and `R`.
   const baseText = yield* resolveBaseUrl(self.declaration) as Effect.Effect<

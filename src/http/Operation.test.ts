@@ -56,6 +56,29 @@ const Label = Schema.String.pipe(
 );
 
 describe("Operation.make", () => {
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/445
+  it("takes only `undefined` when the request has no input", () => {
+    const Paging = Schema.Struct({ page: Schema.FiniteFromString });
+    const typed = Request.get("https://api.test/items").pipe(
+      Request.query(Paging),
+    );
+    const noBindings = Operation.make(
+      typed.pipe(Request.unbind("query")),
+      Response.status(204, Body.empty),
+    );
+    expectTypeOf<
+      Operation.InputOf<typeof noBindings>
+    >().toEqualTypeOf<undefined>();
+    void noBindings.execute(undefined);
+    // @ts-expect-error: the schema is gone, so this query would not be sent
+    void noBindings.execute({ query: { page: 1 } });
+    const stale = { query: { totally: "wrong" }, bogus: 1 };
+    // @ts-expect-error: nor would one held in a variable
+    void noBindings.execute(stale);
+    // @ts-expect-error: the input is still an argument
+    void noBindings.execute();
+  });
+
   // https://github.com/viell-dev/slop-effect-schema-http/issues/24
   it.effect(
     "client URL parameters reserialize the compiled query as form data",
