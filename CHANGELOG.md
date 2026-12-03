@@ -1,5 +1,12 @@
 # Change history
 
+## Unreleased
+
+- **Documentation:** bound schema-input parity with direct Effect calls to ordinary application- or
+  wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
+  of the wrong kind, the guarantee is limited to avoiding a crash, hang or leak.
+  ([#433](https://github.com/viell-dev/slop-effect-schema-http/issues/433))
+
 ## 0.21.0 — 2026-12-02
 
 [What's in 0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21) gives each

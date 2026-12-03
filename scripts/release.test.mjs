@@ -26,11 +26,7 @@ import {
   selectPublishedRelease,
   verifiedStep,
 } from "./select-published-release.mjs";
-import {
-  checkTestedVersions,
-  matrixSections,
-  testedStatements,
-} from "./tested-versions.mjs";
+import { checkTestedVersions, testedStatements } from "./tested-versions.mjs";
 
 const temporaryRoot = realpathSync(tmpdir());
 const temporary = mkdtempSync(join(temporaryRoot, "schema-http-release-gate-"));
@@ -433,14 +429,26 @@ function testedFixture(t) {
     copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
   }
   mkdirSync(join(root, "docs"));
-  const { statements } = testedStatements(root);
-  const write = (file, addition = "") =>
+  const { matrixStatements, supportStatements } = testedStatements(root);
+  const writeMatrix = (addition = "") =>
     writeFileSync(
-      join(root, file),
-      `${matrixSections[file]}\n\n${statements[file].join(". ")}.\n${addition}`,
+      join(root, "docs/limits.md"),
+      `## Compatibility and scope\n\n${supportStatements.join(". ")}.\n\n### Tested configurations\n\n${matrixStatements.join("\n")}\n${addition}`,
     );
-  for (const file of Object.keys(statements)) write(file);
-  return { root, write };
+  const guideHeadings = {
+    "CONTRIBUTING.md": "## Before a release",
+    "RELEASING.md": "## Prepare a candidate",
+  };
+  const writeGuide = (file, body) =>
+    writeFileSync(join(root, file), `${guideHeadings[file]}\n\n${body}\n`);
+  writeMatrix();
+  for (const file of Object.keys(guideHeadings)) {
+    writeGuide(
+      file,
+      "[Qualification matrix](./docs/limits.md#tested-configurations)",
+    );
+  }
+  return { root, writeMatrix, writeGuide };
 }
 
 test("release preparation refuses a tested version the documents no longer state", (t) => {
@@ -506,25 +514,62 @@ if (args[0] === "audit") {
 });
 
 test("only the current matrix has to match; a history keeps what it recorded", (t) => {
-  const { root, write } = testedFixture(t);
-  // Captured, because this fixture has no suite commit, and in CI a printed note would announce
-  // on every run that the comparison was skipped.
+  const { root, writeMatrix } = testedFixture(t);
   const notes = [];
-  const check = () =>
-    checkTestedVersions(root, (note) => {
-      notes.push(note);
-    });
+  const check = () => checkTestedVersions(root, (note) => notes.push(note));
   const recorded = "Qualified on Effect 1.2.3 and TypeScript 1.2.3.\n";
-  write("RELEASING.md", `\n## Release history\n\n${recorded}`);
+  writeMatrix(`\n## Release history\n\n${recorded}`);
   check();
   assert.match(notes[0], /Skipped the Playwright version/);
-  write("RELEASING.md", recorded);
+  writeMatrix(recorded);
   assert.throws(
     check,
-    /RELEASING\.md states Effect 1\.2\.3, which is not a tested version/,
+    /docs\/limits\.md states Effect 1\.2\.3, which is not a tested version/,
   );
-  writeFileSync(join(root, "RELEASING.md"), "# Another layout\n");
-  assert.throws(check, /Missing the section "## Prepare a candidate"/);
+  writeFileSync(join(root, "docs/limits.md"), "## Compatibility and scope\n");
+  assert.throws(check, /Missing the section "### Tested configurations"/);
+});
+
+test("release preparation requires guides to link to the single matrix", (t) => {
+  const { root, writeGuide } = testedFixture(t);
+  const check = () => checkTestedVersions(root, () => {});
+  for (const file of ["CONTRIBUTING.md", "RELEASING.md"]) {
+    writeGuide(
+      file,
+      "[Wrong section](./docs/limits.md#compatibility-and-scope)",
+    );
+    assert.throws(check, {
+      message: `Link to the qualification matrix in ${file}`,
+    });
+    writeGuide(
+      file,
+      "[Qualification matrix](./docs/limits.md#tested-configurations)\n\n### Tested configurations",
+    );
+    assert.throws(check, {
+      message: `Keep the qualification matrix in docs/limits.md and link to it from ${file}`,
+    });
+    writeGuide(
+      file,
+      "[Qualification matrix](./docs/limits.md#tested-configurations)",
+    );
+  }
+  check();
+});
+
+test("the matrix must name the candidate version", (t) => {
+  const { root } = testedFixture(t);
+  const file = join(root, "docs/limits.md");
+  writeFileSync(
+    file,
+    readFileSync(file, "utf8").replace(
+      /Release \S+\.\*\*/,
+      "Release 999.0.0.**",
+    ),
+  );
+  assert.throws(
+    () => checkTestedVersions(root, () => {}),
+    /Update the tested versions in docs\/limits\.md: expected "\*\*Release /,
+  );
 });
 
 test("a dependency update cannot fail the ordinary documentation check", () => {
