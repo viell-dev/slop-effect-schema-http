@@ -33,8 +33,11 @@ declares the required npm version. Select Node from this checkout with `fnm use`
 Development uses TypeScript 6.0.3: the import-boundary checker needs its programmatic API, which
 TypeScript 7 does not provide. The library's release qualification separately tests TypeScript 7
 package consumers. See [#69](https://github.com/viell-dev/slop-effect-schema-http/issues/69) for the
-upgrade evidence and reconsideration trigger. The suite uses Effect 4.1.4, including its scoped
-cookie-jar API; transport assertions describe that pinned version's behavior.
+upgrade evidence and reconsideration trigger. `package.json` pins the suite's Effect exactly, and the
+suite uses its scoped cookie-jar API; transport assertions describe that pinned version's behavior.
+Each Effect release is adopted here as soon as it is published, as the library's [contribution
+guide](https://github.com/viell-dev/slop-effect-schema-http/blob/main/CONTRIBUTING.md#effect-updates)
+describes.
 
 ```sh
 npm ci
