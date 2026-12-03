@@ -1,0 +1,33 @@
+name: Effect release check
+
+# Effect is adopted as soon as it publishes a release ("Effect updates" in CONTRIBUTING.md). This
+# keeps an issue open while a branch locks an older Effect than npm's latest, so that a release is
+# noticed without waiting for Dependabot's monthly batch. It changes no branch.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: node scripts/effect-release.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -1,6 +1,8 @@
 version: 2
 
 # Monthly and grouped, so routine updates stay cheap. They get no release of their own.
+# Effect does not wait for these: "Effect updates" in CONTRIBUTING.md adopts each release as soon as
+# it is published. The batches still include it, in case a branch falls behind.
 updates:
   - package-ecosystem: npm
     directory: /

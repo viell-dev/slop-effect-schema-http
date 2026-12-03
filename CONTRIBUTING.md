@@ -35,8 +35,9 @@ npm run test:package
 - `npm run test:release`: reject invalid qualification producers/artifacts, exercise bounded
   registry visibility recovery and terminal integrity/provenance failures, check the read-only
   workflow, the handover from publication to the site, the release audits and tested-version checks,
-  that peer-floor selection preserves unrelated locked tooling, and every comparison
-  `npm run check-live` makes, against synthetic surfaces.
+  that peer-floor selection preserves unrelated locked tooling, every comparison
+  `npm run check-live` makes, and the issue the Effect release check keeps, against synthetic
+  surfaces.
 - `npm run test:package`: verify the built tarball in an isolated consumer; run the build first.
 - `npm run format`: apply the configured formatters.
 
@@ -85,18 +86,52 @@ Release preparation separately checks strict package consumers with TypeScript 7
 and reconsideration trigger. Keep compatible peer installation; do not force the development
 compiler past the lint tools' supported range.
 
+### Effect updates
+
+Adopt each Effect release as soon as it is published. Do not wait for Dependabot's monthly batch or
+for the release to reach some age. The library composes Effect's Schema and HTTP modules, which are
+unstable upstream, and reads their structure, so a minor or patch release can change what the
+library does. The peer range admits every new release, so applications can install one on the day it
+appears, and this project has to find out first whether the library still works with it.
+
+The [Effect release check](./.github/workflows/effect-release.yml) runs hourly. While a branch locks
+an older Effect than npm's `latest`, it keeps one issue titled `Adopt Effect VERSION` open, updates
+it when another release appears, and closes it once every branch locks the release. Act on that
+issue, or on a release found any other way, without delay:
+
+1. Check that the release is npm's `latest`, not a beta, rc or snapshot, and that it comes from
+   Effect's usual source: published from the `Effect-TS/effect` repository by GitHub Actions with
+   provenance, which `npm audit signatures` verifies after installation. Read its release notes and
+   changelog for changes to the modules the library and the suites use.
+2. Update `main`, `hostile-servers-test` and `warded-test`, each in its own pull request. Move
+   `effect` and every `@effect/*` package the branch uses to the same version, and change nothing
+   else in the lockfile that the new release does not require.
+3. Run the branch's required checks, and on `hostile-servers-test` all four lanes. Record the
+   release-notes review, the provenance check and the results in the pull request.
+4. When a check fails because of the release, establish whether the library or Effect is at fault
+   before changing anything, and never weaken a test to let the update pass. A library defect
+   already affects applications, because the peer range admits the release: file it, fix it and
+   release the fix. Unexpected Effect behaviour is reported to Effect and recorded in the
+   [dependency overview](https://github.com/viell-dev/slop-effect-schema-http/issues/41). Where the
+   suites relied on behaviour the release changed as documented, update them to it.
+
+Adopting a release for development changes neither the peer range nor its floor. The tested versions
+in this guide and in Limits move at the next release, as [Hostile-server integration
+tests](#hostile-server-integration-tests) explains.
+
 ### Dependency advisories
 
-Dependabot proposes routine version updates monthly, grouped into one pull request, and they get no
-release of their own. A published security advisory that covers a dependency version resolved in
-`package-lock.json` does not wait for that batch. Dependabot security updates are enabled and may
-propose the fix; either way, handle it as follows:
+Dependabot proposes the other routine version updates monthly, grouped into one pull request, and
+they get no release of their own. A published security advisory that covers a dependency version
+resolved in `package-lock.json` does not wait for that batch. Dependabot security updates are
+enabled and may propose the fix; either way, handle it as follows:
 
 1. Confirm that the advisory covers the resolved version, and that the fixed release comes from the
    package's usual publisher and source and is named as the fix by the advisory, changelog or
    release notes.
 2. Take the smallest release that resolves the advisory, normally its patch release. Leave unrelated
-   updates, and later releases of the same package, to the monthly batch.
+   updates, and later releases of the same package, to the monthly batch, or for Effect to the rule
+   above.
 3. If the fixed release is within the declared range of the package, or of the dependency that
    brings it in, update the lockfile to it. If that dependency has not adopted the fix yet, add an
    npm [`overrides`](https://docs.npmjs.com/cli/v11/configuring-npm/package-json#overrides) entry
