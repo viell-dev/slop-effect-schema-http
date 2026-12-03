@@ -180,10 +180,12 @@ in npm's dry run; never treat that as permission to replace it.
 
 Before actual publication, verify that the release PR records the review and qualification, and that
 publication is authorized. The repository variable `NPM_PUBLISH_ENABLED` must be `true`; dispatch
-with `publish=true`. The workflow publishes through OIDC with provenance and verifies registry
-integrity and provenance against the artifact, commit and workflow. It does not create a GitHub
-release. When its verification step passes for a stable version, the [documentation
-deploys](#release-documentation-and-corrections) by itself.
+with `publish=true`. Before uploading, the workflow requires a published GitHub release whose tag
+points to the qualified commit. A stable version must be newer than npm's current `latest`. The
+workflow publishes through OIDC with provenance and verifies registry integrity and provenance
+against the artifact, commit and workflow. For a stable version it also confirms npm's `latest`
+points to the uploaded version before the [documentation
+deploys](#release-documentation-and-corrections).
 
 Install the published exact version in a fresh empty-cache consumer. Run the release's
 `release-check.mjs` and `npm audit signatures`, inspect dist-tags, and compare registry integrity
@@ -330,14 +332,26 @@ run it at any time.
   qualified artifact with `node scripts/verify-registry.mjs artifacts/VERSION/manifest.json`; set
   `GITHUB_ACTIONS=true` and `GITHUB_REPOSITORY` to require provenance too. Complete fresh-consumer
   and `npm audit signatures` checks separately. Never rerun the publish job for an existing version.
-  Only a publish run whose verification passed deploys the site, so then dispatch `pages.yml` by
-  hand.
-- If npm succeeded but GitHub failed, recover the original qualified artifact from Actions, verify
-  registry integrity, finish GitHub, and dispatch `pages.yml` by hand. If published bytes are wrong,
-  release a new version; never edit a published tarball, move its tag, or make update versions go
-  backwards.
+  If npm's `latest` does not point to the intended stable version, [correct it
+  first](#correct-npm-latest-after-upload). Then dispatch `pages.yml` by hand. Only a publish run
+  whose verification passes deploys automatically.
+- If published bytes are wrong, release a new version. Never replace published bytes, move the
+  GitHub release tag, or move npm's `latest` backwards.
 - A Pages failure does not invalidate the package. Fix/retry the verified release or a scoped docs
   correction, then run `npm run check-live`. Keep the prior deployment until success.
+
+### Correct npm latest after upload
+
+- If the stable upload succeeded but npm's `latest` points elsewhere, verify the uploaded version
+  with the read-only workflow above and confirm it is still the intended latest stable release. Only
+  the owner can correct the tag, using the owner's npm account:
+
+  ```sh
+  npm dist-tag add viell-effect-schema-http@VERSION latest
+  ```
+
+  Replace `VERSION` with that verified stable version. Confirm `latest` with
+  `npm dist-tag ls viell-effect-schema-http` before dispatching `pages.yml`.
 
 ## Release goal and human checkpoint
 

@@ -386,6 +386,18 @@ test("publication hands over to the documentation workflow", () => {
   );
 });
 
+test("publication checks advancement around the real upload", () => {
+  const publish = workflowFile("publish.yml");
+  assert.match(
+    publish,
+    /- name: Check GitHub release and npm version order\s+if: \$\{\{ inputs\.publish \}\}[^]*node scripts\/check-publication\.mjs before [^]*- name: Publish to npm[^]*npm publish "\.\/\$TARBALL" --ignore-scripts/,
+  );
+  assert.match(
+    publish,
+    /- name: Verify the published package[^]*node scripts\/verify-registry\.mjs "\$MANIFEST"\s+node scripts\/check-publication\.mjs after "\$MANIFEST"/,
+  );
+});
+
 test("the handover gives neither workflow a new write permission", () => {
   assert.deepEqual(permissionsOf(workflowFile("pages.yml")), [
     "contents: read",

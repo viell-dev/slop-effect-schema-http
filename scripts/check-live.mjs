@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import console from "node:console";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
 import process from "node:process";
 import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import { isDocumentationSource } from "./documentation-scope.mjs";
@@ -60,19 +61,14 @@ export function commitOfTag(github, repository, tag) {
   while (target?.type === "tag") {
     target = github(`repos/${repository}/git/tags/${target.sha}`)?.object;
   }
-  return target?.sha;
+  return target?.type === "commit" ? target.sha : undefined;
 }
 
-/** `-z` sorts a stable version after its alpha, beta and rc. */
-const versionKey = (version) =>
-  version.includes("-") ? version : `${version}-z`;
+// The Pages release selector imports the GitHub helpers before it installs dependencies.
+const require = createRequire(import.meta.url);
 
 /** Above zero when `a` is newer. */
-export const compareVersions = (a, b) =>
-  new Intl.Collator("en", { numeric: true }).compare(
-    versionKey(a),
-    versionKey(b),
-  );
+export const compareVersions = (a, b) => require("semver").compare(a, b);
 
 /** The "currently …" tests in a test file, with the issues in the comment directly above each. */
 export function currentlyTests(text, repository) {

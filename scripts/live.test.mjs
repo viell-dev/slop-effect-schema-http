@@ -542,6 +542,7 @@ test("versions order numerically, with a stable version after its prereleases", 
     ["0.2.0", "0.2.1"],
     ["0.2.0-rc.1", "0.2.0"],
     ["0.2.0-rc.2", "0.2.0-rc.10"],
+    ["0.2.0-z", "0.2.0"],
     ["0.2.0-alpha.1", "0.2.0-beta.1"],
     ["0.2.0-beta.1", "0.2.0-rc.1"],
     ["0.2.0", "0.3.0-alpha.1"],
@@ -549,7 +550,7 @@ test("versions order numerically, with a stable version after its prereleases", 
     assert.ok(compareVersions(older, newer) < 0, `${older} < ${newer}`);
     assert.ok(compareVersions(newer, older) > 0, `${newer} > ${older}`);
   }
-  assert.equal(compareVersions("0.2.0", "0.2.0"), 0);
+  assert.equal(compareVersions("0.2.0", "0.2.0+build.1"), 0);
 });
 
 test("a currently test is found in each form the suite writes it", () => {
