@@ -2,6 +2,42 @@
 
 ## Unreleased
 
+- **Breaking:** refuse a removal that finds no raw value to take out in a query or header group a
+  schema states ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). The
+  schema writes every other name in the group, so `Request.removeQuery("page")` beside a schema
+  stating `page` fails with `Request.InvalidRequest` naming the field, where 0.21.0 prepared the
+  request and still sent `page`. The same applies to `Request.removeHeader`, a key set to
+  `undefined` in `Request.setQuery` or `Request.setHeader`, and an empty list in `Request.setQuery`.
+  A removal that takes out a raw value is still allowed beside a schema, and so is
+  `Request.removeHeader` without a value for `Accept`, `Content-Type` or `Content-Length`, which
+  stops the automatic value. A removal made while no schema states the group is a raw edit as
+  before, and `Request.unbind` takes a refused removal away with the schema it addressed. To send a
+  field only sometimes, make it optional in the schema; to drop it, replace the schema.
+- **Breaking:** count a computed raw value beside a query or header schema whatever its function
+  returns ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)).
+  `Request.setQuery("term", () => undefined)` beside a query schema fails with
+  `Request.InvalidRequest`, where 0.21.0 prepared it and refused only a function that returned a
+  value. The group check now reads the declarations before preparation runs any computed value, so a
+  request is refused on every call or on none, and a refused request runs none of its computed
+  fields.
+- **Breaking:** type the input of a request with no bindings as `undefined`
+  ([#445](https://github.com/viell-dev/slop-effect-schema-http/issues/445)). `Request.get` and the
+  other constructors return `Request<undefined>`, and `Request.Unbound` gives `undefined` once the
+  last binding is removed, where 0.21.0 gave `unknown`. So `execute({ query: … })`, or a stale
+  variable carrying a removed group, is a compile error instead of being silently left out, and
+  `execute(undefined)` still compiles. A binding replaces `undefined` with its property, as the new
+  `Request.Bound<I, P>` describes, and `Request.mapEffect` on such a request adds the input its
+  function reads. A parameter annotated with an input of `unknown` or `void`, such as
+  `Request.Request<unknown>` or `Operation.Operation<void, A, E, R>`, no longer accepts these
+  requests or their operations: annotate it with `undefined` or make it generic. `Request.mapInput`
+  on such a request has to return `undefined`. An `Operation.mapRequest` call over a generic
+  transform, held in a variable outside a `pipe`, is now a compile error on every operation, where
+  0.21.0 accepted it on one with no input; hold the transform instead.
+- **Breaking:** add `Declaration.refusedRemovals`, the names a removal found no raw value of while a
+  schema stated the group. An extension that builds a declaration has to supply it.
+- Keep the group check at preparation rather than in the request's type
+  ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). A raw edit or a second
+  schema on a group a schema states still compiles; Design and Schema-backed groups say why.
 - **Documentation:** bound schema-input parity with direct Effect calls to ordinary application- or
   wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
   of the wrong kind, the guarantee is limited to avoiding a crash, hang or leak.

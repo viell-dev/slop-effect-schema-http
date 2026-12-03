@@ -374,6 +374,8 @@ const listInput = {
 
 // InvalidRequest: a schema states the query group, so it holds no raw values.
 const stray = listThings.pipe(Request.setQuery("fields", "id"));
+// InvalidRequest too: the schema writes sort, so a removal has nothing raw to take out.
+const unsorted = listThings.pipe(Request.removeQuery("sort"));
 // #endregion shape
 const listed = await Effect.runPromise(Request.compile(listThings, listInput));
 assert.equal(
@@ -382,11 +384,13 @@ assert.equal(
 );
 assert.equal(listed.request.headers.authorization, "Bearer token");
 assert.equal(listed.request.headers["x-trace"], "t1");
-assert.equal(
-  (await Effect.runPromise(Effect.flip(Request.compile(stray, listInput))))
-    ._tag,
-  "InvalidRequest",
-);
+for (const refused of [stray, unsorted]) {
+  assert.equal(
+    (await Effect.runPromise(Effect.flip(Request.compile(refused, listInput))))
+      ._tag,
+    "InvalidRequest",
+  );
+}
 
 // #region unbind
 const listByOwner = listThings.pipe(

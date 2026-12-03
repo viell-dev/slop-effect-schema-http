@@ -305,7 +305,7 @@ describe("Request.mapInput", () => {
     Effect.gen(function* () {
       let calls = 0;
       const request = Request.get("https://api.test/").pipe(
-        Request.mapInput((_: number) => {
+        Request.mapInput<undefined, number>(() => {
           calls++;
           return undefined;
         }),
@@ -321,7 +321,7 @@ describe("Request.mapInput", () => {
   it.effect("makes an exception from the mapping a defect", () =>
     Effect.gen(function* () {
       const request = Request.get("https://api.test/").pipe(
-        Request.mapInput((_: number): undefined => {
+        Request.mapInput<undefined, number>(() => {
           throw new Error("mapping bug");
         }),
       );

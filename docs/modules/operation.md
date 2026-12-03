@@ -122,9 +122,9 @@ pass that name to the map function rather than writing `flow(...)` inside the ca
 
 Hold the `Request` or `Response` transform in the variable, not the `Operation.mapRequest` call. A
 transform like `firstFive` works for any request, and a call on its own has no operation to learn
-the types from, so it gives `unknown` failures and services or a compile error. `Operation.map` with
-an annotated parameter, and `Operation.mapOptions` with a function that ignores the current options,
-have no such problem. For the same reason, [`flow` over `Operation.mapRequest` and its
+the types from, so the call, or applying it to an operation, is a compile error. `Operation.map`
+with an annotated parameter, and `Operation.mapOptions` with a function that ignores the current
+options, have no such problem. For the same reason, [`flow` over `Operation.mapRequest` and its
 siblings](#compose-adjustments-into-one-function) needs the operation's type first.
 
 ### Change the request and the response together

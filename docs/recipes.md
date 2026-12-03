@@ -84,8 +84,9 @@ request must send it:
 <<< ../examples/recipes/definition-defaults.ts#required
 
 The caller can pass `{}`: the query group is optional because its schema accepts an empty input. The
-schema still writes `limit` and validates an override. `Request.removeQuery("limit")` takes out raw
-values only, so it leaves `limit` in place, and a raw value beside the schema is refused.
+schema still writes `limit` and validates an override. A raw value beside the schema is refused, and
+so is `Request.removeQuery("limit")`, because a removal takes out raw values only and cannot stop
+the schema writing `limit`.
 
 For a variant that may send no limit, replace the binding with an optional field:
 

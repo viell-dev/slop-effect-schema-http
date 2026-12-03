@@ -12,7 +12,10 @@ these guarantees follow the [compatibility policy](./versions.md#compatibility-p
 - Give each [query or header group](./schema-groups.md) either one schema or raw values. Pass each
   schema-backed input through Effect as one whole value with strict parse options by default.
   [#418](https://github.com/viell-dev/slop-effect-schema-http/issues/418) withdrew the earlier
-  no-silent-drop and kept-or-refused rules, including the checking that enforced them.
+  no-silent-drop and kept-or-refused rules, including the checking that enforced them. Check a
+  group's shape when the request is prepared, not in its type, for the reasons in [A schema states
+  the shape of its group](#a-schema-states-the-shape-of-its-group);
+  [#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432) records the decision.
 - Use an agent usability review of a packed build for substantial API or workflow changes after
   `0.1.0`. Reconsider when the owner has time to use the library.
   [#94](https://github.com/viell-dev/slop-effect-schema-http/pull/94) records the decision.
@@ -130,6 +133,14 @@ as given, `undefined` and `null` included. `Request.mapInput` keeps its declared
 `Request.unbind` still removes the group. Path and body keys remain required. The call still takes
 an input object: `execute({})` works for omittable groups, and `execute()` remains a compile error.
 
+A request with no bindings takes `undefined`, and only `undefined`, so `execute(undefined)` is its
+call. That holds as well once `Request.unbind` has removed the last binding, so input written for
+the earlier request, such as `{ query: … }`, is a compile error instead of being silently left out.
+`Request.InputOf` gives `undefined` for such a request. A binding replaces `undefined` with its own
+property, as `Request.Bound` describes, and `Request.mapEffect` adds the input its function reads in
+the same way. `Request.mapInput` has to return what the request takes, so on such a request it
+returns `undefined`.
+
 ### A schema has two sides
 
 A schema-backed input is one whole value, in the schema's application form or its wire form. The
@@ -163,9 +174,22 @@ and form writers leave serialization to Effect.
 A query or header group has at most one schema, and a group a schema states holds no raw values. A
 second schema, or a raw value from a setter or the constructor's URL, fails with
 `Request.InvalidRequest` when the request is prepared, naming the fields and never their values. The
-check reads the finished declarations, so their order does not matter. Removals declare no value,
-and `Request.unbind` removes the schema while raw values stay. The [group
-reference](./schema-groups.md) gives the rules and their limits.
+check reads the finished declarations, so their order does not matter. It reads declarations, not
+values: a computed field counts whatever its function would return, and the function does not run,
+so a request is refused on every call or on none. A removal takes out raw values; beside a schema,
+one that finds no raw value to take out is refused, because the schema writes every other name in
+the group and a removal cannot stop it. `Request.unbind` removes the schema and any such refused
+removal, while raw values stay. The [group reference](./schema-groups.md) gives the rules and their
+limits.
+
+**The check runs at preparation, not in the type.** A request's type records each binding's input,
+not which groups have a schema, so a raw edit or a second schema on such a group compiles. Recording
+the groups would add a type parameter to every request, and every transform an application writes
+for requests would have to carry it and constrain it, or stop accepting requests whose other group
+has a schema. It would also see only edits after a binding, not the constructor's query text, a raw
+value set before the schema, or a value behind `Request.mapInput`, so the preparation check would
+still decide. Because that check does not depend on the input, the first run of a variant that
+breaks the rule shows the error and the way out.
 
 ### Bodies
 
