@@ -250,16 +250,9 @@ assert.ok(refused instanceof Request.InvalidRequest);
 assert.match(refused.message, /A schema states the query group/);
 assert.deepEqual(received, []);
 
-// A removal takes out raw values only, and the schema writes limit, so it fails the same way.
-const unlimited = listUsers.pipe(
+// A removal takes out raw values only, so the schema still writes limit.
+const stillLimited = listUsers.pipe(
   Operation.mapRequest(Request.removeQuery("limit")),
 );
-const refusedRemoval = await Effect.runPromise(
-  Effect.flip(unlimited.execute({})).pipe(provided),
-);
-assert.ok(refusedRemoval instanceof Request.InvalidRequest);
-assert.match(
-  refusedRemoval.message,
-  /a removal has no raw value to take out: "limit"/,
-);
-assert.deepEqual(received, []);
+await Effect.runPromise(stillLimited.execute({}).pipe(provided));
+assert.deepEqual(received, ["GET https://api.example.test/users?limit=25"]);

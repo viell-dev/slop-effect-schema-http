@@ -25,9 +25,9 @@
   recipe now start from a schema-backed query and replace it in a variant with `Request.unbind`,
   then a new schema or one that extends the definition's exported fields. The README, Usage, the
   recipe and the Request guide say that a raw edit in a group a schema states fails when the request
-  is prepared, and that `Request.removeQuery` or `Request.removeHeader` cannot take out what the
-  schema writes. The Request guide recommends exporting a definition's group schemas, and supplying
-  shared credentials in `transformClient` or a client layer once any operation types its headers.
+  is prepared, and that `Request.removeQuery` or `Request.removeHeader` leaves what the schema
+  writes. The Request guide recommends exporting a definition's group schemas, and supplying shared
+  credentials in `transformClient` or a client layer once any operation types its headers.
 - **Documentation:** state input rules precisely
   ([#438](https://github.com/viell-dev/slop-effect-schema-http/issues/438)). A constructor default
   fills a field given as `undefined` as well as one left out, as Effect's constructor does. The
@@ -47,17 +47,6 @@
   release history folds the 0.6 to 0.20 schema-input series into one dated section, the 0.21 update
   checklist is ordered by how likely each item is, and links in older articles to rules 0.21
   withdrew point at that release's own documentation.
-- **Breaking:** refuse a removal that finds no raw value to take out in a query or header group a
-  schema states ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). The
-  schema writes every other name in the group, so `Request.removeQuery("page")` beside a schema
-  stating `page` fails with `Request.InvalidRequest` naming the field, where 0.21.0 prepared the
-  request and still sent `page`. The same applies to `Request.removeHeader`, a key set to
-  `undefined` in `Request.setQuery` or `Request.setHeader`, and an empty list in `Request.setQuery`.
-  A removal that takes out a raw value is still allowed beside a schema, and so is
-  `Request.removeHeader` without a value for `Accept`, `Content-Type` or `Content-Length`, which
-  stops the automatic value. A removal made while no schema states the group is a raw edit as
-  before, and `Request.unbind` takes a refused removal away with the schema it addressed. To send a
-  field only sometimes, make it optional in the schema; to drop it, replace the schema.
 - **Breaking:** count a computed raw value beside a query or header schema whatever its function
   returns ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)).
   `Request.setQuery("term", () => undefined)` beside a query schema fails with
@@ -78,11 +67,11 @@
   on such a request has to return `undefined`. An `Operation.mapRequest` call over a generic
   transform, held in a variable outside a `pipe`, is now a compile error on every operation, where
   0.21.0 accepted it on one with no input; hold the transform instead.
-- **Breaking:** add `Declaration.refusedRemovals`, the names a removal found no raw value of while a
-  schema stated the group. An extension that builds a declaration has to supply it.
-- Keep the group check at preparation rather than in the request's type
+- Keep the group rules where 0.21.0 put them
   ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). A raw edit or a second
-  schema on a group a schema states still compiles; Design and Schema-backed groups say why.
+  schema on a group a schema states still compiles and is refused when the request is prepared, and
+  a removal beside a schema still takes out raw values only and leaves what the schema writes.
+  Design and Schema-backed groups say why.
 
 ## 0.21.0 — 2026-12-02
 

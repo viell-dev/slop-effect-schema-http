@@ -38,8 +38,8 @@ Raw values like these suit a group that has no schema. A header schema on such a
 whole group, so the shared headers become fields of that schema, with constructor defaults for the
 usual values; a raw header beside it is a `Request.InvalidRequest`, whichever comes first. To keep a
 shared transform such as `withApiDefaults`, take its header out in that request with
-`Request.removeHeader`: a removal that takes out a raw value may sit beside the schema. That is what
-[a schema states the shape](#a-schema-states-the-shape-of-its-group) of its group means. Reusable
+`Request.removeHeader`: a removal is not a value, so it may sit beside the schema. That is what [a
+schema states the shape](#a-schema-states-the-shape-of-its-group) of its group means. Reusable
 transforms can grow into [a vocabulary for one API](../recipes.md#a-vocabulary-for-one-api).
 
 Shared credentials are different. Once any operation types its headers, supply a shared token in
@@ -247,11 +247,9 @@ spelling. A provider that sends header lines receives that spelling; `fetch` sen
 because [what a client does afterwards](../limits.md#paths-and-other-requests-passed-on-as-written)
 is up to the client.
 
-These helpers suit a group that has no schema, whatever the other groups hold. In a group a schema
-states, a raw value fails when the request is prepared, and so does a removal, a key set to
-`undefined` included, that finds no raw value to take out. Such a group is adjusted through its
-schema, as [a schema states the shape of its group](#a-schema-states-the-shape-of-its-group)
-explains.
+These helpers suit a group that has no schema, whatever the other groups hold. A group a schema
+states is adjusted through that schema, as [a schema states the shape of its
+group](#a-schema-states-the-shape-of-its-group) explains.
 
 ## Compose nested resource paths
 
@@ -448,10 +446,10 @@ A query or header group has at most one schema, and once a schema states the gro
 it comes through that schema's input. A second `Request.query` or `Request.headers` for the group,
 or a raw value in it from `Request.setQuery`, `Request.appendQuery`, `Request.setHeader`,
 `Request.appendHeader` or the constructor's URL, fails with `Request.InvalidRequest` before
-dispatch. `Request.removeQuery` and `Request.removeHeader` take out raw values only, so beside a
-schema a removal with no raw value to take out fails the same way: the schema writes every other
-name in the group, and removing one of its fields does not stop it writing that field. The message
-names the group and the fields, never their values.
+dispatch. The message names the group and the fields, never their values. A removal adds no value,
+so `Request.removeQuery` and `Request.removeHeader` are allowed beside a schema. They take out raw
+values only and leave what the schema writes in place; to drop a field the schema writes, replace
+the schema with `Request.unbind`, as below.
 
 <<< ../../examples/modules/request.ts#shape
 
@@ -478,10 +476,9 @@ this way:
 <<< ../../examples/modules/request.ts#unbind
 
 Raw values stay, and go out unchecked while no schema states the group; a schema bound afterwards
-refuses them, so remove them first. A removal refused beside the old schema goes with it. After
-`Request.mapInput`, the binding is skipped, but the mapped input keeps whatever the mapping
-requires, and a request's error and service types keep what a removed binding added. For a path, see
-[Change a path in a variant](#change-a-path-in-a-variant).
+refuses them, so remove them first. After `Request.mapInput`, the binding is skipped, but the mapped
+input keeps whatever the mapping requires, and a request's error and service types keep what a
+removed binding added. For a path, see [Change a path in a variant](#change-a-path-in-a-variant).
 
 #### Keep a value away from callers
 
@@ -581,12 +578,10 @@ constructing them. `declaration.baseUrl` is text or an Effect, so to change a ba
 a request, use `Request.mapBaseUrl` rather than reading it.
 
 `declaration.boundGroups` counts the query and header schemas bound to each group since its last
-`Request.unbind`, which is how preparation refuses a second schema or a raw value beside one.
-`declaration.refusedRemovals` holds the names a removal found no raw value of while a schema stated
-the group, which preparation refuses. An extension that rebuilds a declaration should keep both, for
-example by spreading the record. A draft carries no record of which fields a schema took; 0.21
-removed it with `Request.Taken` and `Request.Shape` ([What's in
-0.21](../release-notes/0.21.md#extension-types)).
+`Request.unbind`, which is how preparation refuses a second schema or a raw value beside one. An
+extension that rebuilds a declaration should keep it, for example by spreading the record. A draft
+carries no record of which fields a schema took; 0.21 removed it with `Request.Taken` and
+`Request.Shape` ([What's in 0.21](../release-notes/0.21.md#extension-types)).
 
 See the [request contract](../design.md#requests) for exact guarantees and the [source
 signatures](https://github.com/viell-dev/slop-effect-schema-http/blob/0.21.0/src/http/Request.ts)

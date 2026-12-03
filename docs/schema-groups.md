@@ -30,20 +30,14 @@ error and the way out.
   State the field in the schema instead. A value most requests send becomes a constructor default,
   which a caller's defined value replaces, and a flag such as `?wsdl` becomes a `Schema.Null` field
   with a default of `null`; [What's in 0.21](./release-notes/0.21.md) shows both.
-- **A removal takes out raw values.** `Request.removeQuery` and `Request.removeHeader` take out raw
-  values, so a variant can remove one that a shared transform or the constructor's URL put there,
-  before or after binding a schema. Neither removes what the schema writes, and every other name in
-  the group is the schema's, so beside a schema a removal that finds no raw value to take out is
-  refused. A key set to `undefined` in `setQuery` or `setHeader`, or an empty list in `setQuery`, is
-  a removal too. `removeHeader` without a value also stops an automatic header such as `Accept`,
-  which it may do beside a schema. To send a field only sometimes, make it optional in the schema;
-  to drop it from a variant, use `Request.unbind` and bind a schema without it.
-- **A removal applies to what comes before it.** One made while no schema states the group, before
-  the schema is bound or after `Request.unbind`, is a raw group's removal, which takes out what it
-  finds and refuses nothing.
+- **A removal is not a value.** `Request.removeQuery` and `Request.removeHeader` leave nothing to
+  refuse, so a variant can remove a raw value before or after binding a schema. They take out raw
+  values, and `removeHeader` also stops an automatic header such as `Accept`, but neither removes
+  what the schema writes. A removal of a name nothing holds does nothing, as in a group with no
+  schema. To send a field only sometimes, make it optional in the schema; to drop it from a variant,
+  use `Request.unbind` and bind a schema without it.
 - **`unbind` removes the schema, not the raw values.** Raw values stay, and go out unchecked while
-  no schema states the group. Binding a schema again refuses them until they are removed. A removal
-  refused beside the old schema goes with it.
+  no schema states the group. Binding a schema again refuses them until they are removed.
 - **The schema's encoded value must suit its writer.** A query schema encodes to
   `UrlEncoding.QueryInput`, a record of fields or a list of name-value pairs, and a header schema to
   `Transport.HeaderInput`. Anything else is refused with a message that names what is malformed.

@@ -108,8 +108,8 @@ group takes one schema, so the old one has to go first.
 
 Raw edits such as `Request.setQuery` and `Request.setHeader` suit a group that has no schema. In a
 group a schema states, a raw value compiles and then fails with `Request.InvalidRequest` when the
-request is prepared, whatever the input, and so does `Request.removeQuery` of a field the schema
-writes, because a removal takes out raw values only. `listUsers` has no header schema, so its
+request is prepared, whatever the input. `Request.removeQuery` of a field the schema writes leaves
+it in place, because a removal takes out raw values only. `listUsers` has no header schema, so its
 headers take a raw value:
 
 <<< ../examples/usage.ts#adjust-raw

@@ -30,13 +30,12 @@ import * as UrlEncoding from "./UrlEncoding.js";
  *
  * @remarks
  * Covers computed-field failures, URL-rendering and {@link mapBaseUrl} exceptions, a path value
- * that does not encode to one value, a second schema for a query or header group, a raw value or a
- * removal with no raw value to take out in a group that a schema states, and group schema output
- * the group cannot write. Schema failures of the caller's input remain separate `SchemaError`
- * values. A refusal of a field, a group or a schema's output names fields and leaves out their
- * values, which may be credentials. When code the request runs throws, such as a computed raw value
- * or a {@link mapBaseUrl} function, the thrown error is kept in `cause`, and its message may hold a
- * value.
+ * that does not encode to one value, a second schema for a query or header group, a raw value in a
+ * group that a schema states, and group schema output the group cannot write. Schema failures of
+ * the caller's input remain separate `SchemaError` values. A refusal of a field, a group or a
+ * schema's output names fields and leaves out their values, which may be credentials. When code
+ * the request runs throws, such as a computed raw value or a {@link mapBaseUrl} function, the
+ * thrown error is kept in `cause`, and its message may hold a value.
  */
 export class InvalidRequest extends Data.TaggedError("InvalidRequest")<{
   readonly message: string;
@@ -221,12 +220,6 @@ export interface Declaration {
    * {@link unbind}. A group a schema states holds no raw values, and only one schema may state it.
    */
   readonly boundGroups: ReadonlyMap<SchemaGroup, number>;
-  /**
-   * Names a removal addressed in a group a schema stated, where no raw value held them. Only the
-   * schema writes such a name, so preparation refuses the removal. {@link unbind} clears a group's
-   * names with its schema.
-   */
-  readonly refusedRemovals: ReadonlyMap<SchemaGroup, ReadonlyArray<string>>;
 }
 
 /** A group that one schema can state as a whole, so it holds raw values or that schema's output. */
@@ -338,7 +331,6 @@ export const make = (method: string, url: string): Request<undefined> => {
       emptyQuery: start >= 0 && written === "",
       removedHeaders: new Set(),
       boundGroups: new Map(),
-      refusedRemovals: new Map(),
     },
     (_, draft) => Effect.succeed(draft),
   );
@@ -475,110 +467,36 @@ export const mapBaseUrl =
 /** Header names compare without case; each line keeps the spelling it was given. */
 const foldHeader: Fields.Fold = (name) => name.toLowerCase();
 
-/** Fields a body's encoder supplies unless the request says otherwise. */
-const bodyFields = ["content-type", "content-length"] as const;
-
-/** Headers the library supplies by itself: `Accept` from an operation, and the body fields. */
-const automaticHeaders: ReadonlySet<string> = new Set([
-  "accept",
-  ...bodyFields,
-]);
-
 /** A raw edit: a request's fields change, and its input, errors and services stay. */
 type Edit = <I, E, R>(self: Request<I, E, R>) => Request<I, E, R>;
 
-/** A raw edit's result: a group's declarations, and the names it removed and found none of. */
-interface Edited<A> {
-  readonly fields: Fields.Fields<A>;
-  readonly missed: ReadonlyArray<string>;
-}
-
-const unchanged = <A>(fields: Fields.Fields<A>): Edited<A> => ({
-  fields,
-  missed: [],
-});
-
-/** Remove a name's declarations, or only those with a fixed value, noting a name with none. */
-const removeFrom = <A>(
-  edited: Edited<A>,
-  name: string,
-  value?: A,
-  fold?: Fields.Fold,
-): Edited<A> => {
-  const fields = Fields.remove(edited.fields, name, value, fold);
-  return {
-    fields,
-    missed:
-      fields.length < edited.fields.length
-        ? edited.missed
-        : [...edited.missed, name],
-  };
-};
-
-/** Replace a name's declarations, which is a removal when no value is left. */
-const replaceIn = <A>(
-  edited: Edited<A>,
-  name: string,
-  values: ReadonlyArray<Fields.Value<A>>,
-  fold?: Fields.Fold,
-): Edited<A> =>
-  values.length === 0
-    ? removeFrom(edited, name, undefined, fold)
-    : {
-        ...edited,
-        fields: Fields.replace(edited.fields, name, values, fold),
-      };
-
-/**
- * Keep the names a removal found no raw value of, when a schema states the group. Every name in
- * such a group is the schema's, which the removal cannot take out.
- */
-const keepMissed = (
-  declaration: Declaration,
-  group: SchemaGroup,
-  missed: ReadonlyArray<string>,
-): Declaration["refusedRemovals"] =>
-  missed.length === 0 || (declaration.boundGroups.get(group) ?? 0) === 0
-    ? declaration.refusedRemovals
-    : new Map([
-        ...declaration.refusedRemovals,
-        [group, [...(declaration.refusedRemovals.get(group) ?? []), ...missed]],
-      ]);
-
 const editHeaders =
   (
-    edit: (fields: Fields.Fields) => Edited<string>,
+    edit: (fields: Fields.Fields) => Fields.Fields,
     removed: (names: ReadonlySet<string>) => ReadonlySet<string> = (names) =>
       names,
   ): Edit =>
-  (self) => {
-    const { fields, missed } = edit(self.declaration.headers);
-    return construct(
+  (self) =>
+    construct(
       {
         ...self.declaration,
-        headers: fields,
+        headers: edit(self.declaration.headers),
         removedHeaders: removed(self.declaration.removedHeaders),
-        refusedRemovals: keepMissed(self.declaration, "headers", missed),
       },
       self.prepare,
     );
-  };
 
 const editQuery =
   (
-    edit: (fields: Fields.Fields<string | null>) => Edited<string | null>,
+    edit: (
+      fields: Fields.Fields<string | null>,
+    ) => Fields.Fields<string | null>,
   ): Edit =>
-  (self) => {
-    const { fields, missed } = edit(self.declaration.query);
-    return construct(
-      {
-        ...self.declaration,
-        query: fields,
-        refusedRemovals: keepMissed(self.declaration, "query", missed),
-      },
+  (self) =>
+    construct(
+      { ...self.declaration, query: edit(self.declaration.query) },
       self.prepare,
     );
-  };
 
 /**
  * Set a raw header, replacing every existing line with that name, or set several from an object.
@@ -604,9 +522,8 @@ const editQuery =
  *
  * In the object form each key replaces its name as above, in key order, and other names stay. A key
  * set to `undefined` removes that name's declarations and stops no automatic value, which is what
- * {@link removeHeader} is for. Beside a header schema it is a removal, refused as
- * {@link removeHeader} describes when there is no raw line to take out. A defined enumerable symbol
- * field throws `TypeError`, because no header line can carry it.
+ * {@link removeHeader} is for. A defined enumerable symbol field throws `TypeError`, because no
+ * header line can carry it.
  */
 export const setHeader: {
   (name: string, value: FieldValue): Edit;
@@ -620,9 +537,14 @@ export const setHeader: {
       : Object.entries(first);
   return editHeaders((fields) =>
     entries.reduce(
-      (edited, [name, entry]) =>
-        replaceIn(edited, name, entry === undefined ? [] : [entry], foldHeader),
-      unchanged(fields),
+      (result, [name, entry]) =>
+        Fields.replace(
+          result,
+          name,
+          entry === undefined ? [] : [entry],
+          foldHeader,
+        ),
+      fields,
     ),
   );
 };
@@ -636,19 +558,14 @@ export const setHeader: {
  * that supports them; Fetch may combine or restrict headers.
  */
 export const appendHeader = (name: string, value: FieldValue) =>
-  editHeaders((fields) => unchanged(Fields.append(fields, name, value)));
+  editHeaders((fields) => Fields.append(fields, name, value));
 
 /**
  * Remove a raw header, or only its declarations with the supplied fixed value.
  *
  * @remarks
- * Names compare without case. Value functions are never evaluated to compare with `value`.
- *
- * Beside a {@link headers} schema it takes out raw lines, such as those a shared transform set, and
- * leaves what the schema writes. The schema writes every other name in the group, so a removal that
- * finds no raw line to take out fails with {@link InvalidRequest} when the request is prepared,
- * unless it stops an automatic value as below. To send a field only sometimes, make it optional in
- * the schema.
+ * Names compare without case. Value functions are never evaluated to compare with `value`. It adds
+ * no value, so it can be used beside a {@link headers} schema, which still writes what it writes.
  *
  * Without a value, this also stops the library's automatic value for that name: an operation's
  * `Accept`, or a body's `Content-Type` and `Content-Length`. It stops only that. A value that a
@@ -658,13 +575,7 @@ export const appendHeader = (name: string, value: FieldValue) =>
  */
 export const removeHeader = (name: string, value?: string) =>
   editHeaders(
-    (fields) => {
-      const edited = removeFrom(unchanged(fields), name, value, foldHeader);
-      // Stopping the library's own value is an effect of its own, so nothing is missed.
-      return value === undefined && automaticHeaders.has(foldHeader(name))
-        ? unchanged(edited.fields)
-        : edited;
-    },
+    (fields) => Fields.remove(fields, name, value, foldHeader),
     (names) =>
       value === undefined ? new Set([...names, foldHeader(name)]) : names,
   );
@@ -700,9 +611,7 @@ const computedQueryValue =
  * A raw query field cannot sit beside a {@link query} schema: the group holds raw values or one
  * schema's output, and a request with both fails with {@link InvalidRequest} before anything is
  * read, even when a computed value returns `undefined`. Use {@link unbind} to turn a schema-backed
- * group back into raw values. A value that leaves nothing under its name, `undefined` or an empty
- * list, is a removal instead, refused beside a schema as {@link removeQuery} describes when there
- * is no raw entry to take out.
+ * group back into raw values.
  *
  * The object form takes {@link QueryFields}. Each key replaces its name as above, in key order, and
  * other names stay. Both forms throw `TypeError` when a fixed value cannot be written, as
@@ -719,15 +628,15 @@ export const setQuery: {
     typeof first === "string" ? [[first, value]] : Object.entries(first);
   return editQuery((fields) =>
     entries.reduce(
-      (edited, [name, entry]) =>
-        replaceIn(
-          edited,
+      (result, [name, entry]) =>
+        Fields.replace(
+          result,
           name,
           typeof entry === "function"
             ? [computedQueryValue(name, entry)]
             : UrlEncoding.queryEntries([[name, entry]]).map(([, text]) => text),
         ),
-      unchanged(fields),
+      fields,
     ),
   );
 };
@@ -745,9 +654,7 @@ export const appendQuery = (name: string, value: FieldValue<string | null>) =>
       typeof value === "function"
         ? computedQueryValue(name, value)
         : GroupEncoding.queryScalar(name, value);
-    return unchanged(
-      entry === undefined ? fields : Fields.append(fields, name, entry),
-    );
+    return entry === undefined ? fields : Fields.append(fields, name, entry);
   });
 
 /**
@@ -755,17 +662,11 @@ export const appendQuery = (name: string, value: FieldValue<string | null>) =>
  *
  * @remarks
  * Names compare with case, and both names and values compare with an entry's decoded form. Value
- * functions are not evaluated for comparison.
- *
- * Beside a {@link query} schema it takes out raw entries, such as one written in the constructor,
- * and leaves what the schema writes. The schema writes every other name in the group, so a removal
- * that finds no raw entry to take out fails with {@link InvalidRequest} when the request is
- * prepared: removing a field the schema states does not stop the schema writing it. To send a field
- * only sometimes, make it optional in the schema; to drop it, replace the schema with
- * {@link unbind}. A removal while no schema states the group is a raw edit, as before.
+ * functions are not evaluated for comparison. It adds no value, so it can be used beside a
+ * {@link query} schema, which still writes what it writes.
  */
 export const removeQuery = (name: string, value?: string | null) =>
-  editQuery((fields) => removeFrom(unchanged(fields), name, value));
+  editQuery((fields) => Fields.remove(fields, name, value));
 
 /** Put entries after the existing ones, in place of every entry under the `keys` names. */
 const replaceQuery = (
@@ -822,6 +723,9 @@ const invalidHeaderFields = (cause: TypeError) =>
     message: cause.message,
     cause,
   });
+
+/** Fields a body's encoder supplies unless the request says otherwise. */
+const bodyFields = ["content-type", "content-length"] as const;
 
 /** After an encoder set the body fields, apply what the request itself says about them. */
 const applyDeclaredBodyFields = (
@@ -958,10 +862,9 @@ const groupFields = (group: "header" | "query", output: unknown) => {
  * schema's output, a record of text values or a list of name and value pairs, becomes the header
  * lines in its order and spelling. A raw header from {@link setHeader} or {@link appendHeader}
  * cannot sit beside it: a request with both fails with {@link InvalidRequest} before anything is
- * read, and so does a {@link removeHeader} with no raw line to take out. One schema states the
- * group, so a second header schema fails the same way until {@link unbind} removes the first. The
- * request's type does not record the schema, so each of these compiles and is refused when it is
- * prepared, on every call. To share headers across requests, compose the schemas with Effect, as in
+ * read. One schema states the group, so a second header schema fails the same way until
+ * {@link unbind} removes the first. The request's type does not record the schema, so each of these
+ * compiles and is refused when it is prepared, on every call. To share headers across requests, compose the schemas with Effect, as in
  * `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the result.
  *
  * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct. A
@@ -1017,10 +920,9 @@ export const headers = <
  * The schema states the whole query group. The input is an {@link Input} of the schema, and the
  * schema encodes to `UrlEncoding.QueryInput`: a record or a list of field pairs. A raw query field,
  * including one written in the constructor, cannot sit beside it: a request with both fails with
- * {@link InvalidRequest} before anything is read, and so does a {@link removeQuery} with no raw
- * entry to take out. One schema states the group, so a second query schema fails the same way. The
- * request's type does not record the schema, so each of these compiles and is refused when it is
- * prepared, on every call. Compose the fields into one schema, or adjust a definition where it is
+ * {@link InvalidRequest} before anything is read. One schema states the group, so a second query
+ * schema fails the same way. The request's type does not record the schema, so each of these
+ * compiles and is refused when it is prepared, on every call. Compose the fields into one schema, or adjust a definition where it is
  * used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
  * values.
  *
@@ -1480,8 +1382,7 @@ export type Unbound<I, K extends Group> = K extends keyof I
  * {@link query} or {@link headers} schema states its whole group, so use this before binding another
  * one, as above, or to turn the group back into raw values. It also clears a path or body binding.
  * Raw declarations stay, and go out once no schema states the group; a schema bound again refuses
- * them until they are removed. A removal refused beside the schema goes with it. A constructor path
- * and query are declarations, so they stay too.
+ * them until they are removed. A constructor path and query are declarations, so they stay too.
  * For `"path"`, the text of earlier {@link path} calls goes with their values, and {@link setPath}
  * is what changes the constructor's path.
  *
@@ -1499,11 +1400,6 @@ export const unbind =
         boundGroups: new Map(
           Array.from(self.declaration.boundGroups).filter(
             ([bound]) => bound !== group,
-          ),
-        ),
-        refusedRemovals: new Map(
-          Array.from(self.declaration.refusedRemovals).filter(
-            ([removed]) => removed !== group,
           ),
         ),
       },
@@ -1668,9 +1564,9 @@ const finalize = (
 };
 
 /**
- * What a group's declarations get wrong: more than one schema, raw values beside one, or a removal
- * of a name only the schema writes. Each is named and never shown by value. A computed value counts
- * as a declaration whatever it returns, so the answer does not depend on the call.
+ * What a group's declarations get wrong: more than one schema, or raw values beside one, named and
+ * never shown by value. A computed value counts as a declaration whatever it returns, so the answer
+ * does not depend on the call.
  */
 const fieldProblems = (declaration: Declaration): ReadonlyArray<string> =>
   (
@@ -1686,7 +1582,6 @@ const fieldProblems = (declaration: Declaration): ReadonlyArray<string> =>
     ] as const
   ).flatMap(([group, names]) => {
     const schemas = declaration.boundGroups.get(group) ?? 0;
-    const removals = declaration.refusedRemovals.get(group) ?? [];
     return [
       ...(schemas > 1
         ? [
@@ -1696,11 +1591,6 @@ const fieldProblems = (declaration: Declaration): ReadonlyArray<string> =>
       ...(schemas > 0 && names.length > 0
         ? [
             `A schema states the ${group} group, so it cannot also hold raw values: ${listNames(names)}. State them in the schema, remove them with Request.${group === "query" ? "removeQuery" : "removeHeader"}, or use Request.unbind("${group}") to send them without a schema.`,
-          ]
-        : []),
-      ...(removals.length > 0
-        ? [
-            `A schema states the ${group} group, and only the schema writes it, so a removal has no raw value to take out: ${listNames(removals)}. To send a field only sometimes, make it optional in the schema and leave it out of the input, or use Request.unbind("${group}") to replace the schema.`,
           ]
         : []),
     ];
@@ -1723,9 +1613,9 @@ const fieldProblems = (declaration: Declaration): ReadonlyArray<string> =>
  * Each evaluation resolves computed fields, encodes input and resolves the base URL once, in that
  * order. The returned Effect requires any services used by the input schemas, preparation or the
  * base URL. Before any of that, a group a schema states is checked against its declarations: a raw
- * field there, or a removal with no raw value to take out, fails here with {@link InvalidRequest}
- * whatever the input. A computed field counts whatever it would return, and does not run. Use
- * {@link materialize} when only the native request is needed.
+ * field there fails here with {@link InvalidRequest} whatever the input. A computed field counts
+ * whatever it would return, and does not run. Use {@link materialize} when only the native request
+ * is needed.
  */
 export const compile = Effect.fnUntraced(function* <I, E, R>(
   self: Request<I, E, R>,
