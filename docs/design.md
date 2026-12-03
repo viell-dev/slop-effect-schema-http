@@ -176,11 +176,12 @@ second schema, or a raw value from a setter or the constructor's URL, fails with
 `Request.InvalidRequest` when the request is prepared, naming the fields and never their values. The
 check reads the finished declarations, so their order does not matter. It reads declarations, not
 values: a computed field counts whatever its function would return, and the function does not run,
-so a request is refused on every call or on none. A removal takes out raw values; beside a schema,
-one that finds no raw value to take out is refused, because the schema writes every other name in
-the group and a removal cannot stop it. `Request.unbind` removes the schema and any such refused
-removal, while raw values stay. The [group reference](./schema-groups.md) gives the rules and their
-limits.
+so a request is refused on every call or on none. A removal declares no value, so it is allowed
+beside a schema and takes out raw values only. The library does not read a schema's structure, so it
+cannot tell a name the schema writes from one that nothing holds, and refusing both would make a
+shared cleanup fail beside a schema where a group without one accepts it. `Request.unbind` removes
+the schema while raw values stay. The [group reference](./schema-groups.md) gives the rules and
+their limits.
 
 **The check runs at preparation, not in the type.** A request's type records each binding's input,
 not which groups have a schema, so a raw edit or a second schema on such a group compiles. Recording

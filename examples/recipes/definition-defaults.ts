@@ -63,13 +63,9 @@ assert.equal(
   `${things}?limit=5&search=widgets`,
 );
 
-// A removal takes out raw values only, and the schema writes limit, so it is refused.
-const unlimited = alwaysLimited.pipe(Request.removeQuery("limit"));
-const refusedRemoval = await Effect.runPromise(
-  Effect.flip(Request.compile(unlimited, {})),
-);
-assert.ok(refusedRemoval instanceof Request.InvalidRequest);
-assert.match(refusedRemoval.message, /"limit"/);
+// A removal takes out raw values only, so the schema still writes limit.
+const stillLimited = alwaysLimited.pipe(Request.removeQuery("limit"));
+assert.equal(await urlOf(stillLimited, {}), `${things}?limit=25`);
 
 for (const input of [{ query: { limit: "many" } }, { query: { limit: 0 } }]) {
   const failure = await Effect.runPromise(

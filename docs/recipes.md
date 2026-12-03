@@ -38,10 +38,10 @@ schema, and binds that in place of the old one:
 The variant's input takes `search` beside `page` and `limit`, which keep their defaults and checks.
 Without `Request.unbind`, the query group would have two schemas. A group a schema states is
 adjusted through that schema: `idAndNameOnly` applied to `getThings` directly compiles, then fails
-with `Request.InvalidRequest` when the request is prepared, and so does
-`Request.removeQuery("page")`, because the schema writes `page` and a removal takes out raw values
-only. A group with no schema takes raw edits directly, as
-`Request.setHeader("accept-language", "fr")` does for these definitions.
+with `Request.InvalidRequest` when the request is prepared, and `Request.removeQuery("page")` leaves
+`page` in place, because a removal takes out raw values only and the schema still writes `page`. A
+group with no schema takes raw edits directly, as `Request.setHeader("accept-language", "fr")` does
+for these definitions.
 
 Running an operation is an Effect, so a generator can run the variant beside other operations. A
 declared 404 is a result and not a failure, so each result is checked by its `_tag`:
@@ -86,9 +86,8 @@ request must send it:
 <<< ../examples/recipes/definition-defaults.ts#required
 
 The caller can pass `{}`: the query group is optional because its schema accepts an empty input. The
-schema still writes `limit` and validates an override. A raw value beside the schema is refused, and
-so is `Request.removeQuery("limit")`, because a removal takes out raw values only and cannot stop
-the schema writing `limit`.
+schema still writes `limit` and validates an override. `Request.removeQuery("limit")` takes out raw
+values only, so it leaves `limit` in place, and a raw value beside the schema is refused.
 
 For a variant that may send no limit, replace the binding with an optional field:
 
