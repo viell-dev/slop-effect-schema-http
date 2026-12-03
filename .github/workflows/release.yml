@@ -75,7 +75,8 @@ jobs:
           package-manager-cache: false
       - run: npm ci
       # The oldest Effect the peer range allows, with the test helpers published for it. The library
-      # reads Effect's schema structure, so the floor has to pass the behavior tests, not just load.
+      # composes Effect's unstable Schema and HTTP modules and reads public HTTP fields, so the floor
+      # has to pass the behavior tests, not just load.
       # Saving exact floor specifications preserves unrelated locked dependencies. Reject any
       # unexpected graph drift, then install the generated floor lockfile reproducibly (#193).
       - run: npm install --save-dev --save-exact effect@4.0.7 @effect/vitest@4.0.7
