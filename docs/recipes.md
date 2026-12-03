@@ -11,13 +11,16 @@ others. Paths follow the [slash convention](./modules/request.md#add-to-a-path).
 ## Adjust a definition for one component
 
 A definition describes the most common request, and each component adjusts it for its own case.
-Write the definitions once, near the integration.
+Write the definitions once, near the integration, and export the schemas of their query and headers
+with them, as `ThingsQuery` is here, so a component can build on them.
 [`Response.tag`](./modules/response.md#add-an-alternative) names each outcome, so a caller can tell
 them apart:
 
 <<< ../examples/recipes/adjust-a-definition.ts#define
 
-A dropdown needs the same endpoint without paging, and only two fields of each thing. Name each
+A caller chooses the page and its size within the schema, as in `{ query: { page: 2 } }`. A dropdown
+needs the same endpoint without paging, and only two fields of each thing. `Request.unbind` removes
+the query schema, with its input and defaults, and the group then takes raw values. Name each
 change, then apply them to the definition:
 
 <<< ../examples/recipes/adjust-a-definition.ts#adjust
@@ -26,13 +29,26 @@ change, then apply them to the definition:
 asks for a different shape gets a different shape. The variant's result is the `Found` list of
 options or the `Missing` case, and the whole `Thing` has left its type.
 
+A search box keeps the paging and adds a typed term. It extends the exported fields into a new
+schema, and binds that in place of the old one:
+
+<<< ../examples/recipes/adjust-a-definition.ts#extend
+
+The variant's input takes `search` beside `page` and `limit`, which keep their defaults and checks.
+Without `Request.unbind`, the query group would have two schemas. A group a schema states is
+adjusted through that schema: `idAndNameOnly` applied to `getThings` directly compiles, then fails
+with `Request.InvalidRequest` when the request is prepared, and `Request.removeQuery("page")`
+currently does nothing, because the schema still writes `page`. A group with no schema takes raw
+edits directly, as `Request.setHeader("accept-language", "fr")` does for these definitions.
+
 Running an operation is an Effect, so a generator can run the variant beside other operations. A
 declared 404 is a result and not a failure, so each result is checked by its `_tag`:
 
 <<< ../examples/recipes/adjust-a-definition.ts#run
 
 The [Operation guide](./modules/operation.md#define-once-adjust-where-it-is-used) covers what a
-variant can change, including the options and a mapped result.
+variant can change, including the options and a mapped result. [Schema-backed
+groups](./schema-groups.md) gives the rules for a group's schema.
 
 ## A vocabulary for one API
 

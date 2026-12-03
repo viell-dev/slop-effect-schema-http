@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { HttpClient, HttpClientResponse } from "effect/http";
 // #region shared
-import { Effect, Schema } from "effect";
+import { Effect, flow, Schema } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 
@@ -48,28 +48,59 @@ const remove = deleteUser.execute({ path: { userId: 42 } });
 // #endregion remove
 
 // #region list
-const listUsers = Operation.make(
-  Request.get("/users?limit=25").pipe(api),
+export const UsersQuery = Schema.Struct({
+  limit: Schema.FiniteFromString.pipe(
+    Schema.withConstructorDefault(Effect.succeed(25)),
+  ),
+});
+
+export const listUsers = Operation.make(
+  Request.get("/users").pipe(api, Request.query(UsersQuery)),
   Response.status(200, Body.jsonSchema(Schema.Array(User))),
 );
+// execute({}): GET https://api.example.test/users?limit=25
+// execute({ query: { limit: 5 } }): ?limit=5
 // #endregion list
 
 // #region adjust
-const firstFive = Request.setQuery("limit", "5");
+// Keep the definition's fields and add one.
+const SearchQuery = Schema.Struct({
+  ...UsersQuery.fields,
+  search: Schema.String,
+});
+const searchable = flow(Request.unbind("query"), Request.query(SearchQuery));
 
-const fewerUsers = listUsers.pipe(Operation.mapRequest(firstFive));
-// GET https://api.example.test/users?limit=5. listUsers still asks for 25.
+const searchUsers = listUsers.pipe(Operation.mapRequest(searchable));
+// execute({ query: { search: "ada" } }): ?limit=25&search=ada
+
+// Or replace them with a schema of the variant's own.
+const ByEmail = Schema.Struct({ email: Schema.String });
+const byEmail = flow(Request.unbind("query"), Request.query(ByEmail));
+
+const findByEmail = listUsers.pipe(Operation.mapRequest(byEmail));
+// execute({ query: { email: "ada@example.test" } }): ?email=ada%40example.test
 // #endregion adjust
+
+// #region adjust-raw
+const inFrench = Request.setHeader("accept-language", "fr");
+
+const usersInFrench = listUsers.pipe(Operation.mapRequest(inFrench));
+// The headers have no schema, so a raw value is enough. listUsers does not change.
+// #endregion adjust-raw
 
 // #region adjust-shape
 const UserName = Schema.Struct({ name: Schema.String });
-const namesOnly = Request.setQuery("fields", "name");
+const namesOnly = flow(
+  Request.unbind("query"),
+  Request.setQuery({ limit: "100", fields: "name" }),
+);
 const asNames = Response.replace(200, Body.jsonSchema(Schema.Array(UserName)));
 
 const listNames = listUsers.pipe(
   Operation.mapRequest(namesOnly),
   Operation.mapResponse(asNames),
 );
+// GET https://api.example.test/users?limit=100&fields=name
 // Result: an array of { name: string }. The whole user has left this variant's type.
 // #endregion adjust-shape
 
@@ -107,8 +138,10 @@ const renamed = renameUser(42, "Grace");
 // #endregion named-function
 
 const received: string[] = [];
+const languages: Array<string | undefined> = [];
 const synthetic = HttpClient.make((request, url) => {
   received.push(`${request.method} ${url.href}`);
+  languages.push(request.headers["accept-language"]);
   if (request.method === "PATCH") {
     assert.equal(request.headers["content-type"], "application/json");
     assert.equal(request.body._tag, "Uint8Array");
@@ -172,23 +205,52 @@ assert.deepEqual(await Effect.runPromise(mergeUsers.pipe(provided)), {
   name: "Grace",
 });
 assert.equal(await Effect.runPromise(renamed.pipe(provided)), "Grace");
-assert.deepEqual(
-  await Effect.runPromise(listUsers.execute(undefined).pipe(provided)),
-  [{ id: 42, name: "Grace" }],
-);
-assert.deepEqual(
-  await Effect.runPromise(fewerUsers.execute(undefined).pipe(provided)),
-  [{ id: 42, name: "Grace" }],
-);
-assert.deepEqual(
-  await Effect.runPromise(listNames.execute(undefined).pipe(provided)),
-  [{ name: "Grace" }],
-);
+const people = [{ id: 42, name: "Grace" }];
+for (const [run, expected] of [
+  [listUsers.execute({}), people],
+  [listUsers.execute({ query: { limit: 5 } }), people],
+  [searchUsers.execute({ query: { search: "ada" } }), people],
+  [findByEmail.execute({ query: { email: "ada@example.test" } }), people],
+  [usersInFrench.execute({}), people],
+  [listNames.execute({}), [{ name: "Grace" }]],
+] as const) {
+  assert.deepEqual(await Effect.runPromise(run.pipe(provided)), expected);
+}
 assert.deepEqual(received, [
   "PATCH https://api.example.test/users/42",
   "DELETE https://api.example.test/users/43",
   "PATCH https://api.example.test/users/42",
   "GET https://api.example.test/users?limit=25",
   "GET https://api.example.test/users?limit=5",
-  "GET https://api.example.test/users?limit=25&fields=name",
+  "GET https://api.example.test/users?limit=25&search=ada",
+  "GET https://api.example.test/users?email=ada%40example.test",
+  "GET https://api.example.test/users?limit=25",
+  "GET https://api.example.test/users?limit=100&fields=name",
 ]);
+assert.deepEqual(languages.slice(-6), [
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  "fr",
+  undefined,
+]);
+
+// A raw value in a group a schema states fails when the request is prepared, and nothing is sent.
+received.length = 0;
+const rawBeside = listUsers.pipe(
+  Operation.mapRequest(Request.setQuery("search", "ada")),
+);
+const refused = await Effect.runPromise(
+  Effect.flip(rawBeside.execute({})).pipe(provided),
+);
+assert.ok(refused instanceof Request.InvalidRequest);
+assert.match(refused.message, /A schema states the query group/);
+assert.deepEqual(received, []);
+
+// A removal takes out raw values only, so the schema still writes limit.
+const stillLimited = listUsers.pipe(
+  Operation.mapRequest(Request.removeQuery("limit")),
+);
+await Effect.runPromise(stillLimited.execute({}).pipe(provided));
+assert.deepEqual(received, ["GET https://api.example.test/users?limit=25"]);

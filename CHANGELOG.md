@@ -20,6 +20,14 @@
   writer exceptions are defects. `UrlEncodedValue` now admits `null`, which writes the text `null`.
   A `Date` supplied as a field value from JavaScript writes nothing. Multipart values go to the
   provider as supplied.
+- **Documentation:** show how to adjust a definition whose query has a schema
+  ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). Usage and the adjust
+  recipe now start from a schema-backed query and replace it in a variant with `Request.unbind`,
+  then a new schema or one that extends the definition's exported fields. The README, Usage, the
+  recipe and the Request guide say that a raw edit in a group a schema states fails when the request
+  is prepared, and that `Request.removeQuery` or `Request.removeHeader` leaves what the schema
+  writes. The Request guide recommends exporting a definition's group schemas, and supplying shared
+  credentials in `transformClient` or a client layer once any operation types its headers.
 
 ## 0.21.0 — 2026-12-02
 
