@@ -1,11 +1,10 @@
 name: Effect release check
 
 # Effect is adopted as soon as it publishes a release ("Effect updates" in CONTRIBUTING.md). This
-# keeps an issue open while a branch locks an older Effect than npm's latest, so that a release is
-# noticed without waiting for Dependabot's monthly batch. It changes no branch.
+# tracks adoption for supported releases and opens a compatibility assessment for other releases.
 on:
   schedule:
-    - cron: "17 * * * *"
+    - cron: "23 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -18,6 +17,10 @@ concurrency:
 
 jobs:
   check:
+    # GitHub schedules only on the default branch. Check the selected ref for manual dispatch.
+    if: >-
+      github.event_name == 'schedule' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -28,6 +31,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      - run: npm ci
       - run: node scripts/effect-release.mjs
         env:
           GH_TOKEN: ${{ github.token }}
