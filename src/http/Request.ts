@@ -31,9 +31,11 @@ import * as UrlEncoding from "./UrlEncoding.js";
  * @remarks
  * Covers computed-field failures, URL-rendering and {@link mapBaseUrl} exceptions, a path value
  * that does not encode to one value, a second schema for a query or header group, a raw value in a
- * group that a schema states, and group schema output the group cannot write. Schema failures of the caller's input remain
- * separate `SchemaError` values. A refusal names fields and leaves out their values, which may be
- * credentials.
+ * group that a schema states, and group schema output the group cannot write. Schema failures of
+ * the caller's input remain separate `SchemaError` values. A refusal of a field, a group or a
+ * schema's output names fields and leaves out their values, which may be credentials. When code
+ * the request runs throws, such as a computed raw value or a {@link mapBaseUrl} function, the
+ * thrown error is kept in `cause`, and its message may hold a value.
  */
 export class InvalidRequest extends Data.TaggedError("InvalidRequest")<{
   readonly message: string;
@@ -92,16 +94,19 @@ export type QueryFields = Readonly<
  * ```
  *
  * @remarks
- * The application form is what the schema's constructor takes, so a plain object works for a
- * `Schema.Class` or a branded field, and a field with a constructor default can be left out. The
- * wire form is the schema's encoded side. The library passes the value through the schema once and
+ * The application form is what the schema's constructor takes, and a field with a constructor
+ * default can be left out. At run time a plain object works for a `Schema.Class` or a branded
+ * field. TypeScript follows Effect's constructor types, which keep a field's brand: beside a field
+ * whose two forms differ, a branded field takes a value built with the brand's `make`, or the whole
+ * value is given in the wire form. The wire form is the schema's encoded side. The library passes the value through the schema once and
  * sends what the schema writes; it does not take the value apart. A value that fits the
  * application form is read as that. Anything else is decoded as the wire form. Either way the
  * schema then encodes it, so a wire-form value is validated and written in the schema's own
  * spelling. Mixing the two forms field by field is not supported.
  *
- * Input goes through the schema with the parse options in {@link ParseOptions}, which refuse a key
- * the schema does not state. Effect's own default leaves such a key out. A value that fits neither
+ * Input goes through the schema with the parse options in {@link ParseOptions}, which by default
+ * make Effect refuse a key that a struct with declared fields does not state. Effect's own default
+ * leaves such a key out. A value that fits neither
  * form is a `SchemaError` before dispatch that holds both reasons, the application form's first,
  * each at its own path.
  *
@@ -140,8 +145,10 @@ type Identical<A, B> =
  * ```
  *
  * @remarks
- * The default is `{ onExcessProperty: "error" }`, which refuses a key the schema does not state.
- * **This differs from Effect's own default**, which leaves such a key out. Provide another value
+ * The default is `{ onExcessProperty: "error" }`, which makes Effect refuse a key that a struct
+ * with declared fields does not state. **This differs from Effect's own default**, which leaves
+ * such a key out. `Schema.Struct({})` still takes any object, and a union can pass a value its
+ * struct members refuse to a member that takes it, such as `Schema.Void`. Provide another value
  * around a request's compilation or an operation's execution to choose Effect's options for its
  * path values, query, headers and body. Options that leave `onExcessProperty` out stay strict, so
  * `{ errors: "all" }` reports every issue and still refuses such a key; pass

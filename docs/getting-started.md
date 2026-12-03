@@ -40,10 +40,11 @@ content type. The response contract expects HTTP 201 with a numeric `id` and str
 service assigns the ID.
 
 ::: warning Strict by default
-Input goes through its schema once, and a key the schema does not state fails before anything is
-sent: `{ name: "Ada", nmae: "Ada" }` is a `SchemaError` naming `["nmae"]`. Effect's own default
-leaves such a key out. [Schema-backed input](./schema-input.md#parse-options) shows how to choose
-Effect's options instead.
+Input goes through its schema once. By default the library passes `{ onExcessProperty: "error" }`,
+so a key that a struct with declared fields does not state fails before anything is sent:
+`{ name: "Ada", nmae: "Ada" }` is a `SchemaError` naming `["nmae"]`. Effect's own default leaves
+such a key out. [Schema-backed input](./schema-input.md#parse-options) shows how to choose Effect's
+options instead.
 :::
 
 The request and response schemas are separate. Your application supplies the fields needed to create
@@ -97,8 +98,16 @@ Add a string field to both the response schema and the synthetic JSON response, 
 again. The result includes the new field.
 
 Next, remove `name` from the synthetic JSON response while leaving it in the schema. The run fails
-with `DecodeError`: the response arrived but did not fit your contract, and its cause reads
-`Missing key` at `["name"]`. Restore the field to recover.
+with `DecodeError`: the response arrived but did not fit your contract. Node prints the whole error,
+including Effect's schema issue tree, which runs to about 60 lines. Look for these lines in it:
+
+```text
+DecodeError: The body of the status 201 response could not be read; see cause
+  [cause]: [SchemaError: Missing key
+    at ["name"]] {
+```
+
+The cause names the missing field and where it is. Restore the field to recover.
 
 Node's direct TypeScript execution strips types without checking them. For application type
 checking, enable TypeScript `strict` and an ESM-compatible module setup; keep your normal toolchain.

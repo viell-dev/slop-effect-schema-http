@@ -3,20 +3,41 @@
 ## Choose a release
 
 `0.21.0` is the current stable release, available from npm and GitHub. [Getting
-started](./getting-started.md) adds it to your Effect project. [What's in
-0.21](./release-notes/0.21.md) covers updating from `0.20`: a schema-backed path value, query or
-header group, or body is one whole value, in the schema's application form or its wire form, and
-goes through the schema once. `Request.ParseOptions` sets Effect's parse options, which by default
-refuse a key the schema does not state, a query or header group takes one schema or raw values, and
-the kept-or-refused checks of 0.6 to 0.20 are withdrawn. Updating from `0.19` or earlier also
-crosses the breaking changes that [Release history](./release-notes/index.md) links, although 0.21
-withdraws the schema-input rules they describe. Use the [current input reference](./schema-input.md)
-for today's supported behavior and [Schema-backed groups](./schema-groups.md) for how a group's
-schema relates to its other declarations.
+started](./getting-started.md) adds it to your Effect project. Use the [current input
+reference](./schema-input.md) for today's supported behavior and [Schema-backed
+groups](./schema-groups.md) for how a group's schema relates to its other declarations.
 
 The npm `latest` tag selects the stable release, so ordinary install commands need no version
 suffix. The `rc` tag still identifies `0.1.0-rc.1`; use an explicit prerelease version when
 evaluating a candidate.
+
+## Update to 0.21 from an earlier 0.x
+
+Update straight to `0.21.0`; the releases in between need not be installed one by one. In 0.21, a
+schema-backed path value, query or header group, or body is one whole value, in the schema's
+application form or its wire form, and goes through the schema once. `Request.ParseOptions` sets
+Effect's parse options, which by default refuse a key that a struct with declared fields does not
+state, and a query or header group takes one schema or raw values.
+
+1. Work through the update checklist in [What's in 0.21](./release-notes/0.21.md#update). It covers
+   every schema-backed input, whichever release you start from.
+2. From `0.18` or earlier, a query or header value that is not text, a number, a boolean, a `Date`
+   or a flat list of them fails with `InvalidRequest`
+   ([0.19](./release-notes/0.19.md#send-scalars-in-queries-and-headers)), and body encoders can fail
+   with `HttpBodyError`, so a handler written for `SchemaError` alone needs to handle it. From
+   `0.17` or earlier, so does a group schema whose output is not a record of fields or a list of
+   pairs ([0.18](./release-notes/0.18.md#report-non-object-query-and-header-groups)).
+3. From `0.3` or earlier, a query or header group whose schema accepts `{}` may be left out, which
+   can widen a generic helper's input constraint
+   ([0.4](./release-notes/0.4.md#leave-empty-groups-out)).
+4. From `0.1`, check your paths first: the constructor's path and `Request.path` are joined exactly.
+   Follow [Update from 0.1](./release-notes/0.2.md#update-from-0-1) for the path, declared-header,
+   constructor-query, GET-body, type and extension changes, except its step on raw values beside a
+   schema, which 0.21 replaces.
+
+Apart from these steps, the schema-input instructions of the 0.3 to 0.20 articles no longer apply:
+0.21 withdrew the kept-or-refused rules they describe, and step 1 replaces them. Those articles show
+what each release did then.
 
 ## Update or remove an installation
 

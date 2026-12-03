@@ -19,8 +19,8 @@ pipe does not matter, and it fails with `Request.InvalidRequest` before anything
 - **A group a schema states holds no raw values.** A value from `Request.setQuery`,
   `Request.appendQuery`, `Request.setHeader`, `Request.appendHeader` or the query text of the
   constructor's URL is refused beside a schema. State the field in the schema instead. A value most
-  requests send becomes a constructor default, which the caller may still replace, and a flag such
-  as `?wsdl` becomes a `Schema.Null` field with a default of `null`; [What's in
+  requests send becomes a constructor default, which a caller's defined value replaces, and a flag
+  such as `?wsdl` becomes a `Schema.Null` field with a default of `null`; [What's in
   0.21](./release-notes/0.21.md) shows both.
 - **A removal is not a value.** `Request.removeQuery` and `Request.removeHeader` leave nothing to
   refuse, so a variant can remove a raw value before or after binding a schema. They take out raw
@@ -44,9 +44,8 @@ Some things are outside the check:
   after the schema to survive under such a name. `transformClient` and a client layer work on the
   prepared request, so the check does not see them.
 - A schema is only as strict as its own checks. `Schema.NumberFromString` accepts `"two"` as `NaN`.
-- Two members can state one field under different wire names. A union of `{ c }` and `{ c }` renamed
-  to `C` encodes with the first member that fits, so `{ C: "s" }` goes out as `?c=s`. Bind the
-  member you mean directly.
+- A union group is written by the member Effect chooses, as [Unions](./schema-input.md#unions)
+  describes.
 
 A failed check names the fields and never includes their values, because a raw value may be a
 credential. It carries no `cause`, since a schema's error would repeat the value.

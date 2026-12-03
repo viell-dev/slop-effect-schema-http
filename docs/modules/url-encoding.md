@@ -11,11 +11,13 @@ Describe query values as data and let the request encode them:
 
 <<< ../../examples/modules/url-encoding.ts#default
 
-The defaults percent-encode path values and query keys/values with `encodeURIComponent`. Base URL
-joining adds a slash at the boundary when needed; an absolute request URL takes precedence over the
-base. A value in a `Request.path` template always goes through the path encoder, as shown in the
-[Request guide](./request.md#path-and-body). A
-[renderer](./request.md#paths-whose-shape-depends-on-a-value) calls the encoder it is given.
+The defaults percent-encode path values and query keys/values with `encodeURIComponent`, so a comma
+in a query value is sent as `%2C`, as in `?fields=id%2Cname`. For a server that expects a literal
+comma, [replace the query rule](#replace-one-encoding-rule). Base URL joining adds a slash at the
+boundary when needed; an absolute request URL takes precedence over the base. A value in a
+`Request.path` template always goes through the path encoder, as shown in the [Request
+guide](./request.md#path-and-body). A [renderer](./request.md#paths-whose-shape-depends-on-a-value)
+calls the encoder it is given.
 
 ## Represent query entries
 

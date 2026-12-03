@@ -28,6 +28,25 @@
   is prepared, and that `Request.removeQuery` or `Request.removeHeader` leaves what the schema
   writes. The Request guide recommends exporting a definition's group schemas, and supplying shared
   credentials in `transformClient` or a client layer once any operation types its headers.
+- **Documentation:** state input rules precisely
+  ([#438](https://github.com/viell-dev/slop-effect-schema-http/issues/438)). A constructor default
+  fills a field given as `undefined` as well as one left out, as Effect's constructor does. The
+  strict default refuses a key that a struct with declared fields does not state, beside the
+  `Schema.Struct({})` and union cases. Also: `appendHeader` among the raw values a schema refuses,
+  which `InvalidRequest` failures keep a thrown error in `cause`, the lines to look for in an
+  uncaught `DecodeError`, and that a comma in a query value is sent as `%2C`.
+- **Documentation:** say which typed inputs compile for a branded field beside a field whose forms
+  differ: the brand's `make` value or the whole wire form, as in Effect's constructor types. A type
+  test pins both and the plain object TypeScript refuses
+  ([#439](https://github.com/viell-dev/slop-effect-schema-http/issues/439)).
+- **Documentation:** shorten the path to common limits and upgrades
+  ([#440](https://github.com/viell-dev/slop-effect-schema-http/issues/440)). Limits opens with
+  recovery links and the five input behaviours a user is likely to meet, including `Schema.optional`
+  writing JSON `null` for `undefined`, and folds the other cases into a collapsed list. Versions
+  gives one route to 0.21 from any earlier 0.x, with the earlier changes that still apply. The
+  release history folds the 0.6 to 0.20 schema-input series into one dated section, the 0.21 update
+  checklist is ordered by how likely each item is, and links in older articles to rules 0.21
+  withdrew point at that release's own documentation.
 
 ## 0.21.0 — 2026-12-02
 
