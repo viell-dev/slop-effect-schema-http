@@ -805,7 +805,7 @@ export type Bound<I, P> = [I] extends [never]
  * binding, which reads no input. So only the input's type changes, and the errors and services are
  * still checked.
  */
-const bound = <I, P, E, R>(
+const asBound = <I, P, E, R>(
   request: Request<I & P, E, R>,
 ): Request<Bound<I, P>, E, R> => request as never;
 
@@ -1033,7 +1033,7 @@ const bindPath =
     E | E2 | InvalidRequest,
     R | R2
   > =>
-    bound(
+    asBound(
       construct(
         self.declaration,
         Effect.fnUntraced(function* (
@@ -1383,7 +1383,7 @@ export const body =
   <I, E, R>(
     self: Request<I, E, R>,
   ): Request<Bound<I, { readonly body: A }>, E | E2, R | R2> =>
-    bound(
+    asBound(
       construct(
         self.declaration,
         Effect.fnUntraced(function* (
