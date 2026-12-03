@@ -851,6 +851,9 @@ const bindGroup =
     R | S["EncodingServices"] | S["DecodingServices"]
   > => {
     const encode = Inputs.encoder(contract, contract);
+    // The preparation hands the whole input on to `self`, so the cast declares it as `Rebound`.
+    // That is sound for the reason `asBound` gives: only a request that reads no input is handed
+    // more than its type says.
     return construct(
       {
         ...self.declaration,
