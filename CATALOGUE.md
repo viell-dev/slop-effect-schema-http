@@ -1403,6 +1403,8 @@ refused beside them, and EXT-18 to EXT-21 cover paths, variants and values known
 [Failures on the wire](#failures-on-the-wire) has EXT-23 to EXT-28, which cover unusual
 responses and their effects on the client.
 
+Entries marked limit or defect have tests that pin the observed behavior.
+
 Each entry gives the request as a consumer declares it. "The client received" means the request a
 `HttpClient.tapRequest` sees when it is applied last in `transformClient`, after any other
 middleware: its `method`, `url` and `hash`. A test through `fetch` asserts that as well as the
@@ -2969,31 +2971,30 @@ The business customer list checks group composition and response pagination in b
 
 ## Fetch request framing
 
-Eight probes in [post-release-wire.ts](./src/clients/post-release-wire.ts) run through Fetch on real
+Ten probes in [post-release-wire.ts](./src/clients/post-release-wire.ts) run through Fetch on real
 sockets. They run in the source and packed lanes and through the bundled app's same-origin proxy.
 The ledger checks one request, its method, exact target, selected header lines and body bytes.
+The refusal probe checks that the ledger stays empty.
 
-- **EXT-52a** A one-shot pair iterator supplies a query entry or a header line (two cases). Status:
-  tested.
+- **EXT-52a** A one-shot pair iterator supplies a query entry or a header line. Fetch combines
+  repeated header values into one `x-value: a, b` line (three cases total). Status: tested.
 - **EXT-53a** Fetch sends JSON bytes with the JSON media type (one case). Status: tested.
 - **EXT-53b** Fetch sends form URL encoding with the URL-encoded media type, and frames repeated
   multipart fields using the boundary it advertises (two cases). Status: tested.
 - **EXT-53c** Fetch sends a UTF-8 text body, arbitrary binary bytes and an empty POST (three cases).
   Status: tested.
-- **EXT-56** The same eight probes exercise Fetch in the production-built request page, using the
-  installed package through the same-origin proxy. Lane: app. Status: tested.
+- **EXT-53e** Invalid JSON input surfaces a schema error before any request reaches the server
+  (one case). Status: tested.
+- **EXT-56** The same ten probes check dispatch through the installed package and the same-origin
+  proxy, and the production-built page displays the schema refusal. Lane: app. Status: tested.
 
 ## Strict schema options at dispatch
 
-- **EXT-78a** Effect's strict excess-property check skips non-enumerable own properties
-  ([Effect#8423](https://github.com/Effect-TS/effect/pull/8423)). Status: limit.
-- **EXT-78b** Strict construction in Effect can produce a class instance whose own field
-  initializer then fails strict encoding ([Effect#11348](https://github.com/Effect-TS/effect/issues/11348)).
-  Status: defect.
+The library's [Limits page](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct)
+records schema behavior inherited from Effect.
+
 - **EXT-78c** The strict default applies when the request's parse options leave excess-property
   handling unspecified. Explicitly ignoring an extra field sends the JSON bytes written by the
   same direct Effect calls. Status: tested.
-- **EXT-78d** Direct strict decoding can report an invalid wire alias at its application key
-  ([Effect#11343](https://github.com/Effect-TS/effect/issues/11343)). Status: defect.
 
 [#418]: https://github.com/viell-dev/slop-effect-schema-http/issues/418

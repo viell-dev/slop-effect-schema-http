@@ -11,6 +11,13 @@ export const assertWireCase = (
   },
   ledger: ReadonlyArray<Recorded>,
 ): void => {
+  if ("tag" in expected) {
+    expect(result.tag, JSON.stringify(result)).toBe(expected.tag);
+    expect(result.message).toContain(expected.field);
+    expect(ledger).toEqual([]);
+    return;
+  }
+
   expect(result, JSON.stringify(result)).toEqual({ tag: "Success" });
   expect(ledger).toHaveLength(1);
   const entry = ledger[0]!;
