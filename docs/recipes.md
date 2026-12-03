@@ -27,7 +27,8 @@ change, then apply them to the definition:
 
 `getThings` does not change. The request and the response change together, because a request that
 asks for a different shape gets a different shape. The variant's result is the `Found` list of
-options or the `Missing` case, and the whole `Thing` has left its type.
+options or the `Missing` case, and the whole `Thing` has left its type. The variant has no binding
+left, so its input is `undefined`, and input written for `getThings` is a compile error.
 
 A search box keeps the paging and adds a typed term. It extends the exported fields into a new
 schema, and binds that in place of the old one:
@@ -37,9 +38,10 @@ schema, and binds that in place of the old one:
 The variant's input takes `search` beside `page` and `limit`, which keep their defaults and checks.
 Without `Request.unbind`, the query group would have two schemas. A group a schema states is
 adjusted through that schema: `idAndNameOnly` applied to `getThings` directly compiles, then fails
-with `Request.InvalidRequest` when the request is prepared, and `Request.removeQuery("page")`
-currently does nothing, because the schema still writes `page`. A group with no schema takes raw
-edits directly, as `Request.setHeader("accept-language", "fr")` does for these definitions.
+with `Request.InvalidRequest` when the request is prepared, and so does
+`Request.removeQuery("page")`, because the schema writes `page` and a removal takes out raw values
+only. A group with no schema takes raw edits directly, as
+`Request.setHeader("accept-language", "fr")` does for these definitions.
 
 Running an operation is an Effect, so a generator can run the variant beside other operations. A
 declared 404 is a result and not a failure, so each result is checked by its `_tag`:

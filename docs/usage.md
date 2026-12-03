@@ -108,8 +108,9 @@ group takes one schema, so the old one has to go first.
 
 Raw edits such as `Request.setQuery` and `Request.setHeader` suit a group that has no schema. In a
 group a schema states, a raw value compiles and then fails with `Request.InvalidRequest` when the
-request is prepared, and `Request.removeQuery` of a field the schema writes currently does nothing.
-`listUsers` has no header schema, so its headers take a raw value:
+request is prepared, whatever the input, and so does `Request.removeQuery` of a field the schema
+writes, because a removal takes out raw values only. `listUsers` has no header schema, so its
+headers take a raw value:
 
 <<< ../examples/usage.ts#adjust-raw
 
@@ -118,6 +119,9 @@ response as well. After `Request.unbind`, the group holds no schema, so it takes
 once per change:
 
 <<< ../examples/usage.ts#adjust-shape
+
+`listNames` has no binding left, so its input is `undefined`: call `listNames.execute(undefined)`,
+and input written for `listUsers`, such as `{ query: { limit: 5 } }`, is a compile error.
 
 The [Operation guide](./modules/operation.md#define-once-adjust-where-it-is-used) covers everything
 a variant can change, [Schema-backed groups](./schema-groups.md) gives the rules for a group's

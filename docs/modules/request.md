@@ -247,9 +247,11 @@ spelling. A provider that sends header lines receives that spelling; `fetch` sen
 because [what a client does afterwards](../limits.md#paths-and-other-requests-passed-on-as-written)
 is up to the client.
 
-These helpers suit a group that has no schema, whatever the other groups hold. A group a schema
-states is adjusted through that schema, as [a schema states the shape of its
-group](#a-schema-states-the-shape-of-its-group) explains.
+These helpers suit a group that has no schema, whatever the other groups hold. In a group a schema
+states, a raw value fails when the request is prepared, and so does a removal, a key set to
+`undefined` included, that finds no raw value to take out. Such a group is adjusted through its
+schema, as [a schema states the shape of its group](#a-schema-states-the-shape-of-its-group)
+explains.
 
 ## Compose nested resource paths
 

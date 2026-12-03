@@ -212,10 +212,12 @@ for (const [run, expected] of [
   [searchUsers.execute({ query: { search: "ada" } }), people],
   [findByEmail.execute({ query: { email: "ada@example.test" } }), people],
   [usersInFrench.execute({}), people],
-  [listNames.execute({}), [{ name: "Grace" }]],
+  [listNames.execute(undefined), [{ name: "Grace" }]],
 ] as const) {
   assert.deepEqual(await Effect.runPromise(run.pipe(provided)), expected);
 }
+// @ts-expect-error listNames has no binding left, so input written for listUsers does not compile.
+void listNames.execute({ query: { limit: 5 } });
 assert.deepEqual(received, [
   "PATCH https://api.example.test/users/42",
   "DELETE https://api.example.test/users/43",
@@ -248,9 +250,16 @@ assert.ok(refused instanceof Request.InvalidRequest);
 assert.match(refused.message, /A schema states the query group/);
 assert.deepEqual(received, []);
 
-// A removal takes out raw values only, so the schema still writes limit.
-const stillLimited = listUsers.pipe(
+// A removal takes out raw values only, and the schema writes limit, so it fails the same way.
+const unlimited = listUsers.pipe(
   Operation.mapRequest(Request.removeQuery("limit")),
 );
-await Effect.runPromise(stillLimited.execute({}).pipe(provided));
-assert.deepEqual(received, ["GET https://api.example.test/users?limit=25"]);
+const refusedRemoval = await Effect.runPromise(
+  Effect.flip(unlimited.execute({})).pipe(provided),
+);
+assert.ok(refusedRemoval instanceof Request.InvalidRequest);
+assert.match(
+  refusedRemoval.message,
+  /a removal has no raw value to take out: "limit"/,
+);
+assert.deepEqual(received, []);

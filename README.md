@@ -42,8 +42,8 @@ text, and the library escapes it. The response schema validates the returned JSO
 `program` sends nothing; evaluating it produces a typed user or an Effect failure.
 
 `Request.setHeader` adds a raw value, which suits `getUser` because its headers have no schema. A
-group stated by a schema is adjusted through its schema, and a raw value there fails when the
-request is prepared;
+group stated by a schema is adjusted through its schema: a raw value there, or a removal of a field
+the schema writes, fails when the request is prepared;
 [Usage](https://viell-dev.github.io/slop-effect-schema-http/usage#adjust-a-definition-where-it-is-used)
 shows how.
 

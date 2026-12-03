@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+- **Documentation:** bound schema-input parity with direct Effect calls to ordinary application- or
+  wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
+  of the wrong kind, the guarantee is limited to avoiding a crash, hang or leak.
+  ([#433](https://github.com/viell-dev/slop-effect-schema-http/issues/433))
+- **Breaking:** delegate `Body.json`, `Body.urlEncoded` and `Body.formData` to Effect's body writers
+  ([#434](https://github.com/viell-dev/slop-effect-schema-http/issues/434)). JSON writes `NaN` as
+  `null`, a `Map` as `{}`, and `undefined` in an array as `null`. It omits a field whose value is a
+  function. A top-level function or symbol sends an empty `application/json` body. A JSON
+  serialization failure gives `HttpBodyError` with reason `JsonError`, an empty message and the
+  original exception in `cause`, with no `$[…]` position. A throwing `toJSON` or getter during
+  serialization now produces this typed failure where it previously caused a defect. Use a schema
+  such as `Schema.Finite` to refuse values before writing.
+
+  `Body.urlEncoded` and `Body.formData` now declare `never` as the typed encoding error.
+  `Effect.catchTag("HttpBodyError", …)` on a form-only encoder no longer compiles. URL-encoded
+  writer exceptions are defects. `UrlEncodedValue` now admits `null`, which writes the text `null`.
+  A `Date` supplied as a field value from JavaScript writes nothing. Multipart values go to the
+  provider as supplied.
+- **Documentation:** show how to adjust a definition whose query has a schema
+  ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). Usage and the adjust
+  recipe now start from a schema-backed query and replace it in a variant with `Request.unbind`,
+  then a new schema or one that extends the definition's exported fields. The README, Usage, the
+  recipe and the Request guide say that a raw edit in a group a schema states fails when the request
+  is prepared, and that `Request.removeQuery` or `Request.removeHeader` cannot take out what the
+  schema writes. The Request guide recommends exporting a definition's group schemas, and supplying
+  shared credentials in `transformClient` or a client layer once any operation types its headers.
+- **Documentation:** state input rules precisely
+  ([#438](https://github.com/viell-dev/slop-effect-schema-http/issues/438)). A constructor default
+  fills a field given as `undefined` as well as one left out, as Effect's constructor does. The
+  strict default refuses a key that a struct with declared fields does not state, beside the
+  `Schema.Struct({})` and union cases. Also: `appendHeader` among the raw values a schema refuses,
+  which `InvalidRequest` failures keep a thrown error in `cause`, the lines to look for in an
+  uncaught `DecodeError`, and that a comma in a query value is sent as `%2C`.
+- **Documentation:** say which typed inputs compile for a branded field beside a field whose forms
+  differ: the brand's `make` value or the whole wire form, as in Effect's constructor types. A type
+  test pins both and the plain object TypeScript refuses
+  ([#439](https://github.com/viell-dev/slop-effect-schema-http/issues/439)).
+- **Documentation:** shorten the path to common limits and upgrades
+  ([#440](https://github.com/viell-dev/slop-effect-schema-http/issues/440)). Limits opens with
+  recovery links and the five input behaviours a user is likely to meet, including `Schema.optional`
+  writing JSON `null` for `undefined`, and folds the other cases into a collapsed list. Versions
+  gives one route to 0.21 from any earlier 0.x, with the earlier changes that still apply. The
+  release history folds the 0.6 to 0.20 schema-input series into one dated section, the 0.21 update
+  checklist is ordered by how likely each item is, and links in older articles to rules 0.21
+  withdrew point at that release's own documentation.
 - **Breaking:** refuse a removal that finds no raw value to take out in a query or header group a
   schema states ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). The
   schema writes every other name in the group, so `Request.removeQuery("page")` beside a schema
@@ -38,51 +83,6 @@
 - Keep the group check at preparation rather than in the request's type
   ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). A raw edit or a second
   schema on a group a schema states still compiles; Design and Schema-backed groups say why.
-- **Documentation:** bound schema-input parity with direct Effect calls to ordinary application- or
-  wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
-  of the wrong kind, the guarantee is limited to avoiding a crash, hang or leak.
-  ([#433](https://github.com/viell-dev/slop-effect-schema-http/issues/433))
-- **Breaking:** delegate `Body.json`, `Body.urlEncoded` and `Body.formData` to Effect's body writers
-  ([#434](https://github.com/viell-dev/slop-effect-schema-http/issues/434)). JSON writes `NaN` as
-  `null`, a `Map` as `{}`, and `undefined` in an array as `null`. It omits a field whose value is a
-  function. A top-level function or symbol sends an empty `application/json` body. A JSON
-  serialization failure gives `HttpBodyError` with reason `JsonError`, an empty message and the
-  original exception in `cause`, with no `$[…]` position. A throwing `toJSON` or getter during
-  serialization now produces this typed failure where it previously caused a defect. Use a schema
-  such as `Schema.Finite` to refuse values before writing.
-
-  `Body.urlEncoded` and `Body.formData` now declare `never` as the typed encoding error.
-  `Effect.catchTag("HttpBodyError", …)` on a form-only encoder no longer compiles. URL-encoded
-  writer exceptions are defects. `UrlEncodedValue` now admits `null`, which writes the text `null`.
-  A `Date` supplied as a field value from JavaScript writes nothing. Multipart values go to the
-  provider as supplied.
-- **Documentation:** show how to adjust a definition whose query has a schema
-  ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). Usage and the adjust
-  recipe now start from a schema-backed query and replace it in a variant with `Request.unbind`,
-  then a new schema or one that extends the definition's exported fields. The README, Usage, the
-  recipe and the Request guide say that a raw edit in a group a schema states fails when the request
-  is prepared, and that `Request.removeQuery` or `Request.removeHeader` leaves what the schema
-  writes. The Request guide recommends exporting a definition's group schemas, and supplying shared
-  credentials in `transformClient` or a client layer once any operation types its headers.
-- **Documentation:** state input rules precisely
-  ([#438](https://github.com/viell-dev/slop-effect-schema-http/issues/438)). A constructor default
-  fills a field given as `undefined` as well as one left out, as Effect's constructor does. The
-  strict default refuses a key that a struct with declared fields does not state, beside the
-  `Schema.Struct({})` and union cases. Also: `appendHeader` among the raw values a schema refuses,
-  which `InvalidRequest` failures keep a thrown error in `cause`, the lines to look for in an
-  uncaught `DecodeError`, and that a comma in a query value is sent as `%2C`.
-- **Documentation:** say which typed inputs compile for a branded field beside a field whose forms
-  differ: the brand's `make` value or the whole wire form, as in Effect's constructor types. A type
-  test pins both and the plain object TypeScript refuses
-  ([#439](https://github.com/viell-dev/slop-effect-schema-http/issues/439)).
-- **Documentation:** shorten the path to common limits and upgrades
-  ([#440](https://github.com/viell-dev/slop-effect-schema-http/issues/440)). Limits opens with
-  recovery links and the five input behaviours a user is likely to meet, including `Schema.optional`
-  writing JSON `null` for `undefined`, and folds the other cases into a collapsed list. Versions
-  gives one route to 0.21 from any earlier 0.x, with the earlier changes that still apply. The
-  release history folds the 0.6 to 0.20 schema-input series into one dated section, the 0.21 update
-  checklist is ordered by how likely each item is, and links in older articles to rules 0.21
-  withdrew point at that release's own documentation.
 
 ## 0.21.0 — 2026-12-02
 

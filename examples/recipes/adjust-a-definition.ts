@@ -73,7 +73,7 @@ const searchThings = getThings.pipe(Operation.mapRequest(searchable));
 
 // #region run
 const openPicker = Effect.gen(function* () {
-  const options = yield* thingOptions.execute({});
+  const options = yield* thingOptions.execute(undefined);
   const selected = yield* getThing.execute({ path: { id: 42 } });
   return {
     options: options._tag === "Found" ? options.value : [],
@@ -151,12 +151,19 @@ assert.ok(refused instanceof Request.InvalidRequest);
 assert.match(refused.message, /A schema states the query group/);
 assert.equal(sent.length, sentBefore);
 
-// A removal takes out raw values only, so the schema still writes the paging.
-const stillPaged = getThings.pipe(
+// A removal takes out raw values only, and the schema writes page, so it fails the same way.
+const unpaged = getThings.pipe(
   Operation.mapRequest(Request.removeQuery("page")),
 );
-await Effect.runPromise(stillPaged.execute({}).pipe(provided));
-assert.equal(sent.at(-1), "https://api.example.test/v1/things?page=1&limit=25");
+const refusedRemoval = await Effect.runPromise(
+  Effect.flip(unpaged.execute({})).pipe(provided),
+);
+assert.ok(refusedRemoval instanceof Request.InvalidRequest);
+assert.match(
+  refusedRemoval.message,
+  /a removal has no raw value to take out: "page"/,
+);
+assert.equal(sent.length, sentBefore);
 
 // The error case came through the variant, and the component reads each outcome.
 const absent = HttpClient.make((request) =>
@@ -169,9 +176,11 @@ const absent = HttpClient.make((request) =>
 );
 const noThings = Effect.provideService(HttpClient.HttpClient, absent);
 const outcome = await Effect.runPromise(
-  thingOptions.execute({}).pipe(noThings),
+  thingOptions.execute(undefined).pipe(noThings),
 );
 assert.equal(outcome._tag, "Missing");
+// @ts-expect-error thingOptions has no binding left, so input written for getThings does not compile.
+void thingOptions.execute({ query: { page: 2 } });
 assert.deepEqual(await Effect.runPromise(openPicker.pipe(noThings)), {
   options: [],
   selected: undefined,
