@@ -156,7 +156,7 @@ describe("hostile request heads", () => {
           const routes = yield* serve(table);
           const at = Request.get("/files/a");
           const refused = (
-            request: Request.Request<void, never>,
+            request: Request.Request<Request.NoInput, never>,
             options?: RawOptions,
           ) => rawly(routes, listener, request, undefined, options);
 

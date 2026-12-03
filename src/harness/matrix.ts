@@ -1,7 +1,7 @@
 import { expect } from "@effect/vitest";
 import { Effect, type Scope } from "effect";
 import type { HttpClient } from "effect/http";
-import type { Operation } from "viell-effect-schema-http";
+import type { Operation, Request } from "viell-effect-schema-http";
 import { lane } from "#lane";
 import type { Client, Listener } from "./lane.js";
 import type { Definition } from "./routes.js";
@@ -53,7 +53,7 @@ export const onHttp3 = <A, E>(
   table: Table,
   listener: Listener,
   client: Client,
-  probe: Operation.Operation<void, A, E, HttpClient.HttpClient>,
+  probe: Operation.Operation<Request.NoInput, A, E, HttpClient.HttpClient>,
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     if (lane.name !== "browser" || listener !== "https") return;

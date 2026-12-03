@@ -102,7 +102,7 @@ describe("transport", () => {
     it.live(`${title}: strict security conditions on ${listener}`, () =>
       Effect.gen(function* () {
         const table = yield* serve(strict);
-        const reached = (request: Request.Request<unknown>) =>
+        const reached = (request: Request.Request<Request.NoInput>) =>
           send(table, listener, client, operation(request), undefined).pipe(
             Effect.map((sent) => sent.outcome),
           );

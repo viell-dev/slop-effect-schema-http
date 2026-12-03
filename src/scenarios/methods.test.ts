@@ -47,7 +47,7 @@ const table = {
 };
 
 /** The route a request reached, read from the exchange: a HEAD response has no body to decode. */
-const routeOf = (request: Request.Request<unknown>) =>
+const routeOf = (request: Request.Request<Request.NoInput>) =>
   Operation.make(
     request,
     Response.when(() => true, Body.empty),
@@ -85,7 +85,7 @@ describe("methods", () => {
     it.live(`${title}: each method helper reaches its method's route`, () =>
       Effect.gen(function* () {
         const routes = yield* serve(table);
-        const reached = (request: Request.Request<unknown>) =>
+        const reached = (request: Request.Request<Request.NoInput>) =>
           send(routes, listener, client, routeOf(request), undefined).pipe(
             Effect.map((sent) => only(sent).dispatched?.route),
           );

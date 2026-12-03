@@ -48,7 +48,7 @@ const searching = Request.get("/search");
 
 describe("query parameters", () => {
   for (const { client, listener, title } of cases()) {
-    const run = <E>(request: Request.Request<unknown, E>) =>
+    const run = <E>(request: Request.Request<Request.NoInput, E>) =>
       Effect.gen(function* () {
         const routes = yield* serve(table);
         const sent = yield* send(
