@@ -56,11 +56,13 @@ in-memory example you can run without a server or credentials.
 
 A path value, query, header group or body that has a schema takes one whole value, in the schema's
 application form or its wire form. The library passes it through the schema once and sends what the
-schema writes. **A key the schema does not state is an error before anything is sent**, which
-differs from Effect's own default of leaving the key out. A path template reads each value from its
-own field of `path`, so other keys there are not read. Provide `Request.ParseOptions` to choose
-Effect's options instead, such as `{ onExcessProperty: "ignore" }`. Everything else is Effect's own
-reading;
+schema writes. **By default, a key that a struct with declared fields does not state is an error
+before anything is sent**: the library passes `{ onExcessProperty: "error" }`, where Effect's own
+default leaves the key out. `Schema.Struct({})` takes any object, and a union can pass a value its
+struct members refuse to a member that takes anything, such as `Schema.Void`. A path template reads
+each value from its own field of `path`, so other keys there are not read. Provide
+`Request.ParseOptions` to choose Effect's options instead, such as `{ onExcessProperty: "ignore" }`.
+Everything else is Effect's own reading;
 [Limits](https://viell-dev.github.io/slop-effect-schema-http/limits#effect-behaviour-the-library-does-not-correct)
 lists what the library does not correct.
 
@@ -79,8 +81,8 @@ breaking release. Read [What's in
 `0.20`: a schema-backed path value, query or header group, or body is one whole value, in the
 schema's application form or its wire form. The library passes it through the schema once and sends
 what the schema writes. `Request.ParseOptions` sets Effect's parse options, which by default refuse
-a key the schema does not state. A query or header group takes one schema or raw values, and the
-kept-or-refused checks that 0.6 to 0.20 added are withdrawn.
+a key that a struct with declared fields does not state. A query or header group takes one schema or
+raw values, and the kept-or-refused checks that 0.6 to 0.20 added are withdrawn.
 
 TypeScript declarations and editor documentation are included. The supported environments are Node
 24 or 26 on Windows/Linux and browser Fetch in Chromium. See [compatibility and
@@ -103,7 +105,7 @@ versions and provider boundaries.
   strict pass through the schema, parse options, one schema per group, Effect's own body writers,
   migration and limits.
 - [Release history](https://viell-dev.github.io/slop-effect-schema-http/release-notes/): earlier
-  articles and a comparison of the related schema-input repairs.
+  articles, including the schema-input rules of 0.6 to 0.20, which 0.21 withdrew.
 - [Versions](https://viell-dev.github.io/slop-effect-schema-http/versions): updates and
   compatibility policy. [CHANGELOG.md](./CHANGELOG.md) records the detailed history.
 

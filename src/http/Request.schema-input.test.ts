@@ -248,6 +248,39 @@ describe("one strict pass through the schema", () => {
     }),
   );
 
+  // #439: Effect's struct constructor takes each field's constructed type, so its typed input keeps
+  // a brand. A plain object with a branded field fits neither typed form once another field's two
+  // forms differ, in Request.Input as in `makeEffect`, though it is accepted at run time.
+  it.effect(
+    "types a branded field beside a converted one as Effect's constructor does",
+    () =>
+      Effect.gen(function* () {
+        const Id = Schema.String.pipe(Schema.brand("Id"));
+        const Member = Schema.Struct({ id: Id, age: Schema.FiniteFromString });
+        const create = Request.post("/people").pipe(
+          Request.body(Body.jsonSchema(Member)),
+        );
+        const plain = { id: "alice", age: 20 };
+        const typeCheck = () => {
+          // @ts-expect-error: the plain id lacks the brand, and the number is not the wire form
+          void compile(create, { body: plain });
+          // @ts-expect-error: plain Effect refuses the same object
+          void Member.makeEffect(plain);
+          void compile(create, { body: { id: "alice", age: "20" } });
+          void compile(create, { body: { id: Id.make("alice"), age: 20 } });
+        };
+        void typeCheck;
+        const written = '{"id":"alice","age":"20"}';
+        expect(yield* sent(Member, plain)).toBe(written);
+        expect(
+          yield* Effect.map(
+            Member.makeEffect(plain as never, { parseOptions: strict }),
+            (value) => JSON.stringify(Schema.encodeSync(Member)(value)),
+          ),
+        ).toBe(written);
+      }),
+  );
+
   it.effect(
     "encodes a value already in the wire form again where both forms are text",
     () =>

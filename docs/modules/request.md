@@ -443,19 +443,19 @@ member you mean.
 
 A query or header group has at most one schema, and once a schema states the group, every value in
 it comes through that schema's input. A second `Request.query` or `Request.headers` for the group,
-or a raw value in it from `Request.setQuery`, `Request.setHeader`, `Request.appendQuery` or the
-constructor's URL, fails with `Request.InvalidRequest` before dispatch. The message names the group
-and the fields, never their values. The call still compiles, so the failure appears only when that
-request is prepared. A removal adds no value, so `Request.removeQuery` and `Request.removeHeader`
-are allowed beside a schema; they take out raw values only, and currently leave what the schema
-writes in place.
+or a raw value in it from `Request.setQuery`, `Request.appendQuery`, `Request.setHeader`,
+`Request.appendHeader` or the constructor's URL, fails with `Request.InvalidRequest` before
+dispatch. The message names the group and the fields, never their values. The call still compiles,
+so the failure appears only when that request is prepared. A removal adds no value, so
+`Request.removeQuery` and `Request.removeHeader` are allowed beside a schema; they take out raw
+values only, and currently leave what the schema writes in place.
 
 <<< ../../examples/modules/request.ts#shape
 
 Build a group's schema from shared parts the way Effect composes schemas: spread a struct's `fields`
 into each struct that needs them, as `ListHeaders` does with `ApiHeaders`. A value most requests
-carry is a constructor default, as `limit` is here, which the caller may still replace. A record or
-`Schema.StructWithRest` states any name, and still checks each value.
+carry is a constructor default, as `limit` is here, which a caller's defined value replaces. A
+record or `Schema.StructWithRest` states any name, and still checks each value.
 
 The check sees declarations, not native edits in `Request.mapEffect` or client middleware.
 

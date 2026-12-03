@@ -180,7 +180,7 @@ const before = Request.get("https://soap.test/service?wsdl").pipe(
   Request.query(Operation),
 );
 
-// State the flag in the schema; a constructor default keeps it out of the input.
+// State the flag in the schema; a constructor default makes it optional in the input.
 const after = Request.get("https://soap.test/service").pipe(
   Request.query(
     Schema.Struct({

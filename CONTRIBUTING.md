@@ -341,7 +341,8 @@ architectural invariants; release notes describe changes for consumers. Keep edi
 self-contained for the common rule and material failure caveats, then link the reference instead of
 repeating every implementation detail. When a rule changes, review its owning reference, affected
 task example, editor comment, active caveat and migration together. Preserve existing URLs/anchors
-with short onward links when moving details.
+with short onward links when moving details. Limits leads with the Effect behaviour a user is likely
+to meet; a closed issue does not need an entry there of its own, because the issue is its record.
 
 README provides purpose, a small example, installation and navigation. The site describes the
 behavior of the version it documents. Release notes explain what changes for consumers. State the

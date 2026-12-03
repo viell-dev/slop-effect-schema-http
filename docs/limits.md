@@ -1,5 +1,10 @@
 # Limits and recovery
 
+When a request fails, start with [Identify the failure stage](#identify-the-failure-stage) and [Read
+a refusal message](#read-a-refusal-message). [What you will likely meet](#what-you-will-likely-meet)
+lists the input behaviour that surprises most often, and [Report a defect](#report-a-defect) says
+what a report needs.
+
 ## Compatibility and scope
 
 Your application needs the ESM package, a compatible Effect peer and an Effect HTTP client. Choose
@@ -180,11 +185,39 @@ cleanup guarantee; the library's peer floor remains 4.0.7.
 A path value, query, header group or body with a schema takes one whole value, in the schema's
 application form or its wire form. The library tries the application form with the schema's
 constructor, otherwise decodes the value as the wire form, then encodes it, each step once and with
-`Request.ParseOptions`. It does not take the value apart. **The default options refuse a key the
-schema does not state**, where Effect's own default leaves the key out; choose
-`{ onExcessProperty: "ignore" }` for Effect's behaviour. Everything else below is Effect's, and the
-library sends what Effect writes. Where it looks like a defect in Effect, the entry links the
-report.
+`Request.ParseOptions`. It does not take the value apart. **The default options make a struct with
+declared fields refuse a key it does not state**, where Effect's own default leaves the key out;
+choose `{ onExcessProperty: "ignore" }` for Effect's behaviour. Everything else below is Effect's,
+and the library sends what Effect writes. Where it looks like a defect in Effect, the entry links
+the report.
+
+### What you will likely meet
+
+- **A key the schema does not state is refused.** Under `Schema.Struct({ title: Schema.String })`,
+  `{ title: "a", extra: 1 }` fails with `Expected no excess property at ["extra"]`. Leave the key
+  out, add it to the schema, or provide `Request.ParseOptions` with `{ onExcessProperty: "ignore" }`
+  to leave it out silently, as Effect does by default.
+- **`Schema.optional` given `undefined` writes JSON `null`.** Under
+  `Schema.Struct({ name: Schema.optional(Schema.String) })`, `{ name: undefined }` sends
+  `{"name":null}`, and in a partial update such as a PATCH a server can read `null` as clearing the
+  field. Plain Effect writes the same. Leave the key out to send `{}`, and use `Schema.optionalKey`
+  to have the schema refuse an explicit `undefined`. A query or header group leaves such a field
+  out.
+- **A union is written by the first member that takes the value.** For a union of a struct with an
+  `id` and a struct with an `id` and a `note`, all text, the strict default makes the first member
+  refuse `{ id: "1", note: "x" }`, so the second writes it. With `{ onExcessProperty: "ignore" }`,
+  the first takes it and sends `{"id":"1"}`. Put the most specific member first, give the members a
+  tag, or bind the member you mean.
+- **A form schema leaves out numbers and booleans.** Under
+  `Schema.fromURLSearchParams(Schema.Struct({ count: Schema.Number, name: Schema.String }))`,
+  `{ count: 3, name: "a" }` sends `name=a`, with no error. `Schema.fromFormData` does the same. Give
+  such fields a text codec, such as `Schema.NumberFromString`, which sends `count=3&name=a`.
+- **Text that is already encoded is encoded again when both forms are text.** Under
+  `Schema.StringFromBase64`, `"aGk="` fits the application form, so it is sent as `"YUdrPQ=="`. Pass
+  the application form, here `"hi"`; [When both sides share a
+  type](./modules/request.md#when-both-sides-share-a-type) shows one.
+
+### Every documented case
 
 In practice:
 
@@ -196,7 +229,12 @@ In practice:
 - Use a schema that states what to refuse, such as `Schema.Finite` for JSON numbers that must be
   finite, or `Schema.Unknown` for a field that must already hold JSON data.
 
-The entries below give the details.
+The entries below give the details. Each case has its issue, which records the reproduction and what
+was decided; the [dependency
+overview](https://github.com/viell-dev/slop-effect-schema-http/issues/41) indexes the upstream
+reports.
+
+::: details Each case
 
 - **A value that fits neither form** fails with both reasons, the application form's first, each at
   its own path. Only one is shown when the two read the same.
@@ -321,6 +359,8 @@ The entries below give the details.
   `SchemaError`, and the strict default reaches that point sooner
   ([#371](https://github.com/viell-dev/slop-effect-schema-http/issues/371)). Bound the depth of
   recursive input, and give a recursive union a tag.
+
+:::
 
 ## Identify the failure stage
 

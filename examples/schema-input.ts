@@ -129,6 +129,20 @@ assert.equal(
   ),
   'SchemaError: Expected number at ["a"] Missing key at ["n"]',
 );
+// Effect's constructor treats an explicit undefined as a request for the default.
+const unsetN = { a: 1, n: undefined } as never;
+assert.equal(
+  await outcome(Request.compile(json(Defaulted), { body: unsetN })),
+  '{"a":"1","n":"7"}',
+);
+assert.deepEqual(await Effect.runPromise(Defaulted.makeEffect(unsetN)), {
+  a: 1,
+  n: 7,
+});
+assert.equal(
+  await outcome(Request.compile(json(Defaulted), { body: { a: 1, n: 3 } })),
+  '{"a":"1","n":"3"}',
+);
 
 // undefined under each optional form
 const note = <F extends Schema.Top>(field: F) =>

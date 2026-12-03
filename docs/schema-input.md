@@ -18,7 +18,7 @@ where it surprises.
 | Application values             | The constructor's input, whole                     | A plain object can construct a class; constructor defaults fill omissions |
 | A complete wire value          | The schema's encoded type, whole                   | Decoded, then encoded again, so its spelling can change                   |
 | Fields in different forms      | Convert the value to one form first                | A mixed value fits neither form                                           |
-| Keys the schema does not state | Leave them out, or choose Effect's default options | Refused under the [strict default](#parse-options)                        |
+| Keys the schema does not state | Leave them out, or choose Effect's default options | A struct refuses them under the [strict default](#parse-options)          |
 
 For example, a finite-number query takes a number or its encoded text, but not both in one value:
 
@@ -33,6 +33,13 @@ The wire form is the schema's encoded type, `S["Encoded"]`. With `Body.jsonSchem
 given schema's encoded type, not the JSON text: a `Schema.Date` field takes a `Date`, and the JSON
 carries ISO text. `Request.Input<S>` is the union of the two forms, each whole, or one of them when
 they are the same type.
+
+The types follow Effect's constructor, whose struct input keeps a branded field's brand. At run time
+a plain object is accepted for a branded field, as `makeEffect` accepts it. In TypeScript, beside a
+field whose two forms differ, give the branded value from the brand's `make`. For a struct of a
+branded `id` and `age: Schema.FiniteFromString`, that is `{ id: Id.make("alice"), age: 20 }`, or the
+whole wire form, `{ id: "alice", age: "20" }`; the plain `{ id: "alice", age: 20 }` fits neither
+typed form, in plain Effect too.
 
 ```text
 application value --> constructor --> encode --> wire
@@ -56,9 +63,13 @@ the writers that turn the encoded value into a URL, header lines or a body.
 
 ## Parse options
 
-`Request.ParseOptions` holds the Effect parse options for every schema-backed input. Its default,
-`{ onExcessProperty: "error" }`, refuses a key the schema does not state, where Effect's own default
-leaves the key out. Provide other options around the compilation or the execution:
+`Request.ParseOptions` holds the Effect parse options for every schema-backed input. The library
+passes `{ onExcessProperty: "error" }` by default. For a struct with declared fields, that makes
+Effect refuse a key the struct does not state, where Effect's own default leaves the key out. It is
+not a check of every key: `Schema.Struct({})` takes any object, and a union can pass a value its
+struct members refuse to a member that takes anything, such as `Schema.Void`;
+[Limits](./limits.md#effect-behaviour-the-library-does-not-correct) gives both. Provide other
+options around the compilation or the execution:
 
 <<< ../examples/schema-input.ts#parse-options
 
@@ -120,8 +131,12 @@ A constructor default fills a field the application form leaves out. It does not
 wire-form value, which is decoded instead: under a struct whose `n` has a constructor default,
 `{ a: 1 }` sends `{"a":"1","n":"7"}`, while `{ a: "1" }` fails with `Missing key at ["n"]` as the
 wire form. Use a decoding default, such as `Schema.withDecodingDefault`, for that side, and keep the
-constructor default beside it when callers use both forms. The value goes through the schema whole,
-so a default never replaces a field the caller gave.
+constructor default beside it when callers use both forms.
+
+Which value wins is Effect's constructor behaviour. A field left out, or given as `undefined`, gets
+the default, and a defined value replaces it. So `{ a: 1, n: undefined }` sends `{"a":"1","n":"7"}`,
+as the schema's `makeEffect` builds it, and `{ a: 1, n: 3 }` sends `"3"`. With
+`exactOptionalPropertyTypes`, TypeScript refuses the explicit `undefined`.
 
 ## Unions
 
@@ -135,6 +150,11 @@ refuses the value, so a later member that states it takes it instead. A member t
 such as `Schema.Void`, takes what the others refuse. With `{ onExcessProperty: "ignore" }`, the
 first member that fits keeps only its own fields, and a key no member states is left out, as a
 struct leaves it out. Put the most specific member first, or bind the member you mean.
+
+The member that encodes need not be the one that decoded. Two members can state one field under
+different wire names: a query union of `{ c }` and `{ c }` renamed to `C` decodes `{ C: "s" }` with
+the second member, then encodes it with the first member that fits, so it goes out as `?c=s`. Bind
+the member you mean directly.
 
 ## Limits and recovery {#active-limits-and-recovery}
 
