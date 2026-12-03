@@ -106,10 +106,10 @@
     "effect": "^4.0.7"
   },
   "devDependencies": {
-    "@effect/vitest": "^4.1.4",
+    "@effect/vitest": "^4.2.0",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.6",
-    "effect": "^4.1.4",
+    "effect": "^4.2.0",
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-oxlint": "^1.92.0",
