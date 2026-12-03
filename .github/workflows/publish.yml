@@ -59,6 +59,15 @@ jobs:
           TARBALL: ${{ steps.package.outputs.file }}
           NPM_TAG: ${{ steps.package.outputs.tag }}
         run: npm publish "./$TARBALL" --dry-run --ignore-scripts --access public --tag "$NPM_TAG"
+      - name: Install release check dependencies
+        if: ${{ inputs.publish }}
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check GitHub release and npm version order
+        if: ${{ inputs.publish }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.package.outputs.version }}
+        run: node scripts/check-publication.mjs before "artifacts/$RELEASE_VERSION/manifest.json"
       - name: Publish to npm
         if: ${{ inputs.publish }}
         env:
@@ -73,4 +82,7 @@ jobs:
         if: ${{ inputs.publish }}
         env:
           RELEASE_VERSION: ${{ steps.package.outputs.version }}
-        run: node scripts/verify-registry.mjs "artifacts/$RELEASE_VERSION/manifest.json"
+        run: |
+          MANIFEST="artifacts/$RELEASE_VERSION/manifest.json"
+          node scripts/verify-registry.mjs "$MANIFEST"
+          node scripts/check-publication.mjs after "$MANIFEST"

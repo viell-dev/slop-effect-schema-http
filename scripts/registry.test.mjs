@@ -13,6 +13,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath, URL } from "node:url";
+import { checkAfterUpload, checkBeforeUpload } from "./check-publication.mjs";
 import { verifyRegistry } from "./registry-verification.mjs";
 
 const { AbortSignal, DOMException, Response, structuredClone } = globalThis;
@@ -24,6 +25,111 @@ const manifest = {
   shasum: "sha1",
   sourceCommit: "a".repeat(40),
 };
+const repository = "example/library";
+const base = `repos/${repository}`;
+const latestTag =
+  (latest, status = 200) =>
+  async (url) => {
+    assert.equal(
+      url,
+      `https://registry.npmjs.org/-/package/${manifest.name}/dist-tags`,
+    );
+    return Response.json({ latest }, { status });
+  };
+
+test("publication requires a published GitHub release tagged at the qualified commit", async () => {
+  const sha = manifest.sourceCommit;
+  const tag = "b".repeat(40);
+  const api = {
+    [`${base}/releases/tags/${manifest.version}`]: {
+      tag_name: manifest.version,
+      draft: false,
+      target_commitish: "main",
+    },
+    [`${base}/git/ref/tags/${manifest.version}`]: {
+      object: { type: "tag", sha: tag },
+    },
+    [`${base}/git/tags/${tag}`]: { object: { type: "commit", sha } },
+  };
+  const options = {
+    repository,
+    github: (path) => api[path],
+    fetch: latestTag("0.0.9"),
+  };
+  await checkBeforeUpload(manifest, options);
+
+  const release = api[`${base}/releases/tags/${manifest.version}`];
+  release.draft = true;
+  await assert.rejects(
+    checkBeforeUpload(manifest, options),
+    /Publish the GitHub release/,
+  );
+  release.draft = false;
+  delete api[`${base}/releases/tags/${manifest.version}`];
+  await assert.rejects(
+    checkBeforeUpload(manifest, options),
+    /Publish the GitHub release/,
+  );
+
+  api[`${base}/releases/tags/${manifest.version}`] = release;
+  api[`${base}/git/tags/${tag}`].object.sha = "c".repeat(40);
+  await assert.rejects(
+    checkBeforeUpload(manifest, options),
+    /must point to the qualified commit/,
+  );
+  delete api[`${base}/git/ref/tags/${manifest.version}`];
+  await assert.rejects(
+    checkBeforeUpload(manifest, options),
+    /must point to the qualified commit/,
+  );
+});
+
+test("stable publication requires a readable, strictly older latest tag", async () => {
+  const candidate = { ...manifest, version: "0.10.0" };
+  const check = (fetch) =>
+    checkBeforeUpload(candidate, {
+      repository,
+      github: (path) =>
+        path.includes("/releases/")
+          ? { tag_name: candidate.version, draft: false }
+          : { object: { type: "commit", sha: candidate.sourceCommit } },
+      fetch,
+    });
+  await check(latestTag("0.9.9"));
+  await check(latestTag("0.10.0-rc.2"));
+  for (const latest of ["0.10.0", "0.11.0"])
+    await assert.rejects(check(latestTag(latest)), /must be newer/);
+  await assert.rejects(check(latestTag(undefined)), /no valid latest/);
+  await assert.rejects(check(latestTag("0.0.9", 503)), /HTTP 503/);
+});
+
+test("after a stable upload, latest must point to the uploaded version", async () => {
+  await checkAfterUpload(manifest, latestTag(manifest.version));
+  for (const latest of ["0.0.9", "0.2.0"])
+    await assert.rejects(
+      checkAfterUpload(manifest, latestTag(latest)),
+      /RELEASING\.md#correct-npm-latest-after-upload/,
+    );
+});
+
+test("a prerelease still needs its GitHub release and skips latest checks", async () => {
+  const candidate = { ...manifest, version: "0.1.0-rc.1" };
+  const fetch = () =>
+    assert.fail(`Prerelease ${candidate.version} must not read npm latest`);
+  const check = (github) =>
+    checkBeforeUpload(candidate, { repository, github, fetch });
+  await assert.rejects(
+    check(() => undefined),
+    /Publish the GitHub release/,
+  );
+  await check((path) =>
+    path.includes("/releases/")
+      ? { tag_name: candidate.version, draft: false }
+      : { object: { type: "commit", sha: candidate.sourceCommit } },
+  );
+  await checkAfterUpload(candidate, fetch);
+});
+
 const published = {
   dist: {
     integrity: manifest.integrity,
@@ -425,7 +531,10 @@ test("#78 recovery workflow has read-only permissions and no publication command
     "utf8",
   );
   assert.match(workflow, /contents: read\s+actions: read/);
-  assert.doesNotMatch(workflow, /\bwrite\b|npm publish|NPM_PUBLISH_ENABLED/);
+  assert.doesNotMatch(
+    workflow,
+    /\bwrite\b|npm publish|NPM_PUBLISH_ENABLED|check-publication\.mjs/,
+  );
   assert.match(workflow, /git merge-base --is-ancestor/);
   assert.match(workflow, /check-qualification\.mjs/);
   assert.match(workflow, /candidate-ubuntu-latest/);
