@@ -1,5 +1,5 @@
 /**
- * EXT-37: consumer-authored coverage of generated fields through closed unions.
+ * EXT-37: consumer-authored group unbinding and iterable output over a real socket.
  * Acceptance: https://github.com/viell-dev/slop-effect-schema-http/issues/143#issuecomment-6727350120
  * Uses only the public API, the README's echo contract and observed physical wire records.
  */
@@ -105,10 +105,10 @@ const sent = (
   }
 };
 
-describe(`generated fields through request unions (${lane.name})`, () => {
+describe(`group unbinding and iterable output (${lane.name})`, () => {
   for (const group of ["query", "headers"] as const) {
     it.live(
-      `[EXT-37d] control: ${group} unbind leaves the earlier raw declaration available`,
+      `[EXT-37d] ${group} unbind leaves the earlier raw declaration available`,
       () =>
         Effect.gen(function* () {
           const choice = Schema.Union([renamed(group)]);
@@ -131,7 +131,7 @@ describe(`generated fields through request unions (${lane.name})`, () => {
     );
 
     it.live(
-      `[EXT-37g] control: ${group} an iterable group result sends its entries`,
+      `[EXT-37g] ${group} an iterable group result sends its entries`,
       () =>
         Effect.gen(function* () {
           const iterator = Schema.declare(

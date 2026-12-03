@@ -4,14 +4,15 @@ This branch holds a server-backed integration suite for
 [Effect Schema HTTP](https://github.com/viell-dev/slop-effect-schema-http). Six synthetic backends
 reproduce the conventions of real APIs that a client does not control: an identity provider, a SOAP
 document store, a JSON business API, a CGI reporting gateway, a notification service, and a regional
-booking service. Each one carries decades of plausible historical accidents. The suite checks that one consumer can talk to
-all of them through the library's public API, without escaping it.
+booking service. The suite checks that a consumer can talk to all of them through the library's
+public API.
 
-Real APIs are where the suite starts, not where it stops. Its purpose is to cover every odd, bad or
-insane case anyone can think of, including things some strange server probably relies on for
-reasons nobody can know, so that the library holds up against whatever is thrown at it. A case needs
-no known real-world example to belong here. Where a backend carries such a case, its service page
-gives it a plausible history like any other quirk.
+Add cases for behavior that requires a real HTTP connection, a browser, an installed package or a
+bundled app to observe. Prefer realistic service conventions and consumer workflows. A constructed
+case earns coverage when it guards against a crash, hang, leak or broken documented promise at
+one of those boundaries. Use a representative request to check that a schema's output reaches a
+real socket or is accepted by a service. Keep schema-input comparisons in the library's own tests
+and compare them with the same direct Effect calls and parse options there.
 
 Agents write and maintain this suite. Its code is not human-reviewed.
 
@@ -21,9 +22,9 @@ The backends are deliberately heavy, so they stay out of the library's `main` br
 has its own history and never merges into `main`. Each run tests a specific library commit, which
 the suite fetches from this repository.
 
-The scenario catalogue and acceptance criteria are tracked in
-[issue #4](https://github.com/viell-dev/slop-effect-schema-http/issues/4). Changes to the suite
-arrive through pull requests into this branch.
+[CATALOGUE.md](./CATALOGUE.md) records current scenarios. The closed
+[issue #4](https://github.com/viell-dev/slop-effect-schema-http/issues/4) records the original
+scope. Changes to the suite arrive through pull requests into this branch.
 
 ## Running the suite
 
@@ -162,7 +163,7 @@ echo arbitrary request bytes, so this is a consumer policy, not a service encodi
 
 `echo` is a harness-owned neutral probe at `src/backends/echo.ts`, available by name in both lanes.
 It supports harness smoke tests and scenarios that check request composition or dispatch through
-the ledger, such as EXT-10 to EXT-13 and EXT-30. It has no hostile-service history or service page;
+the ledger, such as EXT-10 to EXT-13 and EXT-52a. It has no hostile-service history or service page;
 this section is its public contract.
 
 Start it with `lane.backend("echo", undefined, { listener: "socket" })` when the request must reach

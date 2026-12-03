@@ -1,13 +1,9 @@
 /**
- * EXT-32: how schema-backed query and header groups are prepared under #418, over real sockets in
- * both lanes. An omitted group goes through its schema as `{}`, a group takes one schema or raw
- * values but never both, and a group's value goes through its schema whole. The business service's
- * documented customer list reads page/per_page/name and always answers JSON. Seeded customers
- * supply the response controls.
+ * EXT-32b: composing, removing and rebinding groups on requests to the customer list.
  * Service documentation: services/business.md
  */
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, Schema, SchemaTransformation } from "effect";
+import { Effect, Schema } from "effect";
 import { lane } from "#lane";
 import { Body, Operation, Request, Response } from "viell-effect-schema-http";
 import { headerValues, type Recorded } from "../harness/lane.js";
@@ -91,85 +87,7 @@ const ConstructorHeaders = Schema.Struct({
   ),
 });
 
-const optionalAt = (origin: string) =>
-  at(origin).pipe(
-    Request.query(OptionalQuery),
-    Request.headers(OptionalHeaders),
-  );
-const defaultsAt = (origin: string) =>
-  at(origin).pipe(
-    Request.query(
-      Schema.Struct({
-        ...OptionalQuery.fields,
-        per_page: Schema.FiniteFromString.pipe(
-          Schema.withConstructorDefault(Effect.succeed(1)),
-        ),
-      }),
-    ),
-    Request.headers(ConstructorHeaders),
-  );
-
-describe(`schema-backed group preparation (${lane.name})`, () => {
-  it.live(
-    "[EXT-32a] omitted groups reach the customer list and explicitly undefined groups fail",
-    () =>
-      Effect.gen(function* () {
-        const { value, ledger } = yield* sent(optionalAt, {});
-        expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
-        expectWire(ledger, "/v1/customers");
-        for (const input of [{ query: undefined }, { headers: undefined }]) {
-          const { error, ledger } = yield* refused(optionalAt, input);
-          expect(error).toBeInstanceOf(Schema.SchemaError);
-          expect(error.message).toContain("Expected object");
-          expect(ledger).toEqual([]);
-        }
-      }),
-  );
-
-  it.live(
-    "[EXT-32a] omitted optional groups take constructor defaults and accept explicit overrides",
-    () =>
-      Effect.gen(function* () {
-        const omitted = yield* sent(defaultsAt, {});
-        expect(names(omitted.value)).toEqual(["Wire Works"]);
-        expectWire(omitted.ledger, "/v1/customers?per_page=1");
-        const explicit = yield* sent(defaultsAt, {
-          query: { per_page: 3 },
-          headers: { Accept: "application/json" },
-        });
-        expect(names(explicit.value)).toEqual(
-          customers.map(({ name }) => name),
-        );
-        expectWire(explicit.ledger, "/v1/customers?per_page=3");
-      }),
-  );
-
-  it.live(
-    "[EXT-32a] omission still validates refinements and explicit null before dispatch",
-    () =>
-      Effect.gen(function* () {
-        const refined = yield* refused(
-          (origin) =>
-            at(origin).pipe(
-              Request.query(
-                OptionalQuery.check(
-                  Schema.makeFilter((value) => value.page !== undefined),
-                ),
-              ),
-            ),
-          {},
-        );
-        expect(refined.error).toBeInstanceOf(Schema.SchemaError);
-        expect(refined.ledger).toEqual([]);
-        const explicit = yield* refused(
-          (origin) => at(origin).pipe(Request.headers(OptionalHeaders)),
-          { headers: null },
-        );
-        expect(explicit.error).toBeInstanceOf(Schema.SchemaError);
-        expect(explicit.ledger).toEqual([]);
-      }),
-  );
-
+describe(`schema-backed group composition (${lane.name})`, () => {
   it.live(
     "[EXT-32b] query and header schemas refuse raw values in either declaration order",
     () =>
@@ -307,54 +225,6 @@ describe(`schema-backed group preparation (${lane.name})`, () => {
           expect(names(value)).toEqual(["Wire Works"]);
           expectWire(ledger, "/v1/customers?per_page=1");
         }
-      }),
-  );
-
-  it.live(
-    "[EXT-32b] a whole wire-form query leaves out a constructor-only default",
-    () =>
-      Effect.gen(function* () {
-        const WithPage = Schema.Struct({
-          ...ConstructorQuery.fields,
-          page: Schema.FiniteFromString,
-        });
-        const { value, ledger } = yield* sent(
-          (origin) => at(origin).pipe(Request.query(WithPage)),
-          { query: { page: "1" } },
-        );
-        expect(names(value)).toEqual(["Wire Works", "Cedar Trading"]);
-        expectWire(ledger, "/v1/customers?page=1");
-      }),
-  );
-
-  it.live(
-    "[EXT-32d] a transformed literal inside a tag union keeps its wider member's query field",
-    () =>
-      Effect.gen(function* () {
-        const Converted = Schema.Literal("wire").pipe(
-          Schema.decodeTo(
-            Schema.Literal("decoded"),
-            SchemaTransformation.transform({
-              decode: () => "decoded" as const,
-              encode: () => "wire" as const,
-            }),
-          ),
-        );
-        const Tagged = Schema.Union([
-          Schema.Struct({ kind: Schema.Literal("wire") }).pipe(
-            Schema.encodeKeys({ kind: "name" }),
-          ),
-          Schema.Struct({
-            kind: Schema.Union([Converted, Schema.Literal("other")]),
-            per_page: Schema.String,
-          }).pipe(Schema.encodeKeys({ kind: "name" })),
-        ]);
-        const { value, ledger } = yield* sent(
-          (origin) => at(origin).pipe(Request.query(Tagged)),
-          { query: { name: "wire", per_page: "1" } },
-        );
-        expect(names(value)).toEqual(["Wire Works"]);
-        expectWire(ledger, "/v1/customers?name=wire&per_page=1");
       }),
   );
 });
