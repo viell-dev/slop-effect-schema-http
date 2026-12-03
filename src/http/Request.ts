@@ -98,17 +98,16 @@ export type QueryFields = Readonly<
  * default can be left out. At run time a plain object works for a `Schema.Class` or a branded
  * field. TypeScript follows Effect's constructor types, which keep a field's brand: beside a field
  * whose two forms differ, a branded field takes a value built with the brand's `make`, or the whole
- * value is given in the wire form. The wire form is the schema's encoded side. The library passes the value through the schema once and
- * sends what the schema writes; it does not take the value apart. A value that fits the
- * application form is read as that. Anything else is decoded as the wire form. Either way the
- * schema then encodes it, so a wire-form value is validated and written in the schema's own
- * spelling. Mixing the two forms field by field is not supported.
+ * value is given in the wire form. The wire form is the schema's encoded side. The library passes
+ * the value through the schema once and sends what the schema writes; it does not take the value
+ * apart. A value that fits the application form is read as that. Anything else is decoded as the
+ * wire form. Either way the schema then encodes it, so a wire-form value is validated and written
+ * in the schema's own spelling. Mixing the two forms field by field is not supported.
  *
  * Input goes through the schema with the parse options in {@link ParseOptions}, which by default
  * make Effect refuse a key that a struct with declared fields does not state. Effect's own default
- * leaves such a key out. A value that fits neither
- * form is a `SchemaError` before dispatch that holds both reasons, the application form's first,
- * each at its own path.
+ * leaves such a key out. A value that fits neither form is a `SchemaError` before dispatch that
+ * holds both reasons, the application form's first, each at its own path.
  *
  * Under a schema whose two forms have the same type, such as `Schema.StringFromBase64`, a value
  * that is already in the wire form fits the application form too, so it is encoded again. Pass the
