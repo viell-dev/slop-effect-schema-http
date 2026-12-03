@@ -14,7 +14,7 @@ Use a method helper, then add fixed query parameters or headers with `pipe`:
 
 `Request.compile` evaluates the description and returns the native request plus its header lines. It
 is useful for inspecting a request without sending it. A request with no bound input takes
-`undefined`, and any other value is a compile error, so input written for an earlier version of the
+`Request.NoInput`, which only `undefined` satisfies, so input written for an earlier version of the
 request cannot be passed and silently left out.
 
 The method helpers are `get`, `post`, `put`, `patch`, `del`, `head`, and `options`.

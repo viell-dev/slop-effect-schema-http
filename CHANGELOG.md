@@ -54,19 +54,23 @@
   value. The group check now reads the declarations before preparation runs any computed value, so a
   request is refused on every call or on none, and a refused request runs none of its computed
   fields.
-- **Breaking:** type the input of a request with no bindings as `undefined`
+- **Breaking:** type the input of a request with no bindings as the new `Request.NoInput`, which
+  only `undefined` satisfies
   ([#445](https://github.com/viell-dev/slop-effect-schema-http/issues/445)). `Request.get` and the
-  other constructors return `Request<undefined>`, and `Request.Unbound` gives `undefined` once the
-  last binding is removed, where 0.21.0 gave `unknown`. So `execute({ query: … })`, or a stale
-  variable carrying a removed group, is a compile error instead of being silently left out, and
-  `execute(undefined)` still compiles. A binding replaces `undefined` with its property, as the new
-  `Request.Bound<I, P>` describes, and `Request.mapEffect` on such a request adds the input its
-  function reads. A parameter annotated with an input of `unknown` or `void`, such as
-  `Request.Request<unknown>` or `Operation.Operation<void, A, E, R>`, no longer accepts these
-  requests or their operations: annotate it with `undefined` or make it generic. `Request.mapInput`
-  on such a request has to return `undefined`. An `Operation.mapRequest` call over a generic
-  transform, held in a variable outside a `pipe`, is now a compile error on every operation, where
-  0.21.0 accepted it on one with no input; hold the transform instead.
+  other constructors return `Request<Request.NoInput>`, and `Request.Unbound` gives
+  `Request.NoInput` once the last binding is removed, where 0.21.0 gave `unknown`. So
+  `execute({ query: … })`, or a stale variable carrying a removed group, is a compile error instead
+  of being silently left out, and `execute(undefined)` still compiles. A binding replaces
+  `Request.NoInput` with its property, as the new `Request.Bound<I, P>` describes, and
+  `Request.mapEffect` on such a request adds the input its function reads. Any other input is joined
+  with a binding's, so after a `Request.mapInput` function that takes `undefined`, a binding leaves
+  the input `never`; bind before mapping. A parameter annotated with an input of `unknown` or
+  `void`, such as `Request.Request<unknown>` or `Operation.Operation<void, A, E, R>`, no longer
+  accepts these requests or their operations: annotate it with `Request.NoInput` or make it generic.
+  `Request.Request<undefined>` accepts them too, but a binding added to it leaves the input `never`.
+  `Request.mapInput` on such a request has to return `undefined`. An `Operation.mapRequest` call
+  over a generic transform, held in a variable outside a `pipe`, is now a compile error on every
+  operation, where 0.21.0 accepted it on one with no input; hold the transform instead.
 - Keep the group rules where 0.21.0 put them
   ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)). A raw edit or a second
   schema on a group a schema states still compiles and is refused when the request is prepared, and

@@ -68,7 +68,7 @@ describe("Operation.make", () => {
     );
     expectTypeOf<
       Operation.InputOf<typeof noBindings>
-    >().toEqualTypeOf<undefined>();
+    >().toEqualTypeOf<Request.NoInput>();
     void noBindings.execute(undefined);
     // @ts-expect-error: the schema is gone, so this query would not be sent
     void noBindings.execute({ query: { page: 1 } });

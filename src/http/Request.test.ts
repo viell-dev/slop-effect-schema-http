@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import { Cause, Effect, Exit, Option, Redacted, Schema } from "effect";
 import { HttpBody, HttpClientRequest, UrlParams } from "effect/http";
+import { compileOnly } from "../../test/operation.js";
 import { compile, urlOf } from "../../test/request.js";
 import { bodyText } from "../../test/support.js";
 import * as Body from "./Body.js";
@@ -225,9 +226,11 @@ describe("Request.InputOf", () => {
   });
 
   // https://github.com/viell-dev/slop-effect-schema-http/issues/445
-  it("is `undefined` until a binding adds a field, so stale input does not compile", () => {
+  it("is `NoInput` until a binding adds a field, so stale input does not compile", () => {
     const fixed = Request.get("/things");
-    expectTypeOf<Request.InputOf<typeof fixed>>().toEqualTypeOf<undefined>();
+    expectTypeOf<
+      Request.InputOf<typeof fixed>
+    >().toEqualTypeOf<Request.NoInput>();
     void Request.compile(fixed, undefined);
     // @ts-expect-error: a request with no bindings reads no input
     void Request.compile(fixed, { query: { sort: "a" } });
@@ -235,7 +238,9 @@ describe("Request.InputOf", () => {
       Request.unbind("query"),
       Request.unbind("headers"),
     );
-    expectTypeOf<Request.InputOf<typeof unbound>>().toEqualTypeOf<undefined>();
+    expectTypeOf<
+      Request.InputOf<typeof unbound>
+    >().toEqualTypeOf<Request.NoInput>();
     const stale = { query: { sort: "a" }, bogus: 1 };
     // @ts-expect-error: nor does one whose last binding was removed
     void Request.compile(unbound, stale);
@@ -329,6 +334,69 @@ describe("Request.mapInput", () => {
       expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(true);
     }),
   );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/445
+  it.effect("is handed the whole input when a binding comes after it", () =>
+    Effect.gen(function* () {
+      const defaulted = Request.post("https://api.test/notes").pipe(
+        Request.body(Body.text),
+        Request.mapInput((input: { readonly text?: string }) => ({
+          body: input.text ?? "default",
+        })),
+        Request.query(Schema.Struct({ page: Schema.String })),
+      );
+      const plain = yield* compile(defaulted, { query: { page: "1" } });
+      expect(plain.request.url).toBe("https://api.test/notes?page=1");
+      expect(bodyText(plain.request)).toBe("default");
+      const given = yield* compile(defaulted, {
+        text: "hi",
+        query: { page: "2" },
+      });
+      expect(given.request.url).toBe("https://api.test/notes?page=2");
+      expect(bodyText(given.request)).toBe("hi");
+    }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/445
+  it("leaves no input to bind after a function that takes `undefined`", () => {
+    const defaulted = Request.post("https://api.test/notes").pipe(
+      Request.body(Body.text),
+      Request.mapInput((input: undefined) => ({ body: input ?? "default" })),
+    );
+    expectTypeOf<
+      Request.InputOf<typeof defaulted>
+    >().toEqualTypeOf<undefined>();
+    const paged = defaulted.pipe(
+      Request.query(Schema.Struct({ page: Schema.String })),
+    );
+    expectTypeOf<Request.InputOf<typeof paged>>().toEqualTypeOf<never>();
+    compileOnly(() => {
+      // @ts-expect-error: the mapping reads `undefined`, and no value is both that and a query
+      void Request.compile(paged, { query: { page: "1" } });
+    });
+  });
+});
+
+describe("Request.NoInput", () => {
+  const Paging = Schema.Struct({ page: Schema.String });
+  const paged = (request: Request.Request<Request.NoInput>) =>
+    request.pipe(Request.query(Paging));
+  // A parameter typed `Request<undefined>` may hold a request that reads that `undefined`.
+  const unsure = (request: Request.Request<undefined>) =>
+    request.pipe(Request.query(Paging));
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/445
+  it.effect("lets a function that names it add a binding", () =>
+    Effect.gen(function* () {
+      const things = paged(Request.get("https://api.test/things"));
+      expect(yield* urlOf(things, { query: { page: "1" } })).toBe(
+        "https://api.test/things?page=1",
+      );
+      expectTypeOf<
+        Request.InputOf<ReturnType<typeof unsure>>
+      >().toEqualTypeOf<never>();
+    }),
+  );
 });
 
 describe("Request.mapEffect", () => {
@@ -389,6 +457,34 @@ describe("Request.mapEffect", () => {
           "POST:payload:text/plain",
         ]);
       }),
+  );
+
+  // https://github.com/viell-dev/slop-effect-schema-http/issues/445
+  it.effect("adds its input to a request with no input, and only to one", () =>
+    Effect.gen(function* () {
+      const withToken = Request.mapEffect(
+        (request, input: { readonly token: string }) =>
+          Effect.succeed(
+            HttpClientRequest.setHeader(request, "x-token", input.token),
+          ),
+      );
+      const signed = Request.get("https://api.test/items").pipe(withToken);
+      expectTypeOf<Request.InputOf<typeof signed>>().toEqualTypeOf<{
+        readonly token: string;
+      }>();
+      const compiled = yield* compile(signed, { token: "t" });
+      expect(compiled.request.headers["x-token"]).toBe("t");
+      const optional = Request.post("https://api.test/notes").pipe(
+        Request.body(Body.text),
+        Request.mapInput((text: string | undefined) => ({
+          body: text ?? "default",
+        })),
+      );
+      compileOnly(() => {
+        // @ts-expect-error: the request reads its optional text, so it cannot be handed an object
+        optional.pipe(withToken);
+      });
+    }),
   );
 
   it.effect("propagates its typed failure", () =>
@@ -524,7 +620,7 @@ describe("reusable request transforms", () => {
       Request.Request<{ readonly body: string }, HttpBody.HttpBodyError>
     >();
     expectTypeOf(Request.get("/").pipe(tunnel)).toEqualTypeOf<
-      Request.Request<undefined>
+      Request.Request<Request.NoInput>
     >();
     const bound = Request.get("/").pipe(
       Request.headers(Schema.Struct({ a: Schema.String })),

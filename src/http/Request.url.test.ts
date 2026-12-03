@@ -379,17 +379,17 @@ describe("a base URL from an Effect", () => {
   it("adds its failures and services to the request's type", () => {
     const start = Request.get("/");
     expectTypeOf(start.pipe(Request.baseUrl("https://x.test"))).toEqualTypeOf<
-      Request.Request<undefined>
+      Request.Request<Request.NoInput>
     >();
     expectTypeOf(start.pipe(Request.baseUrl(ApiBase))).toEqualTypeOf<
-      Request.Request<undefined, never, ApiBase>
+      Request.Request<Request.NoInput, never, ApiBase>
     >();
     expectTypeOf(
       start.pipe(Request.baseUrl(Effect.fail(new BaseUnavailable()))),
-    ).toEqualTypeOf<Request.Request<undefined, BaseUnavailable>>();
+    ).toEqualTypeOf<Request.Request<Request.NoInput, BaseUnavailable>>();
     expectTypeOf(
       start.pipe(Request.baseUrl(Config.String("API_BASE"))),
-    ).toEqualTypeOf<Request.Request<undefined, Config.ConfigError>>();
+    ).toEqualTypeOf<Request.Request<Request.NoInput, Config.ConfigError>>();
     expectTypeOf(
       Request.get("/").pipe(
         Request.query(Schema.Struct({ page: Schema.String })),
@@ -410,7 +410,7 @@ describe("a base URL from an Effect", () => {
         Request.baseUrl(ApiBase),
         Request.baseUrl("https://x.test"),
       ),
-    ).toEqualTypeOf<Request.Request<undefined, never, ApiBase>>();
+    ).toEqualTypeOf<Request.Request<Request.NoInput, never, ApiBase>>();
   });
 
   it("is a compile error to leave out the service", () => {
@@ -433,7 +433,7 @@ describe("a base URL from an Effect", () => {
       Request.baseUrl(ApiBase),
     );
     expectTypeOf(Request.get("/").pipe(shared)).toEqualTypeOf<
-      Request.Request<undefined, never, ApiBase>
+      Request.Request<Request.NoInput, never, ApiBase>
     >();
   });
 
@@ -627,11 +627,11 @@ describe("Request.mapBaseUrl", () => {
 
   it("keeps the request's type", () => {
     expectTypeOf(Request.get("/").pipe(api, admin)).toEqualTypeOf<
-      Request.Request<undefined>
+      Request.Request<Request.NoInput>
     >();
     expectTypeOf(
       Request.get("/").pipe(Request.baseUrl(ApiBase), admin),
-    ).toEqualTypeOf<Request.Request<undefined, never, ApiBase>>();
+    ).toEqualTypeOf<Request.Request<Request.NoInput, never, ApiBase>>();
     // @ts-expect-error: a base URL is text
     void Request.mapBaseUrl((url) => url.length);
   });
