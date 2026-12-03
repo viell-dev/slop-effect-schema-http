@@ -200,7 +200,7 @@ describe(`transport and credentials (${lane.name})`, () => {
               "cookie-missing",
             );
             expect(headerValues(post!.lines, "cookie")).toEqual([]);
-            expect(Object.keys(cookies.cookies)).toEqual([
+            expect(cookies.cookies.map((cookie) => cookie.name)).toEqual([
               "IDPSESSION",
               "IDPLB",
             ]);

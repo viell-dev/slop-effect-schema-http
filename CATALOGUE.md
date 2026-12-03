@@ -2651,8 +2651,8 @@ does to a booking shows in `GET /v1/bookings`.
   hops through `HttpClient.withScope(HttpClient.followRedirects(client))`; direct refusal and attempt
   timeout remain controls. On Effect 4.1.2 the redirected signal stayed false and the connection
   remained open. [#142](https://github.com/viell-dev/slop-effect-schema-http/issues/142) retains that
-  baseline and the upstream fix. This suite's assertions apply to its pinned 4.1.4 peer, not the
-  library's older supported peers. Status: tested.
+  baseline and the upstream fix. This suite's assertions apply to the Effect version it pins, not
+  the library's older supported peers. Status: tested.
   - `[EXT-25h] with no redirect a refused answer's request is aborted by the time its outcome is classified`
   - `[EXT-25h] a redirected answer refused unread is aborted before its outcome is classified`
   - `[EXT-25h] filterStatusOk releases a rejected redirected answer before its outcome is classified`

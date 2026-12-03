@@ -7,7 +7,7 @@
  */
 import { Effect, Option, type Ref, Schema } from "effect";
 import {
-  type Cookies,
+  Cookies,
   HttpClient,
   type HttpClientError,
   HttpClientRequest,
@@ -154,7 +154,7 @@ const csrfSession = Body.decoder(
       const { csrfToken } = yield* bootstrapBody.decode(response);
       const cookie = Option.getOrUndefined(
         Option.map(
-          Option.fromUndefinedOr(response.cookies.cookies["XSRF-TOKEN"]),
+          Cookies.get(response.cookies, "XSRF-TOKEN"),
           (found) => found.valueEncoded,
         ),
       );
