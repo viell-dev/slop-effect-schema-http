@@ -28,11 +28,11 @@
     "format": "prettier --write . && cargo fmt --manifest-path host/Cargo.toml"
   },
   "devDependencies": {
-    "@effect/platform-node": "4.1.7",
-    "@effect/vitest": "4.1.7",
+    "@effect/platform-node": "4.2.0",
+    "@effect/vitest": "4.2.0",
     "@types/node": "^26.6.11",
     "@vitest/browser-playwright": "5.1.2",
-    "effect": "4.1.7",
+    "effect": "4.2.0",
     "npm-run-all2": "^9.0.4",
     "oxlint": "^1.92.0",
     "playwright": "1.65.1",
