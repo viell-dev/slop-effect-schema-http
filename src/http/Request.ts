@@ -191,7 +191,7 @@ export type InputOf<R> =
 
 declare const noInput: unique symbol;
 
-/** A marker that no value carries, so that {@link NoInput} is more than `undefined` to the compiler. */
+/** A marker no value carries, so that the compiler tells {@link NoInput} from `undefined`. */
 interface NoInputMarker {
   readonly [noInput]: typeof noInput;
 }
@@ -332,10 +332,10 @@ const readSegment = (segment: string): Fields.Field<string | null> => {
  * Describe a request with a method and URL, without sending it.
  *
  * @remarks
- * Its input is {@link NoInput} until a binding adds to it: only `undefined` satisfies it, so another
- * value, such as an object left over from an earlier definition, is a compile error. A relative path can be combined with
- * {@link baseUrl}, and {@link path} adds to it, so `""` starts a path written whole in a template.
- * Custom method strings pass through unchanged.
+ * Its input is {@link NoInput} until a binding adds to it. Only `undefined` satisfies it, so any
+ * other value, such as an object left over from an earlier definition, is a compile error. A
+ * relative path can be combined with {@link baseUrl}, and {@link path} adds to it, so `""` starts a
+ * path written whole in a template. Custom method strings pass through unchanged.
  *
  * A constructor query is passed to the client as written until something edits that entry, so
  * `?a=1;b=2`, `?q=a+b` and `?a=%41` keep their spelling, as do empty `&` segments and a lone `?`.
@@ -912,7 +912,8 @@ const groupFields = (group: "header" | "query", output: unknown) => {
  * cannot sit beside it: a request with both fails with {@link InvalidRequest} before anything is
  * read. One schema states the group, so a second header schema fails the same way until
  * {@link unbind} removes the first. The request's type does not record the schema, so each of these
- * compiles and is refused when it is prepared, on every call. To share headers across requests, compose the schemas with Effect, as in
+ * compiles and is refused when it is prepared, on every call. To share headers across requests,
+ * compose the schemas with Effect, as in
  * `Schema.Struct({ ...ApiHeaders.fields, ...ThingHeaders.fields })`, and bind the result.
  *
  * When {@link Input} accepts `{}`, the `headers` key is optional, as with an all-optional struct. A
@@ -970,9 +971,9 @@ export const headers = <
  * including one written in the constructor, cannot sit beside it: a request with both fails with
  * {@link InvalidRequest} before anything is read. One schema states the group, so a second query
  * schema fails the same way. The request's type does not record the schema, so each of these
- * compiles and is refused when it is prepared, on every call. Compose the fields into one schema, or adjust a definition where it is
- * used with {@link unbind} and a new binding. {@link unbind} also turns the group back into raw
- * values.
+ * compiles and is refused when it is prepared, on every call. Compose the fields into one schema,
+ * or adjust a definition where it is used with {@link unbind} and a new binding. {@link unbind}
+ * also turns the group back into raw values.
  *
  * When {@link Input} accepts `{}`, the `query` key is optional, as with an all-optional struct. A
  * group the input leaves out is read as `{}` and still goes through the schema, including its
