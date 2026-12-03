@@ -152,7 +152,7 @@ same direct Effect calls on acceptance, refusal and the encoded value, using the
 codec. For proxies, accessors with side effects, inherited input values or objects of the wrong
 kind, the guarantee is limited to avoiding a crash, hang or leak.
 [Limits](./limits.md#effect-behaviour-the-library-does-not-correct) records surprising Effect
-behavior. Suspected Effect defects belong upstream.
+behavior, and suspected Effect defects are reported upstream. The library does not work around them.
 
 The library's own checks sit outside the schema: the shape of a group, below, and the writers that
 turn an encoded value into a path segment, query entries, header lines or a body. A writer refuses
