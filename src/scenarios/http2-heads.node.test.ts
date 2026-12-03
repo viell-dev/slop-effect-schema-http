@@ -341,7 +341,7 @@ describe("hostile HTTP/2 request heads", () => {
             atHost,
           );
         const sendHost = (
-          request: Request.Request<void, never>,
+          request: Request.Request<Request.NoInput, never>,
           fields?: Rewrite,
         ) =>
           sendH2(
