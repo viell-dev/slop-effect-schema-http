@@ -374,7 +374,7 @@ every `{@link}`, and type-checks every `@example` and standalone Markdown TypeSc
 Markdown fence the compiler does not see fails unless `scripts/check-doc-examples.mjs` lists it with
 a reason. It then executes all three introductory guides, the active migration examples, the schema
 input reference, all eight module examples and every recipe through the built package's public entry
-points. Snippets of release articles before 0.21 live in `examples/archive/` and show that release's
+points. Snippets of release articles before 0.22 live in `examples/archive/` and show that release's
 behaviour; they are neither type-checked nor run. The pages import their code regions directly.
 Examples use synthetic clients and make no external requests; runtime assertions verify the shown
 results. When changing onboarding, also copy its displayed snippets into a fresh consumer of the

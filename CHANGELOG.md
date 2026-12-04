@@ -1,6 +1,9 @@
 # Change history
 
-## Unreleased
+## 0.22.0 — 2026-12-04
+
+[What's in 0.22](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.22) gives each
+breaking change with a checked migration.
 
 - **Documentation:** bound schema-input parity with direct Effect calls to ordinary application- or
   wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
@@ -43,10 +46,10 @@
   ([#440](https://github.com/viell-dev/slop-effect-schema-http/issues/440)). Limits opens with
   recovery links and the five input behaviours a user is likely to meet, including `Schema.optional`
   writing JSON `null` for `undefined`, and folds the other cases into a collapsed list. Versions
-  gives one route to 0.21 from any earlier 0.x, with the earlier changes that still apply. The
-  release history folds the 0.6 to 0.20 schema-input series into one dated section, the 0.21 update
-  checklist is ordered by how likely each item is, and links in older articles to rules 0.21
-  withdrew point at that release's own documentation.
+  gives one route to the current release from any earlier 0.x, with the earlier changes that still
+  apply. The release history folds the 0.6 to 0.20 schema-input series into one dated section, the
+  0.21 update checklist is ordered by how likely each item is, and links in older articles to rules
+  0.21 withdrew point at that release's own documentation.
 - **Breaking:** count a computed raw value beside a query or header schema whatever its function
   returns ([#432](https://github.com/viell-dev/slop-effect-schema-http/issues/432)).
   `Request.setQuery("term", () => undefined)` beside a query schema fails with
