@@ -81,7 +81,7 @@ const scoped = (origin: string) =>
 
 /** The transport error a request fails with, or the test's failure if it dies or hangs. */
 const transportFailure = <E, R>(
-  operation: Operation.Operation<void, unknown, E, R>,
+  operation: Operation.Operation<Request.NoInput, unknown, E, R>,
 ) =>
   operation.execute(undefined).pipe(
     Effect.provide(linesLayer),

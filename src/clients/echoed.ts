@@ -339,9 +339,9 @@ export const spelling = {
 /** `written` in the constructor of a GET on `echo`, with an optional edit after it. */
 const writtenAs = (
   written: string,
-  edit: (request: Request.Request<unknown>) => Request.Request<unknown> = (
-    request,
-  ) => request,
+  edit: (
+    request: Request.Request<Request.NoInput>,
+  ) => Request.Request<Request.NoInput> = (request) => request,
 ): Declared =>
   declared((origin) => edit(Request.get(`${origin}${written}`)), undefined);
 
