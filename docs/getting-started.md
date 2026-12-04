@@ -25,6 +25,40 @@ yarn add viell-effect-schema-http
 
 :::
 
+In a new project, or one whose `package.json` does not list `effect`, install the peer as well, so
+your project records it. npm installs a missing peer without adding it to `package.json`, and Yarn
+does not install peers:
+
+::: code-group
+
+```sh [npm]
+npm install viell-effect-schema-http effect@4
+```
+
+```sh [pnpm]
+pnpm add viell-effect-schema-http effect@4
+```
+
+```sh [Yarn]
+yarn add viell-effect-schema-http effect@4
+```
+
+:::
+
+To type-check with TypeScript, enable `strict` and an ESM-compatible module setup. Keep your normal
+toolchain; in a new Node.js project, this `tsconfig.json` is enough:
+
+```json
+{
+  "compilerOptions": {
+    "strict": true,
+    "module": "nodenext",
+    "target": "es2022",
+    "noEmit": true
+  }
+}
+```
+
 [Compatibility](./limits.md#compatibility-and-scope) covers application environments and tested
 versions.
 
@@ -109,8 +143,8 @@ DecodeError: The body of the status 201 response could not be read; see cause
 
 The cause names the missing field and where it is. Restore the field to recover.
 
-Node's direct TypeScript execution strips types without checking them. For application type
-checking, enable TypeScript `strict` and an ESM-compatible module setup; keep your normal toolchain.
+Node's direct TypeScript execution strips types without checking them. To check them, install
+`typescript` as a development dependency and run `npx tsc` with the [configuration above](#install).
 
 ## Run it with a generator
 
