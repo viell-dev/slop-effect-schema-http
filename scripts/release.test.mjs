@@ -711,6 +711,16 @@ test("a release correction permits embedded examples but refuses software and pu
     assert.doesNotThrow(() =>
       verifyDocumentationCorrection("0.21.0", archivedCorrection, git),
     );
+    git(["tag", "0.22.0"]);
+    git(["mv", "examples/migration-0-21.ts", "examples/archive/"]);
+    writeFileSync(
+      join(root, "examples/migration-0-22.ts"),
+      "// Corrected embedded migration\n",
+    );
+    const nextArchivedCorrection = commit();
+    assert.doesNotThrow(() =>
+      verifyDocumentationCorrection("0.22.0", nextArchivedCorrection, git),
+    );
     writeFileSync(
       join(root, "examples/release-check.mjs"),
       "// Changed release asset\n",
@@ -726,8 +736,8 @@ test("a release correction permits embedded examples but refuses software and pu
       ".github/workflows/pages.yml",
       "examples/guides.mjs",
       "examples/not-embedded.ts",
-      "examples/migration-0-22.ts",
-      "examples/archive/migration-0-21.ts",
+      "examples/migration-0-23.ts",
+      "examples/archive/migration-0-22.ts",
       "docs/../package.json",
     ]) {
       assert.throws(

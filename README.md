@@ -74,15 +74,15 @@ In an existing Node.js 24 or 26 ESM project with Effect `^4.0.7`, add the librar
 npm install viell-effect-schema-http
 ```
 
-`0.21.0` is the current release. The same package is available as a checksummed [GitHub release
-tarball](https://github.com/viell-dev/slop-effect-schema-http/releases/tag/0.21.0). This is a
+`0.22.0` is the current release. The same package is available as a checksummed [GitHub release
+tarball](https://github.com/viell-dev/slop-effect-schema-http/releases/tag/0.22.0). This is a
 breaking release. Read [What's in
-0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21) before updating from
-`0.20`: a schema-backed path value, query or header group, or body is one whole value, in the
-schema's application form or its wire form. The library passes it through the schema once and sends
-what the schema writes. `Request.ParseOptions` sets Effect's parse options, which by default refuse
-a key that a struct with declared fields does not state. A query or header group takes one schema or
-raw values, and the kept-or-refused checks that 0.6 to 0.20 added are withdrawn.
+0.22](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.22) before updating from
+`0.21`: `Body.json`, `Body.urlEncoded` and `Body.formData` write what Effect's own writers write, a
+computed raw value beside a group schema is refused as soon as it is defined, and a request with no
+bindings takes `Request.NoInput`, so an object passed as its input is a compile error.
+[Versions](https://viell-dev.github.io/slop-effect-schema-http/versions#update-to-0-22-from-an-earlier-0-x)
+gives the route from earlier releases.
 
 TypeScript declarations and editor documentation are included. The supported environments are Node
 24 or 26 on Windows/Linux and browser Fetch in Chromium. See [compatibility and
@@ -101,11 +101,12 @@ versions and provider boundaries.
   Operation, Policy, Interaction, UrlEncoding and Transport, from basic use to advanced behavior.
 - [Limits and recovery](https://viell-dev.github.io/slop-effect-schema-http/limits): compatibility,
   where the library's promise stops, failure stages and bug reporting.
-- [What's in 0.21](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.21): one
-  strict pass through the schema, parse options, one schema per group, Effect's own body writers,
-  migration and limits.
+- [What's in 0.22](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.22): Effect's
+  own JSON and form writers, computed values beside a group schema, `Request.NoInput`, schema errors
+  labelled by form, and migration.
 - [Release history](https://viell-dev.github.io/slop-effect-schema-http/release-notes/): earlier
-  articles, including the schema-input rules of 0.6 to 0.20, which 0.21 withdrew.
+  articles, including 0.21's one strict pass through the schema, which withdrew the schema-input
+  rules of 0.6 to 0.20.
 - [Versions](https://viell-dev.github.io/slop-effect-schema-http/versions): updates and
   compatibility policy. [CHANGELOG.md](./CHANGELOG.md) records the detailed history.
 

@@ -10,8 +10,8 @@ const examples = new Set([
   "examples/quickstart.ts",
   "examples/usage.ts",
   "examples/schema-input.ts",
-  "examples/migration-0-21.ts",
-  // Snippets of the articles before 0.21, which show that release's behaviour. Their earlier
+  "examples/migration-0-22.ts",
+  // Snippets of the articles before 0.22, which show that release's behaviour. Their earlier
   // paths stay allowed so a correction rooted at an older tag can still move or fix them.
   ...["opaque-neighbor", "union-annotations"].flatMap((name) => [
     `examples/${name}.ts`,
@@ -19,7 +19,7 @@ const examples = new Set([
   ]),
   // The 0.2 article's recipe, as it stood at 0.2.0.
   "examples/archive/adjust-a-definition-0-2.ts",
-  ...Array.from({ length: 19 }, (_, index) => [
+  ...Array.from({ length: 20 }, (_, index) => [
     `examples/migration-0-${index + 2}.ts`,
     `examples/archive/migration-0-${index + 2}.ts`,
   ]).flat(),

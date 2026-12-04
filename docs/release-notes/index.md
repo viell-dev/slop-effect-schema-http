@@ -1,17 +1,23 @@
 # Release history
 
-The current release is [0.21.0](./0.21.md). [Versions](../versions.md) covers installation and
+The current release is [0.22.0](./0.22.md). [Versions](../versions.md) covers installation and
 updates. Use [Schema-backed input](../schema-input.md) and [Schema-backed
 groups](../schema-groups.md) for today's rules and active limits; the articles below explain changes
 between releases.
+
+## 0.21 and later
+
+- [0.22](./0.22.md): Effect's own JSON and form writers, computed values refused beside a group
+  schema, `Request.NoInput` for a request with no bindings, and schema errors labelled by form.
+- [0.21](./0.21.md): one strict pass through the schema, which withdrew the series below.
 
 ## Schema-input hardening, 0.6 to 0.20 {#schema-input-hardening}
 
 From 0.6.0 on 2026-11-08 to 0.20.1 on 2026-11-28, each release extended rules that kept or refused
 every field a caller gave to a schema. [0.21.0](./0.21.md), released on 2026-12-02, withdrew that
 series and reads schema-backed input in one strict pass through the schema. The articles for those
-releases describe what they did then. [Versions](../versions.md#update-to-0-21-from-an-earlier-0-x)
-gives one route to 0.21 from any of them, with the few earlier changes that still apply.
+releases describe what they did then. [Versions](../versions.md#update-to-0-22-from-an-earlier-0-x)
+gives one route to 0.22 from any of them, with the few earlier changes that still apply.
 
 ::: details How the series fit together
 
