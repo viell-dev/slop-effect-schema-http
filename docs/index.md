@@ -10,9 +10,10 @@ Describe a GET request and the JSON you expect back:
 
 <<< ../examples/overview.ts#contract
 
-`getUser.execute(undefined)` returns an Effect. This fixed URL needs no input. Provide an HTTP
-client and run it to get a validated `{ id: number, name: string }`. Constructing the operation
-sends nothing.
+`getUser.execute(undefined)` returns an Effect. This fixed URL needs no input, so the operation
+takes `undefined`; the compiler reports any other argument as a missing `[noInput]` property of
+`NoInputMarker`. Provide an HTTP client and run it to get a validated
+`{ id: number, name: string }`. Constructing the operation sends nothing.
 
 ## Define once, adjust where it is used
 
