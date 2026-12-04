@@ -302,7 +302,8 @@ describe("request head limits over HTTP/2 and HTTP/3", () => {
             // is prepared to accept", and the server's `head_bytes` is the size of a head. h2
             // 0.4.21 takes a list of exactly that size for one over it (`headers_size >=
             // max_header_list_size`), so a head of the announced size gets the 431 on every
-            // listener, where HTTP/3 serves one of `head_bytes` (below). Pinned as observed:
+            // listener, where HTTP/3 serves one of `head_bytes` (below). The Warded Server's
+            // `docs/limits.md` documents the difference.
             // https://github.com/viell-dev/slop-warded-server/issues/43.
             expectTooLarge(yield* at(limit), limit);
             expectTooLarge(yield* at(limit + 1), limit + 1);
@@ -311,7 +312,7 @@ describe("request head limits over HTTP/2 and HTTP/3", () => {
     );
 
     it.live(
-      `HTTP/2 on ${listener}: far past the limit, h2 ends the connection`,
+      `HTTP/2 on ${listener}: boundaries between 431 and connection errors`,
       () =>
         Effect.gen(function* () {
           const routes = yield* serve(table);
@@ -323,8 +324,8 @@ describe("request head limits over HTTP/2 and HTTP/3", () => {
 
           // A list of more than four times the limit, `MAX_HEADER_LIST_ABUSE_MULTIPLIER` in h2,
           // ends the connection, however small the block: these are thousands of empty fields in
-          // one frame. The server's `docs/limits.md` names only the 431, as
-          // https://github.com/viell-dev/slop-warded-server/issues/43 also reports.
+          // one frame. The Warded Server documents this boundary in `docs/limits.md`.
+          // https://github.com/viell-dev/slop-warded-server/issues/43
           for (const size of [4 * limit, 4 * limit + 1]) {
             const sent = yield* sendOver(
               "h2",
@@ -335,7 +336,10 @@ describe("request head limits over HTTP/2 and HTTP/3", () => {
             );
             expect((sent.exchange as H2Exchange).frames).toBe(1);
             if (size === 4 * limit) expectTooLarge(sent, size);
-            else expectRefused(sent, goAway("header_list_way_too_large"));
+            else {
+              expect(sectionSize(sent.exchange.fields)).toBe(size);
+              expectRefused(sent, goAway("header_list_way_too_large"));
+            }
           }
 
           // So does a block in more frames than h2 takes for the list size it announced: HEADERS,
@@ -450,7 +454,7 @@ describe("request head limits over HTTP/2 and HTTP/3", () => {
             );
           expectServed(yield* at(limit - 1), limit - 1);
           // The head of exactly `head_bytes`: refused over HTTP/2 and served over HTTP/3, as at
-          // the default. Pinned as observed:
+          // the default, as documented in the Warded Server's `docs/limits.md`.
           // https://github.com/viell-dev/slop-warded-server/issues/43.
           const exact = yield* at(limit);
           if (protocol === "h2") expectTooLarge(exact, limit);

@@ -95,6 +95,8 @@ enum Received {
     Interim { statuses: Vec<u16> },
     /// The connection ended without a response, a reset or a GOAWAY.
     Closed,
+    /// Writing or flushing the request failed, and the peer sent no protocol outcome.
+    WriteFailed { error: String },
 }
 
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -172,10 +174,16 @@ where
     let written = async {
         connection.write_all(&bytes).await?;
         connection.flush().await
-    };
-    let _ = written.await;
+    }
+    .await;
     let mut settings = None;
     let received = read(&mut connection, sending.head_only, &mut settings).await?;
+    let received = match (received, written) {
+        (Received::Closed, Err(error)) => Received::WriteFailed {
+            error: error.to_string(),
+        },
+        (received, _) => received,
+    };
     Ok(Outcome {
         received,
         settings,
@@ -489,6 +497,29 @@ fn reason(code: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_request_write_is_distinct_from_a_peer_close_after_writing() {
+        let sending = Sending {
+            port: 0,
+            fields: vec![(":method".into(), "GET".into())],
+            body: None,
+            head_only: false,
+            cleartext: true,
+        };
+        let (client, peer) = tokio::io::duplex(128);
+        drop(peer);
+        let failed = over(client, &sending).await.unwrap();
+        assert!(matches!(failed.received, Received::WriteFailed { .. }));
+
+        let (client, mut peer) = tokio::io::duplex(128);
+        let mut bytes = vec![0; request(&sending).unwrap().bytes.len()];
+        let (closed, ()) = tokio::join!(over(client, &sending), async {
+            peer.read_exact(&mut bytes).await.unwrap();
+            drop(peer);
+        });
+        assert!(matches!(closed.unwrap().received, Received::Closed));
+    }
 
     #[test]
     fn lengths_use_the_seven_bit_prefix() {

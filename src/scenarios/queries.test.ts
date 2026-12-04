@@ -1,5 +1,5 @@
 /**
- * Query parameters: the library's query writers against Warded's `param_pair` and `param_present`.
+ * Query parameters: the library's query writers against Warded's `param_any_eq` and `param_present`.
  *
  * Warded splits the raw query on `&`, and each piece at its first `=`, and compares keys and values
  * as written. The library writes declared entries with `encodeURIComponent`, keeps constructor text
@@ -15,7 +15,7 @@ import {
   and,
   exactPath,
   get,
-  paramPair,
+  paramAnyEq,
   paramPresent,
   route,
 } from "../harness/routes.js";
@@ -25,21 +25,21 @@ const search = (when: Condition) => and(get(), exactPath("/search"), when);
 
 const table = {
   routes: [
-    route("csv", search(paramPair("format", "csv"))),
-    route("empty-flag", search(paramPair("flag", ""))),
+    route("csv", search(paramAnyEq("format", "csv"))),
+    route("empty-flag", search(paramAnyEq("flag", ""))),
     route("preview", search(paramPresent("preview"))),
-    route("encoded-space", search(paramPair("q", "a%20b"))),
-    route("plus", search(paramPair("q", "a+b"))),
-    route("date", search(paramPair("since", "2026-11-01T00%3A00%3A00.000Z"))),
-    route("encoded-brackets", search(paramPair("filter%5Bname%5D", "ada"))),
-    route("brackets", search(paramPair("filter[name]", "ada"))),
-    route("semicolon", search(paramPair("a", "1;b=2"))),
+    route("encoded-space", search(paramAnyEq("q", "a%20b"))),
+    route("plus", search(paramAnyEq("q", "a+b"))),
+    route("date", search(paramAnyEq("since", "2026-11-01T00%3A00%3A00.000Z"))),
+    route("encoded-brackets", search(paramAnyEq("filter%5Bname%5D", "ada"))),
+    route("brackets", search(paramAnyEq("filter[name]", "ada"))),
+    route("semicolon", search(paramAnyEq("a", "1;b=2"))),
     route("wsdl", search(paramPresent("wsdl"))),
-    route("apostrophe", search(paramPair("name", "O'Brien"))),
-    route("encoded-apostrophe", search(paramPair("name", "O%27Brien"))),
-    route("tag-b", search(paramPair("tag", "b"))),
-    route("unicode", search(paramPair("word", "%C3%A9t%C3%A9"))),
-    route("equals-key", search(paramPair("a%3Db", "c"))),
+    route("apostrophe", search(paramAnyEq("name", "O'Brien"))),
+    route("encoded-apostrophe", search(paramAnyEq("name", "O%27Brien"))),
+    route("tag-b", search(paramAnyEq("tag", "b"))),
+    route("unicode", search(paramAnyEq("word", "%C3%A9t%C3%A9"))),
+    route("equals-key", search(paramAnyEq("a%3Db", "c"))),
     route("search", and(get(), exactPath("/search"))),
   ],
 };
@@ -100,7 +100,7 @@ describe("query parameters", () => {
       `${title}: bare keys, empty values and repetition stay distinct`,
       () =>
         Effect.gen(function* () {
-          // `null` is a bare key, which param_present accepts and param_pair(key, "") does not.
+          // `null` is a bare key, which param_present accepts and param_any_eq(key, "") does not.
           expect(
             yield* run(searching.pipe(Request.setQuery("preview", null))),
           ).toMatchObject({ outcome: { route: "preview" }, query: "preview" });

@@ -122,7 +122,7 @@ pub enum Condition {
     HeaderPresent {
         name: String,
     },
-    ParamPair {
+    ParamAnyEq {
         key: String,
         value: String,
     },
@@ -200,7 +200,7 @@ impl Condition {
             Self::HeaderPresent { name } => {
                 Box::new(matchers::header_present(name).map_err(definition)?)
             }
-            Self::ParamPair { key, value } => Box::new(matchers::param_pair(key, value)),
+            Self::ParamAnyEq { key, value } => Box::new(matchers::param_any_eq(key, value)),
             Self::ParamPresent { key } => Box::new(matchers::param_present(key)),
             Self::AcceptsMediaType { offer } => {
                 Box::new(negotiation::accepts_media_type(offer).map_err(definition)?)

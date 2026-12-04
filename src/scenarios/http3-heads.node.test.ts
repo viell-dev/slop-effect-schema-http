@@ -485,11 +485,11 @@ describe("hostile HTTP/3 request heads", () => {
       const empty = yield* sendH3(routes, cookies(""), undefined);
       expect(values(only(empty).seen.headers, "cookie")).toEqual([""]);
 
-      // An empty crumb passes that check, and joining it leaves `; ` at the end, as over HTTP/2.
-      // Pinned as observed: https://github.com/viell-dev/slop-warded-server/issues/40.
+      // The Warded Server leaves empty crumbs out when it joins split fields.
+      // https://github.com/viell-dev/slop-warded-server/issues/40
       const crumb = yield* sendH3(routes, cookies("a=1", ""), undefined);
       expect(values(crumb.h3.fields, "cookie")).toEqual(["a=1", ""]);
-      expect(values(only(crumb).seen.headers, "cookie")).toEqual(["a=1; "]);
+      expect(values(only(crumb).seen.headers, "cookie")).toEqual(["a=1"]);
       expect(only(crumb).dispatched?.route).toBe("other");
     }).pipe(Effect.scoped),
   );
@@ -595,32 +595,27 @@ describe("hostile HTTP/3 request heads", () => {
         expectRouted(sent, { path, route: expected });
       }
 
-      // A `:path` of only a query has no absolute path (RFC 9114 section 4.3.1), and HTTP/1.1
-      // refuses `GET ?q=1`. As over HTTP/2, the routes see `/`. Pinned as observed:
-      // https://github.com/viell-dev/slop-warded-server/issues/39.
-      const query = yield* sendH3(routes, Request.get("/"), undefined, {
-        fields: replace(":path", "?q=1"),
-      });
-      expect(query.h3.fields[3]).toEqual([":path", "?q=1"]);
-      expect(only(query).seen).toMatchObject({
-        uri: `https://${authority}/?q=1`,
-        path: "/",
-        query: "q=1",
-      });
-      expectRouted(query, { path: "/", route: "root" });
-      // So does a `:path` of only `?`, or only a fragment, which over HTTP/2 also reaches `/`
-      // (`http2-heads.node.test.ts`), and the same issue.
-      for (const [target, uri, query] of [
-        ["?", `https://${authority}/?`, ""],
-        ["#x", `https://${authority}/`, null],
-      ] as const) {
+      // The Warded Server refuses a query-only `:path` with H3_MESSAGE_ERROR.
+      // https://github.com/viell-dev/slop-warded-server/issues/39
+      for (const target of ["?q=1", "?"]) {
         const sent = yield* sendH3(routes, Request.get("/"), undefined, {
           fields: replace(":path", target),
         });
         expect(sent.h3.fields[3]).toEqual([":path", target]);
-        expect(only(sent).seen).toMatchObject({ uri, path: "/", query });
-        expectRouted(sent, { path: "/", route: "root" });
+        expectRefused(sent);
       }
+
+      // As documented for #39, `http` drops a fragment-only `:path` before the server sees it.
+      const fragment = yield* sendH3(routes, Request.get("/"), undefined, {
+        fields: replace(":path", "#x"),
+      });
+      expect(fragment.h3.fields[3]).toEqual([":path", "#x"]);
+      expect(only(fragment).seen).toMatchObject({
+        uri: `https://${authority}/`,
+        path: "/",
+        query: null,
+      });
+      expectRouted(fragment, { path: "/", route: "root" });
 
       // `:scheme` is not limited to `http` and `https`. The routes see the scheme that the client
       // named; transport security is still the listener's.
@@ -666,34 +661,35 @@ describe("hostile HTTP/3 request heads", () => {
       expect(values(only(beyond).seen.headers, "x-latin-1")).toEqual([utf8]);
       expectRouted(beyond, { path: "/latin-1", route: "other" });
 
-      // CONNECT names only `:method` and `:authority` (RFC 9114 section 4.4). The server does not
-      // support CONNECT over HTTP/3 (its `docs/limits.md`) and answers it with a 501 itself, so
-      // the routes never see it, where over HTTP/2 the route for CONNECT runs. So does an extended
-      // CONNECT (RFC 9220), with `:protocol`, `:scheme` and `:path`. A CONNECT with `:path` and
-      // without `:scheme` is h3's to refuse.
-      for (const fields of [
-        [
-          [":method", "CONNECT"],
-          [":authority", "other.test:443"],
-        ],
-        [
-          [":method", "CONNECT"],
-          [":protocol", "webtransport"],
-          [":scheme", "https"],
-          [":authority", authority],
-          [":path", "/files/a"],
-        ],
-      ] satisfies ReadonlyArray<ReadonlyArray<Field>>) {
-        const tunnel = yield* sendH3(routes, Request.get("/"), undefined, {
-          fields: () => fields,
-        });
-        expect(tunnel.h3.fields).toEqual(fields);
-        expect(tunnel.h3.received).toMatchObject({
-          is: "response",
-          status: 501,
-        });
-        expect(tunnel.exchanges).toEqual([]);
-      }
+      // The server's limits exclude CONNECT over HTTP/3. It answers a plain CONNECT with 501
+      // before routing.
+      const tunnelFields = [
+        [":method", "CONNECT"],
+        [":authority", "other.test:443"],
+      ] as const;
+      const tunnel = yield* sendH3(routes, Request.get("/"), undefined, {
+        fields: () => tunnelFields,
+      });
+      expect(tunnel.h3.fields).toEqual(tunnelFields);
+      expect(tunnel.h3.received).toMatchObject({ is: "response", status: 501 });
+      expect(tunnel.exchanges).toEqual([]);
+
+      // Extended CONNECT (RFC 9220) has `:protocol`, which the server now refuses before routing.
+      // https://github.com/viell-dev/slop-warded-server/issues/42
+      const extendedFields = [
+        [":method", "CONNECT"],
+        [":protocol", "webtransport"],
+        [":scheme", "https"],
+        [":authority", authority],
+        [":path", "/files/a"],
+      ] as const;
+      const extended = yield* sendH3(routes, Request.get("/"), undefined, {
+        fields: () => extendedFields,
+      });
+      expect(extended.h3.fields).toEqual(extendedFields);
+      expectRefused(extended);
+
+      // CONNECT with `:path` and without `:scheme` is h3's to refuse.
       expectRefused(
         yield* sendH3(routes, Request.get("/"), undefined, {
           fields: () => [
@@ -706,35 +702,31 @@ describe("hostile HTTP/3 request heads", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("malformed pseudo-header fields that reach the routes", () =>
+  it.live("h3 drops :status and the server refuses :protocol", () =>
     Effect.gen(function* () {
       const routes = yield* serve(table);
       const at = Request.get("/files/a");
       const block = (fields: Rewrite) =>
         sendH3(routes, at, undefined, { fields });
 
-      // RFC 9114 section 4.3 makes each of these requests malformed: `:status` belongs to
-      // responses, and `:protocol` to an extended CONNECT (RFC 9220), which a client may send only
-      // after the server's SETTINGS_ENABLE_CONNECT_PROTOCOL, and the server does not send it. h2
-      // refuses both with RST_STREAM (`http2-heads.node.test.ts`). h3 drops `:status`, and keeps a
-      // `:protocol` that it knows in the request's extensions, so the routes see a plain GET. The
-      // server's `docs/limits.md` names only repeated and late pseudo-header fields among what h3
-      // lets through. Pinned as observed:
-      // https://github.com/viell-dev/slop-warded-server/issues/42.
-      for (const field of [
-        [":status", "200"],
-        [":protocol", "webtransport"],
-        [":protocol", "connect-udp"],
-      ] as const) {
-        const sent = yield* block(withPseudo(field));
-        expect(sent.h3.fields[4]).toEqual(field);
-        expect(only(sent).seen).toMatchObject({
-          method: "GET",
-          version: "HTTP/3",
-          headers: [["accept", "text/plain"]],
-        });
-        expectRouted(sent, { path: "/files/a", route: "file" });
-        expect(sent.h3.received).toMatchObject({ status: 200 });
+      // h3 drops the response-only `:status` before the Warded Server can inspect it, as
+      // documented in its limits. https://github.com/viell-dev/slop-warded-server/issues/42
+      const status = yield* block(withPseudo([":status", "200"]));
+      expect(status.h3.fields[4]).toEqual([":status", "200"]);
+      expect(only(status).seen).toMatchObject({
+        method: "GET",
+        version: "HTTP/3",
+        headers: [["accept", "text/plain"]],
+      });
+      expectRouted(status, { path: "/files/a", route: "file" });
+      expect(status.h3.received).toMatchObject({ status: 200 });
+
+      // h3 exposes recognized `:protocol` values to the server, which refuses them because
+      // it does not advertise extended CONNECT (RFC 9220).
+      for (const protocol of ["webtransport", "connect-udp"]) {
+        const sent = yield* block(withPseudo([":protocol", protocol]));
+        expect(sent.h3.fields[4]).toEqual([":protocol", protocol]);
+        expectRefused(sent);
       }
     }).pipe(Effect.scoped),
   );
@@ -778,14 +770,11 @@ describe("hostile HTTP/3 request heads", () => {
         expect(only(sent).dispatched?.body).toEqual({ Err: error });
       }
 
-      // Equal lengths stay repeated, as over HTTP/2. Pinned as observed:
-      // https://github.com/viell-dev/slop-warded-server/issues/41.
+      // The Warded Server reduces equal lengths to one, as over HTTP/2.
+      // https://github.com/viell-dev/slop-warded-server/issues/41
       const equal = yield* posted("5", "5");
       expect(values(equal.h3.fields, "content-length")).toEqual(["5", "5"]);
-      expect(values(only(equal).seen.headers, "content-length")).toEqual([
-        "5",
-        "5",
-      ]);
+      expect(values(only(equal).seen.headers, "content-length")).toEqual(["5"]);
       expect(bodyText(only(equal).dispatched)).toBe("hello");
     }).pipe(Effect.scoped),
   );
