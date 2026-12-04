@@ -1,5 +1,21 @@
 # Change history
 
+## Unreleased
+
+- **Documentation:** put recovery first in Limits
+  ([#440](https://github.com/viell-dev/slop-effect-schema-http/issues/440)). The failure-stage table
+  and the defect report now open the page, and the table gives each error's `_tag` for
+  `Effect.catchTag`. Design keeps the architecture's invariants and links the Body guide,
+  Schema-backed input and the Request guide for the JSON, form, query and omitted-group rules they
+  already state.
+- **Documentation:** close the guide gaps from the 0.22.0 usability review
+  ([#461](https://github.com/viell-dev/slop-effect-schema-http/issues/461)). Getting started
+  installs the `effect` peer explicitly and gives a minimal `tsconfig.json`. The Request guide says
+  a query field can encode to a number, boolean or `Date` directly. The Operation guide shows
+  `Request.compile` for checking what a request would send, and names the `b3` and `traceparent`
+  headers Effect's client adds. The README links the changelog, contribution guide and security
+  policy by absolute URL, so they work from the installed package.
+
 ## 0.22.0 — 2026-12-04
 
 [What's in 0.22](https://viell-dev.github.io/slop-effect-schema-http/release-notes/0.22) gives each
