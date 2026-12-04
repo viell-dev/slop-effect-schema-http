@@ -253,9 +253,10 @@ A verified publication deploys its documentation. Every completed **Publish qual
 run did. It continues only if the run's `Verify the published package` step passed, which happens
 only after a real upload, and only for a stable version. A dry run, a failed run and a prerelease
 leave the site as it is. A publication that has no matching tag fails, and says what to do, so
-create the GitHub release first. The workflow then builds the tag's source and deploys through
-`github-pages`; normal main pushes only check docs. The handover runs on `main`, so that environment
-keeps its restriction to the `main` branch.
+create the GitHub release first. A server error from GitHub's API, or an answer that lacks the step,
+is read again up to three times, 20 seconds apart, before the run fails. The workflow then builds
+the tag's source and deploys through `github-pages`; normal main pushes only check docs. The
+handover runs on `main`, so that environment keeps its restriction to the `main` branch.
 
 Dispatch `pages.yml` by hand on `main` with `tag=VERSION` to recover from a failure, or to deploy
 the newest candidate before the first stable release. It accepts only the newest stable GitHub

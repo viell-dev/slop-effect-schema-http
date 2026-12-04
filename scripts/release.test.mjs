@@ -25,6 +25,7 @@ import { checkAuditReport } from "./release-audit.mjs";
 import {
   selectPublishedRelease,
   verifiedStep,
+  withRetries,
 } from "./select-published-release.mjs";
 import { checkTestedVersions, testedStatements } from "./tested-versions.mjs";
 
@@ -338,8 +339,73 @@ test("a renamed verification step fails instead of silently leaving the site sta
             ? publication
             : { jobs: [{ name: "publish", steps: [{ name: "Renamed" }] }] },
       }),
-    /has no "Verify the published package" step/,
+    /lists no "Verify the published package" step/,
   );
+});
+
+// What gh leaves on stderr when GitHub answers with a server error.
+const serverError = () =>
+  Object.assign(new Error("Command failed: gh api"), {
+    stderr: "gh: Server Error (HTTP 502)\n",
+  });
+
+test("#466 a server error or an answer without the step is read again", async () => {
+  const base = "repos/example/library/actions/runs/456";
+  const answers = [
+    serverError,
+    () => ({ jobs: [{ name: "publish", steps: [] }] }),
+    () => ({
+      jobs: [
+        {
+          name: "publish",
+          steps: [{ name: verifiedStep, conclusion: "skipped" }],
+        },
+      ],
+    }),
+  ];
+  const waits = [];
+  const logged = [];
+  const result = await withRetries(
+    () =>
+      selectPublishedRelease({
+        run: 456,
+        repository: "example/library",
+        github: (path) => {
+          if (path === base) return publication;
+          const answer = answers.shift()();
+          if (answer instanceof Error) throw answer;
+          return answer;
+        },
+      }),
+    { sleep: async (ms) => waits.push(ms), log: (line) => logged.push(line) },
+  );
+  assert.match(result.reason, /published nothing/);
+  assert.deepEqual(waits, [20_000, 20_000]);
+  assert.equal(logged.length, 2);
+  assert.match(logged[0], /Attempt 1 of 4 failed.*Command failed/);
+  assert.match(logged[1], /Attempt 2 of 4 failed.*lists no/);
+});
+
+test("#466 other failures are not read again, and the last transient one is thrown", async () => {
+  let calls = 0;
+  const waits = [];
+  const options = { sleep: async (ms) => waits.push(ms), log: () => {} };
+  await assert.rejects(
+    withRetries(() => {
+      calls++;
+      return select({ tag: null });
+    }, options),
+    /its tag does not exist/,
+  );
+  assert.deepEqual([calls, waits.length], [1, 0]);
+  await assert.rejects(
+    withRetries(() => {
+      calls++;
+      throw serverError();
+    }, options),
+    (error) => /HTTP 502/.test(error.stderr),
+  );
+  assert.deepEqual([calls, waits.length], [5, 3]);
 });
 
 const workflowFile = (name) =>

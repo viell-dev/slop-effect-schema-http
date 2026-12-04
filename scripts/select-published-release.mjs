@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import console from "node:console";
 import { appendFileSync } from "node:fs";
 import process from "node:process";
+import { setTimeout } from "node:timers/promises";
 import { commitOfTag, gh, startedDirectly } from "./check-live.mjs";
 
 // The step of publish.yml that runs only after a real upload and passes only once the registry
@@ -27,10 +28,15 @@ export function selectPublishedRelease({ run: id, repository, github }) {
   const step = jobs
     .find((job) => job.name === "publish")
     ?.steps.find((candidate) => candidate.name === verifiedStep);
-  assert.ok(
-    step,
-    `publish.yml has no "${verifiedStep}" step in its publish job`,
-  );
+  if (!step) {
+    // GitHub has answered without the step while the step existed and passed (#466).
+    throw Object.assign(
+      new Error(
+        `Run ${id} lists no "${verifiedStep}" step in its publish job. If publish.yml renamed the step, rename it here too; otherwise GitHub answered incompletely, and this workflow can be dispatched with the release's tag.`,
+      ),
+      { incomplete: true },
+    );
+  }
   if (step.conclusion !== "success") {
     return { reason: `Run ${id} published nothing; the site stays as it is.` };
   }
@@ -56,12 +62,39 @@ export function selectPublishedRelease({ run: id, repository, github }) {
   return { tag: version };
 }
 
+/** Whether reading again may help: GitHub answered with a server error, or without the step. */
+export const transient = (error) =>
+  /\(HTTP 5\d\d\)/.test(error?.stderr ?? "") || error?.incomplete === true;
+
+/**
+ * Run `attempt` until it returns, at most `attempts` times, waiting `delay` milliseconds after each
+ * transient failure. Any other failure, or the last one, is thrown as it is.
+ */
+export async function withRetries(
+  attempt,
+  { attempts = 4, delay = 20_000, sleep = setTimeout, log = console.warn } = {},
+) {
+  for (let count = 1; ; count++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (count >= attempts || !transient(error)) throw error;
+      log(
+        `Attempt ${count} of ${attempts} failed, trying again in ${delay / 1000} s: ${error.message}`,
+      );
+      await sleep(delay);
+    }
+  }
+}
+
 if (startedDirectly(import.meta.url)) {
-  const { tag, reason } = selectPublishedRelease({
-    run: process.env.PUBLISH_RUN,
-    repository: process.env.GITHUB_REPOSITORY,
-    github: gh,
-  });
+  const { tag, reason } = await withRetries(() =>
+    selectPublishedRelease({
+      run: process.env.PUBLISH_RUN,
+      repository: process.env.GITHUB_REPOSITORY,
+      github: gh,
+    }),
+  );
   console.log(reason ?? `Deploying the documentation of ${tag}.`);
   if (tag) appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
 }
