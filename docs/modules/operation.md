@@ -42,6 +42,17 @@ library accepts any compatible `HttpClient`, including one with application midd
 [services](https://effect.website/docs/v4/requirements-management/services) and
 [layers](https://effect.website/docs/v4/requirements-management/layers) guides for composition.
 
+To check what an operation would send, prepare the request you gave it with `Request.compile`. It
+needs no client and returns the native request, with its method, URL, headers and body, and the
+header lines a supporting provider can send:
+
+<<< ../../examples/modules/operation.ts#inspect
+
+This is the request before the operation adds its automatic `Accept` header and before any client
+middleware runs. A request a client receives has also been through Effect's client, which by default
+adds `b3` and `traceparent` trace headers. In a browser they need a CORS preflight, and
+[Recipes](../recipes.md#browser-requests-to-another-origin) shows how to turn them off.
+
 ## Run it with a generator
 
 Running an operation is an Effect, so a generator works as well as a pipeline. Inside `Effect.gen`,
