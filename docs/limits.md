@@ -1,9 +1,102 @@
 # Limits and recovery
 
 When a request fails, start with [Identify the failure stage](#identify-the-failure-stage) and [Read
-a refusal message](#read-a-refusal-message). [What you will likely meet](#what-you-will-likely-meet)
-lists the input behaviour that surprises most often, and [Report a defect](#report-a-defect) says
-what a report needs.
+a refusal message](#read-a-refusal-message). [Report a defect](#report-a-defect) says what a report
+needs. [What you will likely meet](#what-you-will-likely-meet) lists the input behaviour that
+surprises most often, and the sections between cover compatibility and where the library's promise
+stops.
+
+## Identify the failure stage
+
+Each failure is a tagged error. The `_tag` column gives the string `Effect.catchTag` takes to handle
+that stage, as [Handle a typed failure](./modules/operation.md#handle-a-typed-failure) shows.
+
+| Outcome                                           | `_tag`                 | What to inspect                                                                                                                                                                                                                 |
+| ------------------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Input schema error, Effect's `Schema.SchemaError` | `"SchemaError"`        | Check the value against the request schema, in one form. A value that fits neither gives reasons labelled by form. [Read the message](#read-a-refusal-message) for the fix. Nothing was sent.                                   |
+| `HttpBody.HttpBodyError`                          | `"HttpBodyError"`      | Effect's JSON writer could not serialize a value, such as a bigint. Inspect the error's `cause`. The library's text, bytes and empty codecs also use this error to report the input type they require. Nothing was sent.        |
+| `Request.InvalidRequest`                          | `"InvalidRequest"`     | Check URL rendering, custom encoders and `Request.mapBaseUrl` functions, and that a group a schema states has one schema and no raw values. The message names the fields and leaves out their values.                           |
+| A base URL Effect's failure                       | That error's own       | The Effect given to `Request.baseUrl` failed, with its own error. Nothing was sent, and a retry policy does not repeat it.                                                                                                      |
+| `HttpClientError`                                 | `"HttpClientError"`    | Check the provider, service reachability, and client middleware. A client can refuse a request the library passed on, such as `fetch` with a body on GET. A transport error alone does not prove the request was never applied. |
+| `Response.UnexpectedResponse`                     | `"UnexpectedResponse"` | Add an explicit case for metadata the application needs to handle. The unmatched body has already been drained.                                                                                                                 |
+| `Response.DecodeError`                            | `"DecodeError"`        | Inspect the selected contract, metadata and typed cause. Selection does not fall through after a decode failure.                                                                                                                |
+| Timeout, Effect's `Cause.TimeoutError`            | `"TimeoutError"`       | Distinguish an attempt timeout from the caller's whole-operation limit; check whether repeating the action is safe.                                                                                                             |
+| A retry schedule's failure                        | That error's own       | The policy's `Schedule` failed, and its error ends the operation. Check the schedule.                                                                                                                                           |
+
+For unexpected text or encoding failures, read bytes and apply a decoder suited to the service's
+format. For a browser-only failure, reproduce under the same origin, credentials and CORS policy; a
+Node result cannot establish what the page can observe.
+
+### Read a refusal message
+
+A request refused before dispatch usually names where the problem is. Errors from a schema are
+Effect's, and write the path as `at ["meta"]["at"]`, after the message. Errors from the library's
+field-pair checks write it as `$["meta"]["at"]`, inside the message, where `$` is the whole group.
+Messages from the library's text, bytes and empty body checks use `$` for the whole body. A query or
+header writer names its field in quotes, as `The query field "note"`.
+
+When a value fits neither form, the message labels each form's reasons and puts the application form
+first. With `limit` renamed to `page_size`, `{ page_size: 5 }` produces this message.
+
+```text
+Application form:
+Expected no excess property
+  at ["page_size"]
+Wire form:
+Expected string
+  at ["page_size"]
+```
+
+For the application form, use the `limit` key. For the wire form, make `page_size` a string. When
+both forms give the same message, such as for a key that both refuse, it appears once without a
+label. Otherwise the error's `issue` is a `Composite` whose `issues` hold the application form's
+issue and then the wire form's. One form can also fail with a `Composite` of its own, such as under
+`{ errors: "all" }` with two fields wrong, so the tag does not show which case it is. To test one
+form, run Effect's call for it with the options preparation uses: the request's
+`Request.ParseOptions`, with `onExcessProperty: "error"` added when they leave it out. Use the
+schema's `makeEffect(value, { parseOptions })` for the application form, with a cast when the value
+is typed for the wire form, and `Schema.decodeUnknownEffect(schema)(value, parseOptions)` for the
+wire form. Effect's own default ignores a key the schema does not state, so a call without these
+options can accept a value the request refuses.
+
+The library adds no value the caller gave to its own messages. A message a schema's author wrote is
+shown as written: a check whose message quotes the value it refuses, such as
+`` `Rejected ${value}` ``, shows that value.
+
+| Message                                                                                   | Cause                                                                                                                                                       | What to change                                                                                                                                        |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Expected no excess property`                                                             | A key the schema does not state, under the strict default                                                                                                   | Leave the key out, add it to the schema, or choose `{ onExcessProperty: "ignore" }`                                                                   |
+| `Missing key`                                                                             | A required field left out of that form                                                                                                                      | Give the field, or give the whole value in the other form                                                                                             |
+| `Expected object`, with no path                                                           | A value that is not an object where the schema needs one, such as a query or header group passed as `undefined` or `null`, or a list given to a body struct | Give an object, or leave a group out when its schema takes `{}`; only an omitted group is read as `{}`, and a required field then gives `Missing key` |
+| `Expected exactly one member to match`                                                    | Several `oneOf` members take the value                                                                                                                      | Supply an unambiguous value, or use `anyOf` for first fit                                                                                             |
+| `Expected JSON value`                                                                     | A value under `Schema.Unknown`, or a record of it, that is not already JSON, such as a `Date`                                                               | Convert it first, or use `Schema.Any` to let `JSON.stringify` write it                                                                                |
+| `The query group has 2 schemas, and one schema states a group. …`, or the header form     | A second schema bound to a group                                                                                                                            | Compose their fields into one schema, or use `Request.unbind` before binding another                                                                  |
+| `A schema states the query group, so it cannot also hold raw values: …`, or another group | A raw value, such as constructor query text like `?wsdl`, in a group a schema states                                                                        | State the field in the schema, remove the raw value, or use `Request.unbind` to send raw values without a schema                                      |
+| `The query field "…" must encode a scalar value or a list of scalar values`               | A query value that is an object other than a `Date`, a function, a symbol or a nested list                                                                  | Encode the value to text, a number, a boolean or a `Date`, or a flat list of them                                                                     |
+| `The header field "…" must have a string value`                                           | A header value that is not text or a list of text                                                                                                           | Encode the value to text in the schema                                                                                                                |
+| `The query schema must encode a field record or field pairs: …`, or the header form       | A query or header schema whose output is neither a record of fields nor a list of name-value pairs                                                          | Make the schema encode to one of those; the rest of the message names what is malformed                                                               |
+| `The path value "…" did not encode to one value`                                          | A path value schema that wrote something other than text, a number, a bigint or a boolean                                                                   | Make the schema encode to one scalar                                                                                                                  |
+| `HttpBodyError` with a `JsonError` reason                                                 | `JSON.stringify` threw, for example on a bigint or a circular reference                                                                                     | Inspect `cause` and make the schema write a JSON representation of the value                                                                          |
+
+## Report a defect
+
+Use the [bug report
+form](https://github.com/viell-dev/slop-effect-schema-http/issues/new?template=bug_report.yml).
+Include the library version or commit, Node/browser and Effect versions, provider and settings,
+synthetic inputs, expected and actual results, and a small reproduction. Distinguish the observed
+response or wire facts from your interpretation of their cause. Do not post credentials, private
+URLs or service data.
+
+For sensitive security reports, follow the [security
+policy](https://github.com/viell-dev/slop-effect-schema-http/blob/main/SECURITY.md), which uses
+[GitHub private vulnerability
+reporting](https://github.com/viell-dev/slop-effect-schema-http/security/advisories/new). For
+changes to the project, follow the public [contribution
+guide](https://github.com/viell-dev/slop-effect-schema-http/blob/main/CONTRIBUTING.md).
+
+For confusing documentation, [open a documentation
+issue](https://github.com/viell-dev/slop-effect-schema-http/issues/new?labels=Type%3A%20Documentation).
+Link the page and section, say what you were trying to do, and describe what you expected to learn.
 
 ## Compatibility and scope
 
@@ -360,91 +453,3 @@ reports.
   recursive input, and give a recursive union a tag.
 
 :::
-
-## Identify the failure stage
-
-| Outcome                       | What to inspect                                                                                                                                                                                                                 |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Input schema error            | Check the value against the request schema, in one form. A value that fits neither gives reasons labelled by form. [Read the message](#read-a-refusal-message) for the fix. Nothing was sent.                                   |
-| `HttpBody.HttpBodyError`      | Effect's JSON writer could not serialize a value, such as a bigint. Inspect the error's `cause`. The library's text, bytes and empty codecs also use this error to report the input type they require. Nothing was sent.        |
-| `Request.InvalidRequest`      | Check URL rendering, custom encoders and `Request.mapBaseUrl` functions, and that a group a schema states has one schema and no raw values. The message names the fields and leaves out their values.                           |
-| A base URL Effect's failure   | The Effect given to `Request.baseUrl` failed, with its own error. Nothing was sent, and a retry policy does not repeat it.                                                                                                      |
-| `HttpClientError`             | Check the provider, service reachability, and client middleware. A client can refuse a request the library passed on, such as `fetch` with a body on GET. A transport error alone does not prove the request was never applied. |
-| `Response.UnexpectedResponse` | Add an explicit case for metadata the application needs to handle. The unmatched body has already been drained.                                                                                                                 |
-| `Response.DecodeError`        | Inspect the selected contract, metadata and typed cause. Selection does not fall through after a decode failure.                                                                                                                |
-| Timeout                       | Distinguish an attempt timeout from the caller's whole-operation limit; check whether repeating the action is safe.                                                                                                             |
-
-For unexpected text or encoding failures, read bytes and apply a decoder suited to the service's
-format. For a browser-only failure, reproduce under the same origin, credentials and CORS policy; a
-Node result cannot establish what the page can observe.
-
-### Read a refusal message
-
-A request refused before dispatch usually names where the problem is. Errors from a schema are
-Effect's, and write the path as `at ["meta"]["at"]`, after the message. Errors from the library's
-field-pair checks write it as `$["meta"]["at"]`, inside the message, where `$` is the whole group.
-Messages from the library's text, bytes and empty body checks use `$` for the whole body. A query or
-header writer names its field in quotes, as `The query field "note"`.
-
-When a value fits neither form, the message labels each form's reasons and puts the application form
-first. With `limit` renamed to `page_size`, `{ page_size: 5 }` produces this message.
-
-```text
-Application form:
-Expected no excess property
-  at ["page_size"]
-Wire form:
-Expected string
-  at ["page_size"]
-```
-
-For the application form, use the `limit` key. For the wire form, make `page_size` a string. When
-both forms give the same message, such as for a key that both refuse, it appears once without a
-label. Otherwise the error's `issue` is a `Composite` whose `issues` hold the application form's
-issue and then the wire form's. One form can also fail with a `Composite` of its own, such as under
-`{ errors: "all" }` with two fields wrong, so the tag does not show which case it is. To test one
-form, run Effect's call for it with the options preparation uses: the request's
-`Request.ParseOptions`, with `onExcessProperty: "error"` added when they leave it out. Use the
-schema's `makeEffect(value, { parseOptions })` for the application form, with a cast when the value
-is typed for the wire form, and `Schema.decodeUnknownEffect(schema)(value, parseOptions)` for the
-wire form. Effect's own default ignores a key the schema does not state, so a call without these
-options can accept a value the request refuses.
-
-The library adds no value the caller gave to its own messages. A message a schema's author wrote is
-shown as written: a check whose message quotes the value it refuses, such as
-`` `Rejected ${value}` ``, shows that value.
-
-| Message                                                                                   | Cause                                                                                                                                                       | What to change                                                                                                                                        |
-| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Expected no excess property`                                                             | A key the schema does not state, under the strict default                                                                                                   | Leave the key out, add it to the schema, or choose `{ onExcessProperty: "ignore" }`                                                                   |
-| `Missing key`                                                                             | A required field left out of that form                                                                                                                      | Give the field, or give the whole value in the other form                                                                                             |
-| `Expected object`, with no path                                                           | A value that is not an object where the schema needs one, such as a query or header group passed as `undefined` or `null`, or a list given to a body struct | Give an object, or leave a group out when its schema takes `{}`; only an omitted group is read as `{}`, and a required field then gives `Missing key` |
-| `Expected exactly one member to match`                                                    | Several `oneOf` members take the value                                                                                                                      | Supply an unambiguous value, or use `anyOf` for first fit                                                                                             |
-| `Expected JSON value`                                                                     | A value under `Schema.Unknown`, or a record of it, that is not already JSON, such as a `Date`                                                               | Convert it first, or use `Schema.Any` to let `JSON.stringify` write it                                                                                |
-| `The query group has 2 schemas, and one schema states a group. …`, or the header form     | A second schema bound to a group                                                                                                                            | Compose their fields into one schema, or use `Request.unbind` before binding another                                                                  |
-| `A schema states the query group, so it cannot also hold raw values: …`, or another group | A raw value, such as constructor query text like `?wsdl`, in a group a schema states                                                                        | State the field in the schema, remove the raw value, or use `Request.unbind` to send raw values without a schema                                      |
-| `The query field "…" must encode a scalar value or a list of scalar values`               | A query value that is an object other than a `Date`, a function, a symbol or a nested list                                                                  | Encode the value to text, a number, a boolean or a `Date`, or a flat list of them                                                                     |
-| `The header field "…" must have a string value`                                           | A header value that is not text or a list of text                                                                                                           | Encode the value to text in the schema                                                                                                                |
-| `The query schema must encode a field record or field pairs: …`, or the header form       | A query or header schema whose output is neither a record of fields nor a list of name-value pairs                                                          | Make the schema encode to one of those; the rest of the message names what is malformed                                                               |
-| `The path value "…" did not encode to one value`                                          | A path value schema that wrote something other than text, a number, a bigint or a boolean                                                                   | Make the schema encode to one scalar                                                                                                                  |
-| `HttpBodyError` with a `JsonError` reason                                                 | `JSON.stringify` threw, for example on a bigint or a circular reference                                                                                     | Inspect `cause` and make the schema write a JSON representation of the value                                                                          |
-
-## Report a defect
-
-Use the [bug report
-form](https://github.com/viell-dev/slop-effect-schema-http/issues/new?template=bug_report.yml).
-Include the library version or commit, Node/browser and Effect versions, provider and settings,
-synthetic inputs, expected and actual results, and a small reproduction. Distinguish the observed
-response or wire facts from your interpretation of their cause. Do not post credentials, private
-URLs or service data.
-
-For sensitive security reports, follow the [security
-policy](https://github.com/viell-dev/slop-effect-schema-http/blob/main/SECURITY.md), which uses
-[GitHub private vulnerability
-reporting](https://github.com/viell-dev/slop-effect-schema-http/security/advisories/new). For
-changes to the project, follow the public [contribution
-guide](https://github.com/viell-dev/slop-effect-schema-http/blob/main/CONTRIBUTING.md).
-
-For confusing documentation, [open a documentation
-issue](https://github.com/viell-dev/slop-effect-schema-http/issues/new?labels=Type%3A%20Documentation).
-Link the page and section, say what you were trying to do, and describe what you expected to learn.
