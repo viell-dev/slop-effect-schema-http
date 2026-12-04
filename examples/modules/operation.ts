@@ -44,6 +44,36 @@ const result = await Effect.runPromise(
 // #endregion synthetic
 assert.equal(result, "ready");
 
+// #region inspect
+const healthRequest = Request.get("https://api.example.test/health");
+const prepared = await Effect.runPromise(
+  Request.compile(healthRequest, undefined),
+);
+// prepared.request.method === "GET"
+// prepared.request.url === "https://api.example.test/health"
+// #endregion inspect
+assert.equal(prepared.request.method, "GET");
+assert.equal(prepared.request.url, "https://api.example.test/health");
+assert.equal(prepared.request.headers["traceparent"], undefined);
+assert.equal(prepared.request.headers["accept"], undefined);
+
+// A client such as the one above also receives Accept and Effect's trace headers.
+const headersReceived: Array<ReadonlyArray<string>> = [];
+const recording = HttpClient.make((request) => {
+  headersReceived.push(Object.keys(request.headers));
+  return Effect.succeed(
+    HttpClientResponse.fromWeb(request, new globalThis.Response("ready")),
+  );
+});
+await Effect.runPromise(
+  health
+    .execute(undefined)
+    .pipe(Effect.provideService(HttpClient.HttpClient, recording)),
+);
+assert.ok(headersReceived[0]?.includes("traceparent"));
+assert.ok(headersReceived[0]?.includes("b3"));
+assert.ok(headersReceived[0]?.includes("accept"));
+
 // #region generator-run
 const reportHealth = Effect.gen(function* () {
   const text = yield* health.execute(undefined);
