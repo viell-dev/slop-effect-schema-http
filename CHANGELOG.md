@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-- **Fixed:** label application-form and wire-form reasons in request schema error messages. The
-  application form comes first, and identical reasons are shown once. The structured issues are
-  unchanged. ([#444](https://github.com/viell-dev/slop-effect-schema-http/issues/444))
-
 - **Documentation:** bound schema-input parity with direct Effect calls to ordinary application- or
   wire-form data. For inputs such as proxies, side-effecting accessors, inherited values and objects
   of the wrong kind, the guarantee is limited to avoiding a crash, hang or leak.
@@ -80,6 +76,10 @@
   schema on a group a schema states still compiles and is refused when the request is prepared, and
   a removal beside a schema still takes out raw values only and leaves what the schema writes.
   Design and Schema-backed groups say why.
+- Label the application-form and wire-form reasons in a request schema error's message
+  ([#444](https://github.com/viell-dev/slop-effect-schema-http/issues/444)). The application form
+  comes first, and a reason both forms give is shown once without a label. The structured issue is
+  unchanged.
 
 ## 0.21.0 — 2026-12-02
 
