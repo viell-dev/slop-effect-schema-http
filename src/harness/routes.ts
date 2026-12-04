@@ -31,7 +31,11 @@ export type Condition =
       readonly value: string;
     }
   | { readonly is: "header_present"; readonly name: string }
-  | { readonly is: "param_pair"; readonly key: string; readonly value: string }
+  | {
+      readonly is: "param_any_eq";
+      readonly key: string;
+      readonly value: string;
+    }
   | { readonly is: "param_present"; readonly key: string }
   | {
       readonly is: "accepts_media_type" | "accepts_encoding";
@@ -113,8 +117,8 @@ export const headerPresent = (name: string): Condition => ({
   is: "header_present",
   name,
 });
-export const paramPair = (key: string, value: string): Condition => ({
-  is: "param_pair",
+export const paramAnyEq = (key: string, value: string): Condition => ({
+  is: "param_any_eq",
   key,
   value,
 });

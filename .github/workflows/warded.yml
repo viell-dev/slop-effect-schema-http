@@ -28,6 +28,7 @@ jobs:
       - run: npm run library
       - run: npm run host
       - run: npm run check
+      - run: cargo test --manifest-path host/Cargo.toml --locked
       - run: npm run lint
       # Each lane runs on its own, so a lane that finds no tests fails instead of hiding behind the
       # other. The browser lane runs even if the Node lane failed.

@@ -105,10 +105,6 @@ const listeners = {
   plain: { scheme: "http", security: "unknown", port: 80, checks: false },
 } as const;
 
-/** The listener that serves the same routes over HTTP/1.1 without TLS, for the raw provider. */
-const cleartext = (listener: Listener) =>
-  listener === "plain" ? "plain" : "http";
-
 interface SentH2 extends Sent {
   /** What the HTTP/2 client wrote, and what came back. */
   readonly h2: H2Exchange;
@@ -544,25 +540,6 @@ describe("hostile HTTP/2 request heads", () => {
         );
         expect(dispatched?.route).toBe(checks ? "cookies" : "other");
 
-        // HTTP/1.1 has one `Cookie` field (RFC 6265 section 5.4), so the same server joins nothing
-        // there, and `header_eq` refuses the repeated field.
-        const lines = yield* send(
-          routes,
-          cleartext(listener),
-          lane.raw!(routes.origins[cleartext(listener)]),
-          Operation.make(cookies("a=1", "b=2; c=3"), replies),
-          undefined,
-        );
-        expect(values(lines.wire[0]!.lines, "cookie")).toEqual([
-          "a=1",
-          "b=2; c=3",
-        ]);
-        expect(values(only(lines).seen.headers, "cookie")).toEqual([
-          "a=1",
-          "b=2; c=3",
-        ]);
-        expect(only(lines).dispatched?.route).toBe("other");
-
         // Each crumb is a field value, and the Warded Server checks it before joining.
         const spaced = yield* sendCookies("a=1", " b=2");
         if (checks)
@@ -578,19 +555,38 @@ describe("hostile HTTP/2 request heads", () => {
         const empty = yield* sendCookies("");
         expect(values(only(empty).seen.headers, "cookie")).toEqual([""]);
 
-        // An empty crumb passes that check, and joining it leaves `; ` at the end: a value that
-        // ends with whitespace, which the server refuses when a client sends it, and HTTP/1.1
-        // removes. Pinned as observed: https://github.com/viell-dev/slop-warded-server/issues/40.
+        // The Warded Server leaves empty crumbs out when it joins split fields.
+        // https://github.com/viell-dev/slop-warded-server/issues/40
         const crumb = yield* sendCookies("a=1", "");
         expect(values(crumb.h2.fields, "cookie")).toEqual(["a=1", ""]);
         expect(values(only(crumb).seen.headers, "cookie")).toEqual(
-          checks ? ["a=1; "] : ["a=1", ""],
+          checks ? ["a=1"] : ["a=1", ""],
         );
         expect(only(crumb).dispatched?.route).toBe("other");
+
+        // HTTP/1.1 controls on each cleartext listener. The server leaves the fields split,
+        // so `header_eq` refuses the repeated field. Hyper trims trailing whitespace.
+        if (listener === "https") return;
+        const lines = yield* send(
+          routes,
+          listener,
+          lane.raw!(routes.origins[listener]),
+          Operation.make(cookies("a=1", "b=2; c=3"), replies),
+          undefined,
+        );
+        expect(values(lines.wire[0]!.lines, "cookie")).toEqual([
+          "a=1",
+          "b=2; c=3",
+        ]);
+        expect(values(only(lines).seen.headers, "cookie")).toEqual([
+          "a=1",
+          "b=2; c=3",
+        ]);
+        expect(only(lines).dispatched?.route).toBe("other");
         const trimmed = yield* send(
           routes,
-          cleartext(listener),
-          lane.raw!(routes.origins[cleartext(listener)]),
+          listener,
+          lane.raw!(routes.origins[listener]),
           Operation.make(
             Request.get("/cookies").pipe(Request.setHeader("cookie", "a=1; ")),
             replies,
@@ -727,32 +723,37 @@ describe("hostile HTTP/2 request heads", () => {
           routed(sent, { path, route: expected });
         }
 
-        // A `:path` of only a query is not origin-form either, since it has no absolute path (RFC
-        // 9113 section 8.3.1), and Hyper's HTTP/1.1 parser answers `GET ?q=1` with a 400. h2
-        // passes it on, `http::Uri::path` gives `/`, and the route for `/` runs, on every
-        // listener. Pinned as observed: https://github.com/viell-dev/slop-warded-server/issues/39.
-        const query = yield* at(Request.get("/"), undefined, {
-          fields: replace(":path", "?q=1"),
-        });
-        expect(query.h2.fields[3]).toEqual([":path", "?q=1"]);
-        expect(only(query).seen).toMatchObject({
-          uri: `${scheme}://${authority}/?q=1`,
-          path: "/",
-          query: "q=1",
-        });
-        routed(query, { path: "/", route: "root" });
-        // So does a `:path` of only `?`, or only a fragment: neither has an absolute path either.
-        for (const [target, uri, query] of [
-          ["?", `${scheme}://${authority}/?`, ""],
-          ["#x", `${scheme}://${authority}/`, null],
-        ] as const) {
+        // The Warded Server refuses a query-only `:path` with 400, as Hyper does over HTTP/1.1.
+        // Under `axum::serve`, h2 passes it through and `http::Uri::path` gives `/`.
+        // https://github.com/viell-dev/slop-warded-server/issues/39
+        for (const target of ["?q=1", "?"]) {
           const sent = yield* at(Request.get("/"), undefined, {
             fields: replace(":path", target),
           });
           expect(sent.h2.fields[3]).toEqual([":path", target]);
-          expect(only(sent).seen).toMatchObject({ uri, path: "/", query });
-          routed(sent, { path: "/", route: "root" });
+          if (checks) {
+            expectRefusedByServer(sent, "the request target has no path");
+          } else {
+            expect(only(sent).seen).toMatchObject({
+              uri: `${scheme}://${authority}/${target}`,
+              path: "/",
+              query: target.slice(1),
+            });
+            routed(sent, { path: "/", route: "root" });
+          }
         }
+
+        // As documented for #39, `http` drops a fragment-only `:path` before the server sees it.
+        const fragment = yield* at(Request.get("/"), undefined, {
+          fields: replace(":path", "#x"),
+        });
+        expect(fragment.h2.fields[3]).toEqual([":path", "#x"]);
+        expect(only(fragment).seen).toMatchObject({
+          uri: `${scheme}://${authority}/`,
+          path: "/",
+          query: null,
+        });
+        routed(fragment, { path: "/", route: "root" });
 
         // `:scheme` is not limited to `http` and `https` (RFC 9113 section 8.3.1), and need not be
         // the listener's. The routes see the scheme that the client named; transport security is
@@ -866,16 +867,14 @@ describe("hostile HTTP/2 request heads", () => {
           expect(only(sent).dispatched?.body).toHaveProperty("Err");
         }
 
-        // RFC 9110 section 8.6 lets a recipient refuse equal lengths, or take them as one, which
-        // Hyper's HTTP/1.1 parser does (`hostile-heads.node.test.ts`). Over HTTP/2 the head keeps
-        // both, on every listener. Pinned as observed:
+        // The Warded Server reduces equal lengths to one, as Hyper's HTTP/1.1 parser does
+        // (`hostile-heads.node.test.ts`). Hyper under `axum::serve` keeps both over HTTP/2.
         // https://github.com/viell-dev/slop-warded-server/issues/41.
         const equal = yield* posted("5", "5");
         expect(values(equal.h2.fields, "content-length")).toEqual(["5", "5"]);
-        expect(values(only(equal).seen.headers, "content-length")).toEqual([
-          "5",
-          "5",
-        ]);
+        expect(values(only(equal).seen.headers, "content-length")).toEqual(
+          checks ? ["5"] : ["5", "5"],
+        );
         expect(bodyText(only(equal).dispatched)).toBe("hello");
       }).pipe(Effect.scoped),
     );

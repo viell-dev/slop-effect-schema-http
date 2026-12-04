@@ -20,7 +20,7 @@ import {
   headerEq,
   not,
   or,
-  paramPair,
+  paramAnyEq,
   paramPresent,
   path,
   route,
@@ -32,7 +32,7 @@ import type { Table } from "../harness/table.js";
 const things = exactPath("/things");
 const table = {
   routes: [
-    route("export", and(get(), things, paramPair("format", "csv"))),
+    route("export", and(get(), things, paramAnyEq("format", "csv"))),
     route("french", and(get(), things, headerEq("accept-language", "fr"))),
     // Declared before the literal route below, so it takes `/things/archive` too.
     route("by-id", and(get(), filter(path("/things/{id}"), "id", "number"))),

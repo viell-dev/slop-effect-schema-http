@@ -119,7 +119,7 @@ beside it.
 | File                                                                       | What it checks                                                                     |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | [`paths.test.ts`](./src/scenarios/paths.test.ts)                           | Path values, templates and renderers against `exact_path` and `path`               |
-| [`queries.test.ts`](./src/scenarios/queries.test.ts)                       | Query writers against `param_pair` and `param_present`                             |
+| [`queries.test.ts`](./src/scenarios/queries.test.ts)                       | Query writers against `param_any_eq` and `param_present`                           |
 | [`methods.test.ts`](./src/scenarios/methods.test.ts)                       | Method helpers and method names against Warded's method conditions                 |
 | [`headers.test.ts`](./src/scenarios/headers.test.ts)                       | Header declarations and automatic headers against header conditions                |
 | [`negotiation.test.ts`](./src/scenarios/negotiation.test.ts)               | Automatic `Accept` and declared languages against offer sets                       |
@@ -151,6 +151,7 @@ npm run library                   # write the library at the commit in refs.json
 npm run host                      # build the host with the locked Warded commits
 npx playwright install chromium   # once, for the browser lane
 npm run check
+cargo test --manifest-path host/Cargo.toml --locked
 npm run lint
 npm test                          # the Node lane, then the browser lane
 ```

@@ -63,7 +63,7 @@ describe("exports: what the server wrote", () => {
     expect(gunzipSync(gunzipSync(twice)).toString("latin1")).toBe(csv);
   });
 
-  for (const { name, listener } of protocols) {
+  for (const { name, listener, server } of protocols) {
     const title = `${name} on ${listener}`;
     const provider = (routes: Table): H2Provider | H3Provider =>
       name === "HTTP/2"
@@ -130,23 +130,20 @@ describe("exports: what the server wrote", () => {
             chunks: 1,
             ended: "finished",
           });
-          if (name === "HTTP/3") {
-            // The Warded Server's HTTP/3 bridge checks the content against the length it
-            // declared, and resets the stream that falls short.
+          if (server === "warded") {
+            // The Warded Server resets streams whose body falls short of its declared length.
+            // https://github.com/viell-dev/slop-warded-server/issues/44
             expect(ended.received, cutContext).toEqual({
               is: "reset",
-              code: "H3_INTERNAL_ERROR",
+              code: name === "HTTP/3" ? "H3_INTERNAL_ERROR" : "INTERNAL_ERROR",
             });
             expect(cut.outcome, cutContext).toMatchObject({
               kind: "failure",
               tag: "HttpClientError/TransportError",
             });
           } else {
-            // https://github.com/viell-dev/slop-warded-server/issues/44
-            // Over HTTP/2 the stream ends normally after the part, under the length the head
-            // declared: Hyper and h2 check no response against its `Content-Length`. The
-            // Warded Server's design says that every protocol fails such a response; Hyper under
-            // `axum::serve` promises nothing.
+            // Hyper under `axum::serve` ends the HTTP/2 stream normally after the part and
+            // keeps the declared length in the head.
             expect(ended.received, cutContext).toMatchObject({
               is: "response",
               status: 200,

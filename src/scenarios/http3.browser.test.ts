@@ -13,7 +13,7 @@ import {
   and,
   exactPath,
   headerAnyEq,
-  paramPair,
+  paramAnyEq,
   path,
   route,
   version,
@@ -35,7 +35,7 @@ describe("HTTP/3", () => {
               route("user", and(version("HTTP/3"), path("/users/{id}"))),
               route(
                 "csv",
-                and(exactPath("/search"), paramPair("format", "csv")),
+                and(exactPath("/search"), paramAnyEq("format", "csv")),
               ),
               route(
                 "feature",

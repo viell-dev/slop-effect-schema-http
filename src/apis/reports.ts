@@ -20,7 +20,7 @@ import {
   headerEq,
   lookupRoute,
   or,
-  paramPair,
+  paramAnyEq,
   paramPresent,
   path,
   post,
@@ -207,8 +207,8 @@ export const gateway = (archiveOrigin: string): Definition => ({
       and(
         get(),
         cgi,
-        paramPair("name", "daily"),
-        paramPair("callback", callback),
+        paramAnyEq("name", "daily"),
+        paramAnyEq("callback", callback),
       ),
       {
         status: 200,
@@ -233,8 +233,8 @@ export const gateway = (archiveOrigin: string): Definition => ({
         get(),
         cgi,
         or(
-          and(paramPair("name", "daily"), paramPair("format", "csv")),
-          paramPair("name", "daily;format=csv"),
+          and(paramAnyEq("name", "daily"), paramAnyEq("format", "csv")),
+          paramAnyEq("name", "daily;format=csv"),
         ),
       ),
       {
@@ -248,7 +248,7 @@ export const gateway = (archiveOrigin: string): Definition => ({
     ),
     route(
       "report",
-      and(get(), cgi, paramPair("name", "daily")),
+      and(get(), cgi, paramAnyEq("name", "daily")),
       json(200, dailyReport),
     ),
     // A form that queues a report answers 303 See Other to the queued report's page, so a reload

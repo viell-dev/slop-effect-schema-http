@@ -30,7 +30,7 @@ export interface WireRequest {
 /** A field of an HTTP/2 header block: a name and a value, one character for each byte. */
 export type Field = readonly [string, string];
 
-/** What came back for a request that the HTTP/2 client sent; `host/src/h2.rs` has the details. */
+/** The peer's HTTP/2 outcome or the client's write error. See `host/src/h2.rs`. */
 export type H2Received =
   | {
       readonly is: "response";
@@ -50,7 +50,9 @@ export type H2Received =
    */
   | { readonly is: "interim"; readonly statuses: ReadonlyArray<number> }
   /** The connection ended without any of those. */
-  | { readonly is: "closed" };
+  | { readonly is: "closed" }
+  /** Writing or flushing the request failed without a protocol outcome. */
+  | { readonly is: "write_failed"; readonly error: string };
 
 /**
  * The parameters of the first SETTINGS frame that a server sent, by the names their RFCs give
@@ -61,7 +63,8 @@ export type Settings = Readonly<Record<string, number>> | null;
 
 /**
  * A request as the HTTP/2 client wrote it to the HTTPS listener, which has no recording proxy. The
- * client writes each field as a plain literal, in order, so its fields are what crossed the wire.
+ * client writes each field as a plain literal, in order. A write failure can leave the block
+ * incomplete on the wire.
  */
 export interface H2Exchange {
   readonly fields: ReadonlyArray<Field>;

@@ -496,6 +496,8 @@ const describeReceived = (received: H2Received | H3Received): string => {
       return `the stream ended after informational heads only (${received.statuses.join(", ")})`;
     case "closed":
       return "the server closed the connection without an answer";
+    case "write_failed":
+      return `the HTTP/2 client could not write the request: ${received.error}`;
     case "response":
       return `the server answered ${received.status}`;
   }
