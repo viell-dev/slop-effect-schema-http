@@ -41,7 +41,7 @@ const attemptWith = <I, E, R>(
   });
 
 const attempt = <E, R>(
-  build: (origin: string) => Request.Request<unknown, E, R>,
+  build: (origin: string) => Request.Request<Request.NoInput, E, R>,
 ) => attemptWith(build, undefined);
 
 /** A request `fetch` delivers: `echo` saw exactly one, and answered it. */
@@ -59,7 +59,7 @@ const delivered = <I, E, R>(
 /** An entry that compares what the client received with the method and target that arrived. */
 const arrives = (
   title: string,
-  declare: (url: string) => Request.Request<unknown>,
+  declare: (url: string) => Request.Request<Request.NoInput>,
   method: string,
   path: string,
   target: string,
@@ -84,7 +84,7 @@ const arrives = (
 /** An entry `fetch` refuses as `reason`, with nothing reaching `echo`. */
 const refuses = (
   title: string,
-  build: (origin: string) => Request.Request<unknown>,
+  build: (origin: string) => Request.Request<Request.NoInput>,
   method: string,
   url: (origin: string) => string,
   reason: "TransportError" | "InvalidUrlError",
@@ -112,7 +112,7 @@ const withMethod = (method: string) => (url: string) =>
 const refusesBody = (
   title: string,
   method: string,
-  declare: (url: string) => Request.Request<unknown>,
+  declare: (url: string) => Request.Request<Request.NoInput>,
 ) =>
   it.live(title, () =>
     Effect.gen(function* () {

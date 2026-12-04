@@ -128,7 +128,10 @@ const idOf = (origin: string, name: string, client: Client) =>
  * the consumer's XML writer, so the store's own reader is what decides. A 200 is read as bytes and
  * the front controller's plain-text 400 as its reason.
  */
-const rawSoap = (request: Request.Request<unknown>, contentType: string) =>
+const rawSoap = (
+  request: Request.Request<Request.NoInput>,
+  contentType: string,
+) =>
   Operation.make(
     request.pipe(
       Request.body(
@@ -1022,8 +1025,8 @@ describe(`soap-store (${lane.name})`, () => {
           const backend = yield* start();
           const fetchWith = (
             frame: (
-              request: Request.Request<unknown>,
-            ) => Request.Request<unknown>,
+              request: Request.Request<Request.NoInput>,
+            ) => Request.Request<Request.NoInput>,
           ) =>
             Operation.make(
               Request.post("soap").pipe(
@@ -1036,7 +1039,7 @@ describe(`soap-store (${lane.name})`, () => {
               .execute({ body: { id: "DOC-000001" } })
               .pipe(Effect.provide(lane.fetchClient), Effect.flip);
           for (const frame of [
-            (request: Request.Request<unknown>) => request,
+            (request: Request.Request<Request.NoInput>) => request,
             Request.setHeader("SOAPAction", `${NS}#FetchDocument`),
             Request.setHeader("SOAPAction", `"${NS}#StoreDocument"`),
           ]) {

@@ -44,7 +44,7 @@ const sentWith = <I, E, R>(
   });
 
 const sent = <E, R>(
-  build: (origin: string) => Request.Request<unknown, E, R>,
+  build: (origin: string) => Request.Request<Request.NoInput, E, R>,
 ) => sentWith(build, undefined);
 
 const headOf = (...lines: ReadonlyArray<string>) => lines.join("\r\n");
@@ -52,7 +52,7 @@ const headOf = (...lines: ReadonlyArray<string>) => lines.join("\r\n");
 /** An entry whose `head` is its request line, then `host` and `accept`, and nothing more. */
 const sends = (
   title: string,
-  declare: (url: string) => Request.Request<unknown>,
+  declare: (url: string) => Request.Request<Request.NoInput>,
   method: string,
   path: string,
   target: string = path,
@@ -86,7 +86,7 @@ const withMethod = (method: string) => (url: string) =>
 const bodied = (
   title: string,
   method: string,
-  declare: (url: string) => Request.Request<unknown>,
+  declare: (url: string) => Request.Request<Request.NoInput>,
   answer: string,
 ) =>
   it.live(title, () =>

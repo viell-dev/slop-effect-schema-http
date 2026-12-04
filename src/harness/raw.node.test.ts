@@ -35,7 +35,7 @@ const hostOf = (origin: string) => new URL(origin).host;
 
 /** Send `request` through the raw provider, and read it back from a socket listener's ledger. */
 const sent = (
-  build: (origin: string) => Request.Request<unknown>,
+  build: (origin: string) => Request.Request<Request.NoInput>,
   transformClient?: (client: HttpClient.HttpClient) => HttpClient.HttpClient,
 ) =>
   Effect.gen(function* () {
