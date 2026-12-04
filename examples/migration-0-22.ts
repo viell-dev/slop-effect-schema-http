@@ -124,6 +124,11 @@ const stale = Request.compile(health, { query: { page: 2 } });
 const paged = (request: Request.Request<Request.NoInput>) =>
   request.pipe(Request.query(Paging));
 const pagedHealth = paged(health);
+
+// A helper that adds no binding can keep the input generic instead.
+const traced = <I, E, R>(request: Request.Request<I, E, R>) =>
+  request.pipe(Request.setHeader("x-trace", "on"));
+const tracedHealth = traced(health);
 // #endregion no-input
 for (const pending of [checkedHealth, stale])
   assert.equal(
@@ -138,6 +143,11 @@ assert.equal(
   ).request.url,
   "https://api.example.test/health?page=2",
 );
+assert.equal(
+  (await Effect.runPromise(Request.compile(tracedHealth, undefined))).request
+    .headers["x-trace"],
+  "on",
+);
 
 // #region no-input-operation
 const ping = Operation.make(health, Response.status(204, Body.empty));
@@ -148,7 +158,13 @@ const asVoid: Operation.Operation<void, void, unknown, unknown> = ping;
 // Name Request.NoInput for its input instead.
 const asNoInput: Operation.Operation<Request.NoInput, void, unknown, unknown> =
   ping;
+
+// A call written as ping.execute() for 0.21.0 passes undefined.
+const pinged = ping.execute(undefined);
 // #endregion no-input-operation
+await Effect.runPromise(
+  Effect.provideService(pinged, HttpClient.HttpClient, noContent),
+);
 for (const operation of [asVoid, asNoInput])
   await Effect.runPromise(
     Effect.provideService(
