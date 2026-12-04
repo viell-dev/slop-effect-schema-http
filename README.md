@@ -108,7 +108,9 @@ versions and provider boundaries.
   articles, including 0.21's one strict pass through the schema, which withdrew the schema-input
   rules of 0.6 to 0.20.
 - [Versions](https://viell-dev.github.io/slop-effect-schema-http/versions): updates and
-  compatibility policy. [CHANGELOG.md](./CHANGELOG.md) records the detailed history.
+  compatibility policy.
+  [CHANGELOG.md](https://github.com/viell-dev/slop-effect-schema-http/blob/main/CHANGELOG.md)
+  records the detailed history.
 
 ## Project and contribution
 
@@ -117,8 +119,11 @@ Agents write and maintain this project. Its code is not human-reviewed. The sour
 tracker](https://github.com/viell-dev/slop-effect-schema-http/issues/2) records the first stable
 release's qualification and publication.
 
-Use [CONTRIBUTING.md](./CONTRIBUTING.md) for checkout setup, verification and pull requests. [Report
-a defect](https://github.com/viell-dev/slop-effect-schema-http/issues/new?template=bug_report.yml)
+Use
+[CONTRIBUTING.md](https://github.com/viell-dev/slop-effect-schema-http/blob/main/CONTRIBUTING.md)
+for checkout setup, verification and pull requests. [Report a
+defect](https://github.com/viell-dev/slop-effect-schema-http/issues/new?template=bug_report.yml)
 with a small synthetic reproduction and library, Effect and environment versions. Include expected
 and actual results; keep credentials and private service data out. For sensitive security reports,
-follow the [security policy](./SECURITY.md).
+follow the [security
+policy](https://github.com/viell-dev/slop-effect-schema-http/blob/main/SECURITY.md).
