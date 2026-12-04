@@ -139,6 +139,12 @@ The caller passes a number for `page`, or [its encoded text](#a-schema-has-two-s
 schema writes text. Header schemas work the same way. Their encoded shapes must fit
 `Transport.HeaderInput`; query schemas must encode to `UrlEncoding.QueryInput`.
 
+A query field need not encode to text. It can encode to a number, bigint, boolean, `Date` or `null`,
+or a flat list of them, and the request writes the text, as [query
+entries](./url-encoding.md#represent-query-entries) describes. So `Schema.Boolean` and
+`Schema.Number` work in a query schema as they are: `{ archived: true }` sends `?archived=true`. A
+header field encodes to text, or a list of text.
+
 When a query or header schema's input accepts `{}`, its group can be left out. For example, a query
 with only an optional `limit` lets the caller pass `{}`:
 
