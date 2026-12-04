@@ -124,14 +124,10 @@ exactly.
 `Request.path` and `Request.body` add their input to the request, so each can be combined with the
 other bindings.
 
-A query or header binding makes its input key optional when `Request.Input<S>` accepts `{}`. An
-all-optional struct qualifies, and a union qualifies when one member does.
-
-An omitted query or header group is read as `{}` and goes through the schema, including constructor
-defaults and refinements that can reject an empty object. A group that is present goes to the schema
-as given, `undefined` and `null` included. `Request.mapInput` keeps its declared argument, and
-`Request.unbind` still removes the group. Path and body keys remain required. The call still takes
-an input object: `execute({})` works for omittable groups, and `execute()` remains a compile error.
+A query or header binding makes its input key optional when `Request.Input<S>` accepts `{}`, and an
+omitted group is read as `{}` and goes through the schema. Path and body keys remain required, and
+the call still takes an input object. [Query parameters and
+headers](./modules/request.md#query-parameters-and-headers) gives the rules.
 
 A request with no bindings takes `Request.NoInput`, which only `undefined` satisfies, so
 `execute(undefined)` is its call. That holds as well once `Request.unbind` has removed the last
@@ -157,16 +153,8 @@ library passes it through the schema once and sends what the schema writes. It d
 value apart, merge it with other values, or compare what the schema writes with what was given.
 Effect's parse options are the consumer's choice, through `Request.ParseOptions`, and strict by
 default: `{ onExcessProperty: "error" }`. Options that leave out `onExcessProperty` get `"error"`.
-
-One pass is three of Effect's calls, each with those options. The value is read as the application
-form with the schema's `makeEffect`; if that fails, it is decoded as the wire form with
-`Schema.decodeUnknownEffect`; the result is encoded with `Schema.encodeEffect`. An encoding failure
-is reported as it is, with no other reading. When both readings fail, the `SchemaError` holds both
-issues in a composite and labels each form's reasons in the message, with the application form
-first. When their messages are the same, it keeps the application issue and shows its message once.
-`Request.Input<S>` is `S["~type.make.in"] | S["Encoded"]`, or one of them when they are identical.
-For `Body.jsonSchema` the codec is `Schema.toCodecJson(schema)` and the write is Effect's
-`HttpBody.json`, the same as Effect's `HttpBody.jsonSchema`.
+[Schema-backed input](./schema-input.md#how-a-value-is-read) gives the Effect calls that make up the
+pass, how a value that fits neither form is reported, and the input type `Request.Input<S>`.
 
 For ordinary data in either the application form or the wire form, the schema pass agrees with the
 same direct Effect calls on acceptance, refusal and the encoded value, using the same options and
@@ -212,20 +200,11 @@ A body needs an encoder or a decoder, not necessarily a schema. `Body.json`, `Bo
 `Body.bytes`, `Body.formData`, `Body.urlEncoded`, and `Body.empty` cover the finite representations,
 and `Body.encodeSchema`, `Body.schema`, and `Body.jsonSchema` add validation.
 
-`Body.json` writes with Effect's `HttpBody.json`, which uses `JSON.stringify`. `Body.jsonSchema`
-first encodes through the schema's canonical JSON codec (`Schema.toCodecJson`).
-`Body.json.pipe(Body.encodeSchema(schema))` serializes what the schema encodes directly. Unconverted
-values follow the same JSON rules in all three routes: a non-finite number becomes `null`, an object
-field holding a function is left out, and a `Map` becomes `{}`. A serialization exception becomes
-Effect's `HttpBodyError`, with the exception as its cause. Use a schema such as `Schema.Finite` to
-validate before serialization.
-
-`Body.urlEncoded` delegates to Effect's `HttpBody.urlParams`. It writes prepared parameters or reads
-a record or iterable with `UrlParams.fromInput`, using bracket names for nested records and repeated
-names for lists. `Body.formData` uses `HttpBody.formData` to pass the prepared form to the
-transport. Effect's schema links, `Schema.fromFormData` and `Schema.fromURLSearchParams`, build
-forms from schema output using Effect's own flattening rules, as the [Body
-guide](./modules/body.md#add-a-schema-to-a-form) describes.
+The JSON and form codecs leave serialization to Effect's writers, as [the principles](#principles)
+state, so what they write is Effect's. The Body guide gives the [JSON
+rules](./modules/body.md#text-json-and-finite-body-limits) and the [form
+rules](./modules/body.md#add-a-schema-to-a-form), and
+[Limits](./limits.md#effect-behaviour-the-library-does-not-correct) lists the cases that surprise.
 
 `Body.text`, `Body.bytes` and `Body.empty` refuse what their own representation cannot carry: a
 value that is not a string, not a `Uint8Array`, or any value at all. JavaScript or a schema such as
@@ -514,26 +493,12 @@ the `URL` it gives its runner, which percent-encodes some characters. A provider
 
 ### A query value can be a `Date`
 
-Query fields can encode to text, numbers, booleans, bigints, `Date`s, `null`, or flat lists of those
-values. `undefined` omits an entry. An unsupported value fails with `InvalidRequest` naming the
-field. A `Date` is written with `toISOString()`. A request carries a schema's encoded side, and the
-caller gives its decoded side:
-
-| Schema                                                                             | Caller gives          | Request carries |
-| ---------------------------------------------------------------------------------- | --------------------- | --------------- |
-| `Schema.Date`                                                                      | A `Date`              | ISO text        |
-| `Schema.DateFromString`                                                            | A `Date`, or its text | ISO text        |
-| A schema from `Date` to an application's own type, as `Schema.DateTimeUtcFromDate` | Its type, or a `Date` | ISO text        |
-
-An invalid `Date` has no ISO text, so it goes out as the literal `Invalid Date`. A schema such as
-`Schema.Date` refuses it before that, with a `SchemaError`. A raw record takes a `Date` too, in the
-object form of `Request.setQuery`, which turns it into text when the request is defined, so a later
-change to that `Date` changes nothing. Raw values apply only to a group no schema states; beside a
-schema, give the default as the schema's constructor default instead ([a schema states the shape of
-its group](#a-schema-states-the-shape-of-its-group)).
-
-Headers stay text. Date headers such as `If-Modified-Since` use the HTTP date format, not ISO, so
-`Transport.HeaderInput` has no `Date`, and a header schema writes its own text.
+A query field can encode to a `Date`, which the request writes with `toISOString()`, as well as to
+text, numbers, booleans, bigints, `null` or flat lists of those. Headers stay text, because date
+headers use the HTTP date format, so `Transport.HeaderInput` has no `Date`. [Dates in a
+query](./modules/request.md#dates-in-a-query) shows which schema takes what, and
+[UrlEncoding](./modules/url-encoding.md#represent-query-entries) lists the values a query entry can
+hold.
 
 ### Wire representations stay distinct
 

@@ -56,7 +56,7 @@ When both forms fit, the application form wins, so a text-to-text schema encodes
 text again; [When both sides share a type](./modules/request.md#when-both-sides-share-a-type) shows
 one. When neither fits, the `SchemaError` labels the reasons by form, with `Application form:` first
 and `Wire form:` second. Each reason keeps its own path. When both forms give the same message, it
-appears once without a label.
+appears once without a label, and the error keeps the application form's issue.
 
 Each step is Effect's own, and tests compare every group and body binding with the same calls made
 directly. The library adds checks only around the schema: [a group's shape](./schema-groups.md), and
