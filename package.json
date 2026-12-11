@@ -122,5 +122,10 @@
     "typescript-eslint": "^8.73.0",
     "vitepress": "2.0.0-alpha.21",
     "vitest": "^5.1.0"
+  },
+  "overrides": {
+    "mdrefine": {
+      "minimatch": "11.0.12"
+    }
   }
 }
