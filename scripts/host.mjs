@@ -10,7 +10,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const manifest = join(root, "host", "Cargo.toml");
 
 // The router must reach the server as the commit under test, not as the crates.io release the
-// server pins, so the lock may hold only one `warded`, from Git.
+// server requires, so the lock may hold only one `warded`, from Git.
 const lock = readFileSync(join(root, "host", "Cargo.lock"), "utf8");
 const packages = [
   ...lock.matchAll(

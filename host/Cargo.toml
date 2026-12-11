@@ -9,8 +9,8 @@ description = "Serves Warded route tables described by the suite's tests, and re
 [dependencies]
 # The commits under test. `warded` is not a direct dependency: the host takes the router through
 # `warded_server::warded`, so that both use one set of types. The patch below replaces the
-# crates.io release that the server pins with the router commit under test.
-warded-server = { git = "https://github.com/viell-dev/slop-warded-server", rev = "1635314f5601a9609f46adb0fcc650f1b622b170" }
+# crates.io release that the server requires with the router commit under test.
+warded-server = { git = "https://github.com/viell-dev/slop-warded-server", rev = "b0f1b04090ec9051abb198bd6eac47d70103d23b" }
 
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "tokio"] }
 base64 = "0.23"
@@ -33,7 +33,7 @@ tokio-rustls = { version = "0.26.6", default-features = false }
 tower = { version = "0.5.3", features = ["util"] }
 
 [patch.crates-io]
-warded = { git = "https://github.com/viell-dev/slop-warded-router", rev = "fad5001c951ecba5becd531bc153d373f1462f75" }
+warded = { git = "https://github.com/viell-dev/slop-warded-router", rev = "4fc30980da91080271ad23a0480721e5f5e07008" }
 
 [lints.rust]
 unsafe_code = "forbid"
