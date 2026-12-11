@@ -170,13 +170,12 @@ names, and prints the three commits it tests.
   and `npm test`. `npm run library` writes that commit's `src` into `.library/` with Git alone.
 - **The router and the server:** the `rev`s in [host/Cargo.toml](./host/Cargo.toml), locked in
   `host/Cargo.lock`. The host takes the router through `warded_server::warded`, and a
-  `[patch.crates-io]` entry replaces the release the server pins with the router commit, so both
+  `[patch.crates-io]` entry replaces the release the server requires with the router commit, so both
   use one set of types. `npm run host` refuses a lock that holds a `warded` from anywhere else.
 
 To test other Warded commits, change a `rev`, then run
 `cargo update --manifest-path host/Cargo.toml -p warded -p warded-server` and `npm run host`. The
-patch applies only while the router's version equals the one the server pins. A router commit with
-a later version needs a server commit that pins it.
+patch applies only while the server's requirement admits the router's version.
 
 ## Reporting what the suite finds
 

@@ -20,7 +20,7 @@ use tokio::{
 };
 use tower::service_fn;
 use warded_server::{
-    Limits, Params, Server, Tls,
+    Limits, Params, Paths, Server, Tls,
     axum::{
         self,
         body::Body,
@@ -587,9 +587,11 @@ fn owned(captures: &Captures) -> BTreeMap<String, String> {
         .collect()
 }
 
-/// The routes, as `warded_server::app` serves them, inside what records each exchange.
+/// The routes, as `warded_server::app` serves them but without its path folding, inside what
+/// records each exchange. The routes have to see a path as the client spelled it: that spelling is
+/// what the tests check, and what `record` gives `Router::select` to compare with dispatch.
 fn app(routes: Routes, ledger: Ledger, cors: bool) -> axum::Router {
-    let recorded = warded_server::app(routes.clone())
+    let recorded = warded_server::app_with(routes.clone(), Paths::exact())
         .layer(middleware::from_fn_with_state((routes, ledger), record));
     if cors {
         recorded.layer(middleware::from_fn(allow_pages))

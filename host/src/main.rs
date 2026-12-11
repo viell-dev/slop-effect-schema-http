@@ -83,7 +83,7 @@ fn certificate(directory: &Path) -> Result<(), Box<dyn Error>> {
 }
 
 async fn serve(directory: &Path) -> Result<(), Box<dyn Error>> {
-    let tls = Tls::pem_files(directory.join("cert.pem"), directory.join("key.pem"))?;
+    let tls = Tls::from_pem_files(directory.join("cert.pem"), directory.join("key.pem"))?;
     let mut tables = HashMap::new();
     let mut lines = BufReader::new(stdin()).lines();
     let (answers, mut answered) = mpsc::unbounded_channel::<Value>();
