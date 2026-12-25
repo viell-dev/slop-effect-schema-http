@@ -15,6 +15,11 @@
   `Request.compile` for checking what a request would send, and names the `b3` and `traceparent`
   headers Effect's client adds. The README links the changelog, contribution guide and security
   policy by absolute URL, so they work from the installed package.
+- **Documentation:** say what changes with Effect 4.2.2 in Limits and the Body guide
+  ([#477](https://github.com/viell-dev/slop-effect-schema-http/issues/477)). A circular reference or
+  a throwing getter under `Schema.fromFormData` or `Schema.fromURLSearchParams` now fails with a
+  `SchemaError` where it was a defect, and a schema that declares one property as both `1` and `"1"`
+  throws when it is built. The library passes both through, so the installed Effect decides.
 
 ## 0.22.0 — 2026-12-04
 
