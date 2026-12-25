@@ -60,10 +60,20 @@ describe("form bodies with schemas", () => {
   );
 
   // https://github.com/Effect-TS/effect/issues/11349
-  it.effect("ends a cyclic value under a form link as Effect's link does", () =>
+  const cycle: { next?: unknown } = {};
+  cycle.next = cycle;
+  const throwing = {
+    nested: {
+      get bad() {
+        throw new TypeError("caller getter");
+      },
+    },
+  };
+  it.effect.each([
+    ["a cyclic value", cycle],
+    ["a getter that throws", throwing],
+  ] as const)("ends %s under a form link as Effect's link does", ([, value]) =>
     Effect.gen(function* () {
-      const cycle: { next?: unknown } = {};
-      cycle.next = cycle;
       const links = [
         [multipart, Schema.fromFormData(open)],
         [
@@ -76,19 +86,20 @@ describe("form bodies with schemas", () => {
       for (const [encoder, schema] of links) {
         const expected = yield* Effect.exit(
           Effect.map(
-            Schema.encodeUnknownEffect(schema)(cycle, {
+            Schema.encodeUnknownEffect(schema)(value, {
               onExcessProperty: "error",
             }),
             () => HttpBody.empty,
           ),
         );
         const actual = yield* Effect.exit(
-          encoder.encode(cycle as never) as Effect.Effect<
+          encoder.encode(value as never) as Effect.Effect<
             HttpBody.HttpBody,
             unknown
           >,
         );
-        // Effect's link dies here; compare how the run ended as well as what ended it.
+        // Effect's link fails from 4.2.2 and dies before it, so compare how the run ended as well as
+        // what ended it.
         expect(Exit.isFailure(expected)).toBe(true);
         expect(Exit.isFailure(actual)).toBe(true);
         if (Exit.isFailure(expected) && Exit.isFailure(actual))
@@ -159,33 +170,20 @@ describe("form bodies with schemas", () => {
       }),
   );
 
-  it.effect(
-    "reads a form schema through a lazy link and lets caller exceptions die",
-    () =>
-      Effect.gen(function* () {
-        const defect = new TypeError("caller getter");
-        let contract: Schema.fromFormData<typeof open> | undefined = undefined;
-        const suspended = Schema.suspend(() => {
-          if (!contract) throw new Error("encoder construction must stay lazy");
-          return contract;
-        });
-        const lazy = Body.formData.pipe(Body.encodeSchema(suspended));
-        contract = Schema.fromFormData(open);
-        const body = yield* lazy.encode({ k: "v" });
-        expect(
-          body._tag === "FormData" && Array.from(body.formData.entries()),
-        ).toEqual([["k", "v"]]);
-        const result = yield* Effect.exit(
-          lazy.encode({
-            nested: {
-              get bad() {
-                throw defect;
-              },
-            },
-          }),
-        );
-        expect(result).toEqual(Exit.die(defect));
-      }),
+  it.effect("reads a form schema through a lazy link", () =>
+    Effect.gen(function* () {
+      let contract: Schema.fromFormData<typeof open> | undefined = undefined;
+      const suspended = Schema.suspend(() => {
+        if (!contract) throw new Error("encoder construction must stay lazy");
+        return contract;
+      });
+      const lazy = Body.formData.pipe(Body.encodeSchema(suspended));
+      contract = Schema.fromFormData(open);
+      const body = yield* lazy.encode({ k: "v" });
+      expect(
+        body._tag === "FormData" && Array.from(body.formData.entries()),
+      ).toEqual([["k", "v"]]);
+    }),
   );
 
   it.effect("writes a URL-encoded form a schema supplies", () =>

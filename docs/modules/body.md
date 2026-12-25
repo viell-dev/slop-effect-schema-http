@@ -95,7 +95,8 @@ whose fields are all optional can, and then sends what that struct writes, often
 so it leaves out a file too. A number, a boolean or `null` is left out with no error, and another
 object is written only by its enumerable string-keyed fields, so a `Date` or a `Redacted` usually
 writes nothing. A value that leads back to itself through those fields, or a getter among them that
-throws, makes the encoding die when the schema passes it on as it is, as `Schema.Any` does.
+throws, stops the encoding when the schema passes it on as it is, as `Schema.Any` does: with a
+`SchemaError` from Effect 4.2.2, and with a defect before it.
 [Limits](../limits.md#effect-behaviour-the-library-does-not-correct) describes Effect's flattener in
 full. Give each field that is not text a text codec in the schema, such as
 `Schema.NumberFromString`.

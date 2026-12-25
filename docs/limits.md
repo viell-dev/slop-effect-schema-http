@@ -403,12 +403,13 @@ reports.
   `Schema.toCodecStringTree` adds one to each field whose type has a text encoding, in a form
   without files. It leaves a field such as `Schema.Any` as it is, and writes a `Schema.File` as text
   entries ([Effect#11351](https://github.com/Effect-TS/effect/issues/11351)). A value that leads
-  back to itself along the paths the flattener follows makes the encoding die with a `RangeError`, a
-  defect rather than a failure, when the inner schema hands that part on as it is, as
-  `Schema.Struct({})`, `Schema.ObjectKeyword` and a record of `Schema.Any` do
-  ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A getter the flattener reads
-  that throws makes it die with the thrown error. A schema that refuses the field, such as one that
-  states it as text, fails first.
+  back to itself along the paths the flattener follows, or a getter it reads that throws, stops the
+  encoding when the inner schema hands that part on as it is, as `Schema.Struct({})`,
+  `Schema.ObjectKeyword` and a record of `Schema.Any` do. From Effect 4.2.2 the encoding fails with a
+  `SchemaError`, which names the path of a circular reference. Before 4.2.2 it dies, a defect rather
+  than a failure, with a `RangeError` for the circular reference and with the thrown error for the
+  getter ([Effect#11349](https://github.com/Effect-TS/effect/issues/11349)). A schema that refuses the
+  field, such as one that states it as text, fails first.
 - **A wire side that takes anything decodes what the application form refuses.** Under `Schema.Any`
   on the wire side, a value the constructor refuses is decoded and sent as the decoder makes it,
   such as `null` ([#398](https://github.com/viell-dev/slop-effect-schema-http/issues/398)). Give the
@@ -434,8 +435,9 @@ reports.
   `undefined` record fields. If Effect's synchronous writer throws on malformed input, the
   encoding dies. `Body.formData` passes the value to the provider, which chooses how to handle
   it. Give it a prepared `FormData` or use `Schema.fromFormData` to build one.
-- **One property declared as both `1` and `"1"`** is accepted by `Schema.StructWithRest`, though
-  both name one JavaScript property. The declaration that comes last decides how the value is read,
+- **`1` and `"1"` name one JavaScript property.** From Effect 4.2.2, `Schema.Record` and
+  `Schema.StructWithRest` throw when the schema they build declares both. Before 4.2.2 they accept
+  it: under `Schema.StructWithRest`, the declaration that comes last decides how the value is read,
   and no value encodes ([Effect#11346](https://github.com/Effect-TS/effect/issues/11346)). Declare
   each property once.
 - **Under `Schema.encodeKeys`, a field's decoding failure names the decoded key**, such as
