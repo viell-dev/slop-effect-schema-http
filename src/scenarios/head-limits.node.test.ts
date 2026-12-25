@@ -395,7 +395,7 @@ describe("request head limits over HTTP/2 and HTTP/3", () => {
             sized(routes, "https", size, "section", count),
             undefined,
           );
-        // RFC 9114 section 4.2.2 counts as RFC 9113 does. h3 0.0.8 refuses only a section above
+        // RFC 9114 section 4.2.2 counts as RFC 9113 does. h3 0.0.9 refuses only a section above
         // its limit (`mem_size > max_size`), so HTTP/3 serves a head of exactly `head_bytes`.
         for (const size of [limit - 1, limit]) {
           const sent = yield* at(size);

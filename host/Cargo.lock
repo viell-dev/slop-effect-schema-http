@@ -592,9 +592,9 @@ dependencies = [
 
 [[package]]
 name = "h3"
-version = "0.0.8"
+version = "0.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10872b55cfb02a821b69dc7cf8dc6a71d6af25eb9a79662bec4a9d016056b3be"
+checksum = "1f4e2c6a913fc1792a3f22d0e4b6f48378956aec17a6dc5a59b52c2e7138944e"
 dependencies = [
  "bytes",
  "fastrand",
@@ -1677,8 +1677,8 @@ checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
 
 [[package]]
 name = "warded"
-version = "0.1.0"
-source = "git+https://github.com/viell-dev/slop-warded-router?rev=4fc30980da91080271ad23a0480721e5f5e07008#4fc30980da91080271ad23a0480721e5f5e07008"
+version = "0.1.1"
+source = "git+https://github.com/viell-dev/slop-warded-router?rev=767f4aa44d1185f06a489c4277eda6a763533bff#767f4aa44d1185f06a489c4277eda6a763533bff"
 dependencies = [
  "http",
  "matchit 0.9.2",
@@ -1689,8 +1689,8 @@ dependencies = [
 
 [[package]]
 name = "warded-server"
-version = "0.1.0-beta.1"
-source = "git+https://github.com/viell-dev/slop-warded-server?rev=b0f1b04090ec9051abb198bd6eac47d70103d23b#b0f1b04090ec9051abb198bd6eac47d70103d23b"
+version = "0.1.0-beta.3"
+source = "git+https://github.com/viell-dev/slop-warded-server?rev=60e3ce519570fc46db2e0d585dab07a5e284b335#60e3ce519570fc46db2e0d585dab07a5e284b335"
 dependencies = [
  "arc-swap",
  "axum",
