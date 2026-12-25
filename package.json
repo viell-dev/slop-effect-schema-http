@@ -113,7 +113,7 @@
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.8",
     "eslint-plugin-oxlint": "^1.92.0",
-    "mdrefine": "^0.8.1",
+    "mdrefine": "^0.9.1",
     "npm-run-all2": "^9.0.4",
     "oxlint": "^1.92.0",
     "prettier": "^3.9.10",
@@ -122,10 +122,5 @@
     "typescript-eslint": "^8.73.0",
     "vitepress": "2.0.0-alpha.21",
     "vitest": "^5.1.0"
-  },
-  "overrides": {
-    "mdrefine": {
-      "minimatch": "11.0.12"
-    }
   }
 }
