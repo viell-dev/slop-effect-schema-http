@@ -79,8 +79,8 @@ installation script. See npm's [ignore-scripts
 documentation](https://docs.npmjs.com/cli/v11/using-npm/config#ignore-scripts) for the option's
 behavior.
 
-The development compiler remains TypeScript 6.0.3 because typescript-eslint 8.73.0 requires
-`>=4.8.4 <6.1.0`; TypeScript 7's native compiler does not provide its required programmatic API.
+The development compiler remains TypeScript 6.0.3 because typescript-eslint 8.79.0 requires
+`>=4.8.4 <6.1.0`. Its TypeScript 7.1 backend is experimental and needs TypeScript 6 beside it.
 Release preparation separately checks strict package consumers with TypeScript 7.0.2.
 [#69](https://github.com/viell-dev/slop-effect-schema-http/issues/69) records the resolution failure
 and reconsideration trigger. Keep compatible peer installation; do not force the development
@@ -137,7 +137,10 @@ the last release's tested versions as recorded.
 Dependabot proposes the other routine version updates monthly, grouped into one pull request, and
 they get no release of their own. A published security advisory that covers a dependency version
 resolved in `package-lock.json` does not wait for that batch. Dependabot security updates are
-enabled and may propose the fix; either way, handle it as follows:
+enabled and may propose the fix. GitHub's alerts and security updates cover `main` only, so
+maintenance also runs `npm audit` on `hostile-servers-test` and `warded-test`, and checks
+`host/Cargo.lock` on `warded-test` against the [OSV database](https://osv.dev/). Handle an advisory
+as follows:
 
 1. Confirm that the advisory covers the resolved version, and that the fixed release comes from the
    package's usual publisher and source and is named as the fix by the advisory, changelog or
