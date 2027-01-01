@@ -125,7 +125,7 @@
   },
   "overrides": {
     "mdrefine": {
-      "minimatch": "11.0.31"
+      "minimatch": "11.0.33"
     }
   }
 }
