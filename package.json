@@ -50,7 +50,7 @@
     "playwright": "1.66.1",
     "prettier": "^3.10.3",
     "saxes": "6.0.0",
-    "typescript": "^6.0.3",
+    "typescript": "^7.1.2",
     "vite": "^8.4.6",
     "vitest": "^5.1.0"
   }
