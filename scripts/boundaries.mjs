@@ -49,7 +49,8 @@ import { isBuiltin } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import ts from "typescript";
+import * as ast from "typescript/ast";
+import { API, flattenDiagnosticMessage } from "typescript/sync";
 
 const LIBRARY = "viell-effect-schema-http";
 const LANE = "#lane";
@@ -74,6 +75,8 @@ const inside = (directory, path) => path.startsWith(directory + sep);
 
 const problems = [];
 
+using compiler = new API();
+
 // The aliases and dependencies the specifiers are resolved against.
 const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const imports = manifest.imports ?? {};
@@ -85,13 +88,10 @@ const dependencies = new Set(
     "peerDependencies",
   ].flatMap((field) => Object.keys(manifest[field] ?? {})),
 );
-const tsconfig = ts.readConfigFile(
-  join(root, "tsconfig.json"),
-  ts.sys.readFile,
-);
+const tsconfig = compiler.readConfigFile(join(root, "tsconfig.json"));
 if (tsconfig.error !== undefined) {
   console.error(
-    `tsconfig.json: ${ts.flattenDiagnosticMessageText(tsconfig.error.messageText, "\n")}`,
+    `tsconfig.json: ${flattenDiagnosticMessage(tsconfig.error, "\n")}`,
   );
   process.exit(1);
 }
@@ -109,14 +109,11 @@ const pathsBase = resolve(root, compilerOptions.baseUrl ?? ".");
 // read the packed one as TypeScript does, following `extends`, and refuse any other difference.
 const packedConfig = join(root, "tsconfig.packed.json");
 if (existsSync(packedConfig)) {
-  const packed = ts.getParsedCommandLineOfConfigFile(packedConfig, undefined, {
-    ...ts.sys,
-    onUnRecoverableConfigFileDiagnostic: () => undefined,
-  });
+  const packed = compiler.parseConfigFile(packedConfig);
   const expected = Object.fromEntries(
     Object.entries(paths).filter(([key]) => key !== LIBRARY),
   );
-  if (packed === undefined || packed.errors.length > 0)
+  if (packed.errors.length > 0)
     problems.push("tsconfig.packed.json: TypeScript cannot read it");
   else if (
     !isDeepStrictEqual(packed.options.paths ?? {}, expected) ||
@@ -137,36 +134,36 @@ const sources = (directory) =>
 
 /** A specifier's text, or `null` when it is computed at run time. */
 const literal = (node) =>
-  node !== undefined && ts.isStringLiteralLike(node) ? node.text : null;
+  node !== undefined && ast.isStringLiteralLikeNode(node) ? node.text : null;
 
 /** Every module specifier in a file; `null` for a dynamic import computed at run time. */
 const specifiers = (file) => {
   const text = readFileSync(file, "utf8");
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  using source = compiler.createSourceFile(file, text);
   const found = [];
   const visit = (node) => {
     if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+      (ast.isImportDeclaration(node) || ast.isExportDeclaration(node)) &&
       node.moduleSpecifier !== undefined
     )
       found.push(literal(node.moduleSpecifier));
     else if (
-      ts.isImportEqualsDeclaration(node) &&
-      ts.isExternalModuleReference(node.moduleReference)
+      ast.isImportEqualsDeclaration(node) &&
+      ast.isExternalModuleReference(node.moduleReference)
     )
       found.push(literal(node.moduleReference.expression));
     else if (
-      ts.isCallExpression(node) &&
-      (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-        (ts.isIdentifier(node.expression) &&
+      ast.isCallExpression(node) &&
+      (node.expression.kind === ast.SyntaxKind.ImportKeyword ||
+        (ast.isIdentifier(node.expression) &&
           node.expression.text === "require"))
     )
       found.push(literal(node.arguments[0]));
-    else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
+    else if (ast.isImportTypeNode(node) && ast.isLiteralTypeNode(node.argument))
       found.push(literal(node.argument.literal));
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
-  visit(source);
+  visit(source.sourceFile);
   return found;
 };
 
