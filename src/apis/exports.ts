@@ -131,7 +131,9 @@ export const exportService: Definition = {
       stream: { chunks: [{ after: 0, text: feedStart }], ending: "stall" },
     }),
     // An archive copied from storage: the handler declares the file's length, then the copy loses
-    // its source, and the handler ends the content instead of failing it.
+    // its source, and the handler ends the content instead of failing it. The wait lets the head go
+    // out first: Hyper closes the connection on content that ends short, and a head that it has not
+    // written by then is lost, so the client would get no response at all.
     route("archive", and(get(), exactPath("/v1/exports/archive.csv")), {
       status: 200,
       headers: [
@@ -139,7 +141,7 @@ export const exportService: Definition = {
         ["content-length", String(ordersCsv.join("").length)],
       ],
       stream: {
-        chunks: [{ after: 0, text: ordersCsv.slice(0, 2).join("") }],
+        chunks: [{ after: 50, text: ordersCsv.slice(0, 2).join("") }],
         ending: "end",
       },
     }),
